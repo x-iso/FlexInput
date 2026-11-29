@@ -44,7 +44,12 @@ All notable changes to FlexInput are documented here. This project adheres to
   pad and zone 3 of the right pad are different places. Migrating a mapping — "Tap a zone
   to MOVE the mappings there" — rewrote the zone and never the field, so the mapping moved
   to a zone of the pad it was already on and the two pads never exchanged anything. The
-  move carries the field with it now, onto whichever pad's zone you tap.
+  move carries the field with it now, onto whichever pad's zone you tap. The zone list
+  follows the mapping to the pad it landed on, so it doesn't look lost; a merge tap on the
+  other pad lands on the survivor of the merge it was asked for, not on a same-numbered
+  zone of a tree it never touched; and un-splitting the pads brings a mapping on the second
+  pad home to the first, where a finger can actually reach it — left alone, it would have
+  waited for a touch that never comes.
 
 ## [0.18.2] - 2026-11-25
 

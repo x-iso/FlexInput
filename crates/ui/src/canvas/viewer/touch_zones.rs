@@ -371,18 +371,20 @@ pub(crate) fn tz_move_cards(snarl: &mut Snarl<NodeData>, node_id: NodeId, field:
     }
 }
 
-/// Apply the pending pick to destination zone `dest` of pad `dest_field`, then clear
-/// the mode.
+/// Apply the pending pick to destination zone `dest` of pad `dest_field`, then clear the
+/// mode, and follow the zone selection to where the mappings landed: the card list shows
+/// the selected zone, so a mapping moved to the other pad would otherwise look lost.
 pub(crate) fn tz_apply_pick(snarl: &mut Snarl<NodeData>, node_id: NodeId, dest_field: usize, dest: usize) {
     let Some(pick) = snarl.get_node(node_id).and_then(|n| n.params.get("_tz_pick").cloned()) else { return; };
     let kind = pick.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let field = pick.get("field").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    match kind {
+    let landing = match kind {
         "migrate" => {
             let src = pick.get("src").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
             if (dest_field, dest as u32) != (field, src) {
                 tz_move_cards(snarl, node_id, field, &[src], dest_field, dest as u32);
             }
+            (dest_field, dest as u32)
         }
         "merge" => {
             let path: Vec<u8> = pick.get("path").and_then(|v| v.as_array())
@@ -390,14 +392,24 @@ pub(crate) fn tz_apply_pick(snarl: &mut Snarl<NodeData>, node_id: NodeId, dest_f
             let mut tree = tz_field_tree(snarl, node_id, field);
             if let Some((kept, removed)) = tree.remove_split(&path, None) {
                 tz_set_field_tree(snarl, node_id, field, &tree);
-                // Tapping one of the merged-away zones means "the survivor".
-                let dest = if removed.contains(&(dest as u32)) { kept } else { dest as u32 };
-                tz_move_cards(snarl, node_id, field, &removed, field, dest);
+                // Tapping one of the merged-away zones means "the survivor". A merge is a
+                // same-pad act — a tap on the OTHER pad's zone can't inherit these
+                // mappings, so it lands on the survivor here, not on a zone id of a tree
+                // this merge never touched.
+                let to = if dest_field == field && !removed.contains(&(dest as u32)) { dest as u32 } else { kept };
+                tz_move_cards(snarl, node_id, field, &removed, field, to);
+                (field, to)
+            } else {
+                (field, dest as u32)
             }
         }
-        _ => {}
-    }
+        _ => (field, dest as u32),
+    };
     tz_cancel_pick(snarl, node_id);
+    if let Some(node) = snarl.get_node_mut(node_id) {
+        node.params.insert("sel_field".into(), Value::from(landing.0 as u64));
+        node.params.insert("sel_zone".into(), Value::from(landing.1 as u64));
+    }
 }
 
 /// While picking, draw a banner over the pad prompting the user to choose a zone,
@@ -2674,6 +2686,16 @@ fn tz_settings_and_field(
                 if split_v && !node.params.contains_key("col_edges1") {
                     tz_write_field_edges(node, 1, "col_edges", &[0.5]);
                     tz_write_field_edges(node, 1, "row_edges", &[0.5]);
+                }
+                // Un-splitting leaves the engine reading every touch on field 0, so a
+                // mapping left on field 1 would be waiting for a finger that never
+                // reports: it comes home to field 0, keeping its zone.
+                if !split_v {
+                    if let Some(cards) = node.params.get_mut("zone_maps").and_then(|v| v.as_array_mut()) {
+                        for c in cards.iter_mut() {
+                            if let Some(o) = c.as_object_mut() { o.insert("f".into(), Value::from(0u64)); }
+                        }
+                    }
                 }
             }
             regenerate_touch_zone_ports(node_id, snarl);

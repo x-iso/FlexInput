@@ -6014,6 +6014,45 @@ fn a_migrated_mapping_follows_to_the_other_pad() {
     assert_eq!(cards[0], (1, 4), "the migrated card sits on pad 2, zone 4");
     assert_eq!(cards[1], (1, 1), "the pad 2 card it never touched stays put");
     assert!(crate::canvas::viewer::tz_pick_kind(&rig.canvas.snarl, n).is_none(), "the pick is over");
+    // The card list shows the selected zone: the selection follows the mappings, or they
+    // look like they vanished with the pad they moved to.
+    let sel = rig.canvas.snarl.get_node(n).map(|d| (
+        d.params.get("sel_field").and_then(|v| v.as_u64()).unwrap_or(9),
+        d.params.get("sel_zone").and_then(|v| v.as_u64()).unwrap_or(9),
+    )).unwrap();
+    assert_eq!(sel, (1, 4), "the list is showing where the mapping landed");
+}
+
+/// A mapping that has moved to the second pad is waiting for a finger on touch 2.
+/// Un-splitting the pads leaves the engine reading every touch on field 0, so such a
+/// mapping would never fire again: it comes home to field 0 with the switch, keeping its
+/// zone, rather than sitting on a field nothing reports.
+#[test]
+fn a_moved_mapping_comes_home_when_the_pads_are_unsplit() {
+    let (mut rig, ids) = Rig::real("module.touch_zones", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    rig.screen = egui::vec2(3200.0, 2800.0);
+    if let Some(node) = rig.canvas.snarl.get_node_mut(n) {
+        node.params.insert("zone_mode".into(), serde_json::json!("mapping"));
+        node.params.insert("field_mode".into(), serde_json::json!("split"));
+        node.params.insert("zone_maps".into(), serde_json::json!([
+            { "f": 0, "z": 1, "in": ["tz_touch"], "out": ["key_w"] },
+            { "f": 1, "z": 3, "in": ["tz_touch"], "out": ["key_a"] },
+        ]));
+    }
+    rig.idle(6);
+    let word = rig.painted_text("split pads").expect("the split pads switch").1;
+    rig.click(word.center());
+    let node = rig.canvas.snarl.get_node(n).unwrap();
+    assert_eq!(node.params.get("field_mode").and_then(|v| v.as_str()), Some("single"), "the pads are one again");
+    let cards: Vec<(u64, u64)> = node.params.get("zone_maps").and_then(|v| v.as_array()).cloned()
+        .unwrap_or_default().iter()
+        .map(|c| (
+            c.get("f").and_then(|v| v.as_u64()).unwrap_or(9),
+            c.get("z").and_then(|v| v.as_u64()).unwrap_or(9),
+        ))
+        .collect();
+    assert_eq!(cards, vec![(0, 1), (0, 3)], "both mappings are on the one pad, zones kept");
 }
 
 /// With a transition time, every module settles at the size it has without one and stays
