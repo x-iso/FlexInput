@@ -778,7 +778,7 @@ fn retain_cells(n: &mut NodeData, ids: &[u32]) {
     n.params.insert(AREA_TOUCH_CELLS_PARAM.into(), json!(gates));
 }
 
-/// Move each removed cell's cards onto the cell it merged into, and forget
+/// Move each removed cell's cards and haptic onto the cell it merged into, and forget
 /// its metadata.
 fn apply_merges(n: &mut NodeData, merges: &[(u32, u32)]) {
     if merges.is_empty() {
@@ -793,10 +793,26 @@ fn apply_merges(n: &mut NodeData, merges: &[(u32, u32)]) {
             }
         }
     }
+    // A haptic goes with the ground it covered, as its cards do: the surviving cell now
+    // covers it, and its borders are where the crossing plays. A cell that has a haptic
+    // of its own keeps it.
+    let carried: Vec<(u32, Value)> = n
+        .params
+        .get(AREA_CELL_HAPTICS_PARAM)
+        .and_then(|v| v.as_object())
+        .map(|h| merges.iter().filter_map(|(removed, kept)| {
+            h.get(&removed.to_string()).cloned().map(|v| (*kept, v))
+        }).collect())
+        .unwrap_or_default();
     for (removed, _) in merges {
         write_zone_meta_entry(n, *removed, &ZoneMeta::default());
         if let Some(haptics) = n.params.get_mut(AREA_CELL_HAPTICS_PARAM).and_then(|v| v.as_object_mut()) {
             haptics.remove(&removed.to_string());
+        }
+    }
+    if let Some(haptics) = n.params.get_mut(AREA_CELL_HAPTICS_PARAM).and_then(|v| v.as_object_mut()) {
+        for (kept, h) in carried {
+            haptics.entry(kept.to_string()).or_insert(h);
         }
     }
     let gates: Vec<u32> = touch_cells(n).into_iter()
@@ -3246,6 +3262,28 @@ mod tests {
         area_sync(&mut n);
         assert_eq!(loaded_layer(&n), 0);
         assert_eq!(cell_haptic(&n, first), Some(toned), "and the first kept its own");
+    }
+
+    /// Merging cells carries a haptic onto the cell that took its ground, as its cards go —
+    /// and the survivor's own haptic keeps, so cutting a border never silences the layer.
+    #[test]
+    fn a_merged_cell_takes_its_haptic_to_the_cell_that_survived() {
+        let half = CellHaptic { strength: 0.5, tone: None };
+        let toned = CellHaptic { strength: 0.25, tone: Some(CellTone { hz: 300.0, ms: 40.0, soft: 0.5 }) };
+        let mut n = node();
+        let ids = area_layout(&n).cell_ids();
+        let (kept, gone) = (ids[0], ids[1]);
+        set_cell_haptics(&mut n, &[gone], Some(half));
+        set_cell_haptics(&mut n, &[kept], Some(toned));
+        apply_merges(&mut n, &[(gone, kept)]);
+        assert_eq!(cell_haptic(&n, kept), Some(toned), "its own haptic keeps");
+        assert_eq!(cell_haptic(&n, gone), None, "the gone cell holds nothing");
+
+        let mut m = node();
+        let ids = area_layout(&m).cell_ids();
+        set_cell_haptics(&mut m, &[ids[1]], Some(half));
+        apply_merges(&mut m, &[(ids[1], ids[0])]);
+        assert_eq!(cell_haptic(&m, ids[0]), Some(half), "the haptic went with the ground");
     }
 
     /// The overlay shows by its mode and the live point: Off never, While

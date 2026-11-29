@@ -5911,6 +5911,72 @@ fn a_wide_area_mapper_puts_its_mappings_beside_the_field() {
     assert!(after > before + 30.0, "the bar didn't share the width out: {before} -> {after}");
 }
 
+/// The Area Mapper's ticks pill dragged up from off. The row it lives in grew as the ticks
+/// came on, and the band had been cut without room for the density and softness pills it
+/// brings, so the frame that lifted the value off the end ran the row past the end of its
+/// cells and took the app with it - and since the value is written at the end of the body,
+/// the ticks never came on at all. The pair keeps its room, greyed while the ticks are off,
+/// and the row moves nothing as they come on.
+#[test]
+fn the_area_ticks_pill_opens_the_pair_from_off() {
+    let (mut rig, ids) = Rig::real("module.area_mapper", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    rig.screen = egui::vec2(3200.0, 2800.0);
+    if let Some(node) = rig.canvas.snarl.get_node_mut(n) {
+        node.params.insert("area_input".into(), serde_json::json!("touch1"));
+        node.params.insert("area_motion".into(), serde_json::json!("touchpad"));
+        node.params.insert("area_tick".into(), serde_json::json!(0.0));
+    }
+    rig.idle(6);
+    let (_, label) = rig.painted_text("ticks").expect("the ticks pill");
+    let pair = rig.painted_text("density").expect("the pair keeps its room, greyed, while off").1;
+    // A pill is dragged on its value cell, to the right of its label: off, it shows "off".
+    let value = rig
+        .painted_all("off")
+        .into_iter()
+        .find(|(_, r)| r.left() > label.right() && (r.center().y - label.center().y).abs() < 4.0)
+        .expect("the ticks pill's own value")
+        .1;
+    rig.drag(value.center(), egui::vec2(40.0, 0.0));
+    let tick = rig
+        .canvas
+        .snarl
+        .get_node(n)
+        .and_then(|d| d.params.get("area_tick"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    assert!(tick > 0.0, "the drag left the ticks off ({tick})");
+    let (says, _) = rig.painted_text("density").expect("the density pill, on with the ticks");
+    assert_eq!(says, "density");
+    assert!(rig.painted_all("soft").iter().any(|(s, _)| s == "soft"), "and the softness pill");
+    let moved = rig.painted_text("density").expect("density").1.center() - pair.center();
+    assert!(moved.length() < 0.6, "the row jumped as the ticks came on: {pair:?} -> moved {moved:?}");
+}
+
+/// The Area Mapper's "one press mode for all" switch: clicked on, it rules the press mode of
+/// every mapping, in a row the band had not cut room for - the same run off the end of the
+/// cells as the ticks pill, on a plain click. The row keeps its room, greyed while off.
+#[test]
+fn the_area_press_lock_opens_its_row() {
+    let (mut rig, ids) = Rig::real("module.area_mapper", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    rig.screen = egui::vec2(3200.0, 2800.0);
+    rig.idle(6);
+    let heading = rig.painted_text("Press mode").expect("the press section").1;
+    rig.click(heading.center());
+    let word = rig.painted_text("one press mode for all").expect("the switch, in the open section").1;
+    rig.click(word.center());
+    let locked = rig
+        .canvas
+        .snarl
+        .get_node(n)
+        .and_then(|d| d.params.get("area_press_lock"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    assert!(locked, "the click left it off");
+    assert!(rig.painted_text("turbo").is_some(), "its row is there to rule the cards from");
+}
+
 /// With a transition time, every module settles at the size it has without one and stays
 /// there. Laid out inside a frame easing to its size, a body sized to its room measured a
 /// new size every frame of the glide and started another: modules strobed between two

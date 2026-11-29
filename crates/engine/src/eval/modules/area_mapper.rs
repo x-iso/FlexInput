@@ -278,6 +278,20 @@ pub(crate) const HAPTIC_PULSE_SLOTS: usize = 2 + HAPTIC_BUMP + 1 + HAPTIC_QUEUE 
 /// State per layer for [`area_border_crossings`].
 pub(crate) const HAPTIC_LAYER_SLOTS: usize = 6;
 
+/// The node's state in `NodeState::aux_f32`, laid out so that editing the layout moves
+/// none of it: the bumps going out at the node's own fixed address, then the touchpad's
+/// motion, then one crossing block per layer, then the layers' PWM phases - the only part
+/// whose size follows the layout, its cell ids included. A block that sits after a
+/// variable one reads the bytes the block before it left, and a pulse phase out of range
+/// there leaves the node mute: deleting a cell is what shifts them.
+pub(crate) const PULSE_AT: usize = 0;
+pub(crate) const MOTION_AT: usize = PULSE_AT + HAPTIC_PULSE_SLOTS;
+pub(crate) const CROSS_AT: usize = MOTION_AT + AREA_MOTION_SLOTS;
+/// Where the layers' PWM phase blocks start: after the crossing blocks.
+pub(crate) fn pwm_at(layers: usize) -> usize {
+    CROSS_AT + layers * HAPTIC_LAYER_SLOTS
+}
+
 /// The pin a haptic plays on for this input.
 pub(crate) fn area_haptic_pin(input: &str) -> &'static str {
     match input {
@@ -393,7 +407,9 @@ pub(crate) fn area_haptic_pulses(
                 head[0] = IDLE;
             }
         }
-        _ => {}
+        // A phase that is none of the three is state someone else left in the block:
+        // start over, rather than sit in it with bumps queued and the pin never up.
+        _ => head[0] = IDLE,
     }
     if head[0] == IDLE && more {
         head[2..2 + HAPTIC_BUMP].copy_from_slice(&queue[..HAPTIC_BUMP]);
@@ -764,9 +780,16 @@ pub(crate) fn eval_area_mapper_node(
 
     // ── Per layer: weights, the hard cell, and each cell's digital gate. State
     // per layer in NodeState.aux_f32: [base] the Alternate PWM phase, then one
-    // phase slot per cell id (Independent PWM, tap trains, analog layers).
+    // phase slot per cell id (Independent PWM, tap trains, analog layers). Those
+    // blocks are as wide as the layout's highest cell id, so they go last, past the
+    // fixed blocks of [`PULSE_AT`]: cutting a cell must not move what counts a phase
+    // of its own.
     let ns = state.entry(uid).or_insert_with(NodeState::default);
-    let mut base = 0usize;
+    let pwm_from = pwm_at(layers.len());
+    if ns.aux_f32.len() < pwm_from {
+        ns.aux_f32.resize(pwm_from, 0.0);
+    }
+    let mut base = pwm_from;
     let mut live: Vec<LayerLive> = Vec::with_capacity(layers.len());
     for spec in &layers {
         let layout = &spec.layout;
@@ -866,7 +889,7 @@ pub(crate) fn eval_area_mapper_node(
         .unwrap_or(TRACKBALL_FRICTION_DEFAULT);
     let num = |k: &str| snap.params.get(k).and_then(|v| v.as_f64());
     let ticks = TickSet::read(num(AREA_TICK_PARAM), num(AREA_TICK_DENSITY_PARAM), num(AREA_TICK_SOFT_PARAM));
-    let motion_at = base + layers.len() * HAPTIC_LAYER_SLOTS + HAPTIC_PULSE_SLOTS;
+    let motion_at = MOTION_AT;
     let mut motion: Option<Vec2> = None;
     let mut ball: Option<(Vec2, [f32; 4])> = None;
     // The tick due this tick.
@@ -923,19 +946,17 @@ pub(crate) fn eval_area_mapper_node(
         }
     }
 
-    // ── Border-cross haptics. State after the layers': each layer's path through
-    // its cells, then the bumps going out (`area_haptic_pulses`). A crossing takes
-    // the haptic of the cell it enters, else of the one it leaves; every border the
-    // point crossed gives its own bump, however fast. A bump's pad is fixed as it is
-    // queued: it stops being "the one touched" if the finger lifts mid-pulse. No
-    // pitch = no tone of its own. The motion's tick goes in when nothing else is
-    // waiting, so it never lags the motion.
+    // ── Border-cross haptics. Each layer's path through its cells at [`CROSS_AT`], the
+    // bumps going out at [`PULSE_AT`], both at addresses the layout cannot move. A
+    // crossing takes the haptic of the cell it enters, else of the one it leaves; every
+    // border the point crossed gives its own bump, however fast. A bump's pad is fixed as
+    // it is queued: it stops being "the one touched" if the finger lifts mid-pulse. No
+    // pitch = no tone of its own. The motion's tick goes in when nothing else is waiting,
+    // so it never lags the motion.
     {
-        let need = base + layers.len() * HAPTIC_LAYER_SLOTS + HAPTIC_PULSE_SLOTS;
-        if ns.aux_f32.len() < need {
-            ns.aux_f32.resize(need, 0.0);
-        }
-        let (crossings, pulse) = ns.aux_f32[base..need].split_at_mut(layers.len() * HAPTIC_LAYER_SLOTS);
+        let (fixed, _) = ns.aux_f32.split_at_mut(pwm_from);
+        let (head, crossings) = fixed.split_at_mut(CROSS_AT);
+        let pulse = &mut head[PULSE_AT..PULSE_AT + HAPTIC_PULSE_SLOTS];
         let mut bumps: Vec<[f32; HAPTIC_BUMP]> = Vec::new();
         for (spec, st) in layers.iter().zip(crossings.chunks_mut(HAPTIC_LAYER_SLOTS)) {
             let gated = |id: u32| spec.touch_cells.contains(&id) && !touched;

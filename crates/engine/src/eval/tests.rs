@@ -7984,6 +7984,40 @@ mod area_mapper_tests {
         assert!((35..=45).contains(&pulsed), "about the pulse's length: {pulsed} ticks");
     }
 
+    /// Cutting a cell out from under a node that has cell haptics leaves them ticking. The
+    /// layer's PWM block is as wide as the layout's highest cell id, so a cut narrows it -
+    /// and everything laid out behind it moved a slot: the bumps' own block read a
+    /// coordinate for its phase, matched none of its states, and the node stayed mute for
+    /// the rest of its life. Editing the area moved nothing that counts a phase of its own.
+    #[test]
+    fn cutting_a_cell_leaves_the_haptics_their_state() {
+        let mut l = AreaLayout::circle_ways(8);
+        let haptic = l.locate_id(dir(90.0, 0.9).x, dir(90.0, 0.9).y);
+        let mut n = with_layout(mapper(json!([])), &l);
+        n.params.insert(AREA_CELL_HAPTICS_PARAM.into(), json!({ haptic.to_string(): 0.5 }));
+        let key = (format!("{FEEDBACK_INJECT}{PAD}"), "grip_l_click".to_string());
+        let mut state = HashMap::new();
+        let crosses = |n: &NodeSnap, state: &mut HashMap<usize, NodeState>| {
+            for _ in 0..20 {
+                run(n, &stick(dir(0.0, 0.9)), state);
+            }
+            (0..200).filter(|_| run(n, &stick(dir(90.0, 0.9)), state).0.contains_key(&key)).count()
+        };
+        let before = crosses(&n, &mut state);
+        assert!((35..=45).contains(&before), "the crossing pulses: {before} ticks");
+        // The ring's cut whose higher cell is the widest-numbered one: it goes, and the
+        // layer's block narrows by a slot.
+        let max = l.cell_ids().into_iter().max().unwrap();
+        let cut = l.bands[1].cells.iter().position(|c| *c == max).expect("the ring has it");
+        let merges = l.remove_cut(1, cut, false, |_| false);
+        assert_eq!(merges.iter().map(|(r, _)| *r).collect::<Vec<_>>(), vec![max], "the widest-numbered cell went");
+        assert!(l.cell_ids().into_iter().max().unwrap() < max, "the layer's block narrowed");
+        assert!(l.cell_ids().contains(&haptic), "the haptic's cell stayed");
+        n = with_layout(n, &l);
+        let after = crosses(&n, &mut state);
+        assert!(after > 0, "the haptics went silent when a cell was cut: {after} ticks");
+    }
+
     const PAD: &str = "sdl:dualsense:0";
     const VIRT: &str = "virtual.xinput:0";
     const DT: f32 = 0.001;

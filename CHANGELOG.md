@@ -3,6 +3,33 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.3] - 2026-11-29
+
+### Fixed
+
+- **Area Mapper: turning the ticks up from off, and the one press mode on.** A row that grows
+  when a switch turns it on took its room from the frame that started it, so the frame that
+  turned it on asked for cells the row had never cut. Dragging the touchpad/trackball `ticks`
+  pill off 0 — the only way in, since the value is written at the end of the row — and
+  clicking `one press mode for all` both took the app down. Both rows keep their room now,
+  greyed while they are off, as the analog and tone rows do, so turning them on moves nothing.
+
+- **Area Mapper: a cell cut away carries its haptic to the cell that took its ground.**
+  Removing a border merges the two cells it separated, and the merge moved the removed cell's
+  mappings onto the survivor while deleting its haptic: the survivor covers that ground now,
+  and its borders are where the crossing plays, so the layer lost clicks that its mappings
+  still asked for. The haptic goes with the ground, as the cards do; a survivor with a haptic
+  of its own keeps it.
+
+- **Area Mapper: cutting a cell leaves the haptics their state.** A layer's state is as wide
+  as its layout's highest cell id, and the bumps' own block sat behind it: cutting a cell
+  narrowed the layer, and every block behind it moved a slot. The bumps' phase read a
+  coordinate from what had been in front of it, matched none of its states, and the node
+  stayed mute for the rest of its life — no undo, since the state is the engine's, only a new
+  module. The bumps, the touchpad's motion and each layer's path now sit at addresses the
+  layout cannot move, with only the PWM phases behind them, and a phase out of range starts
+  the pulse over.
+
 ## [0.18.2] - 2026-11-25
 
 ### Added

@@ -226,10 +226,11 @@ pub(super) fn options(
             mins.push(120.0);
         }
         if motion != "relative" {
-            mins.push(110.0);
-            if tick > 0.0 {
-                mins.extend([120.0, 110.0]);
-            }
+            // The ticks pill writes its value as it is dragged, so the frame that lifts it
+            // off also draws the pair it brings: a band cut without their room ran off the
+            // end of its cells and took the app with it. The pair keeps its room, greyed
+            // while the ticks are off, as the analog ramp and the tone band do.
+            mins.extend([110.0, 120.0, 110.0]);
         }
         let cells = pill_bands(ui, w, &mins);
         if let Some(m) = cr::segmented(ui, cells[0], &motion.as_str(), &[
@@ -256,20 +257,24 @@ pub(super) fn options(
                 set.push((AREA_TICK_PARAM, json!(tick.round() / 100.0)));
             }
             rects.push(cells[at]);
-            // While on, how dense and how soft the ticks are.
-            if tick > 0.0 {
-                if pill(ui, node_id, "area_tick_density", cells[at + 1], "density", &mut density, |v| format!("{v:.0}"),
+            // While on, how dense and how soft the ticks are: greyed while off, in the room
+            // the band cuts for them either way.
+            let (dense, softened) = ui.add_enabled_ui(tick > 0.0, |ui| {
+                let dense = pill(ui, node_id, "area_tick_density", cells[at + 1], "density", &mut density, |v| format!("{v:.0}"),
                     TRACKBALL_TICK_DENSITY_MIN..=TRACKBALL_TICK_DENSITY_MAX, 0.1,
-                    crate::canvas::viewer::TRACKBALL_TICK_DENSITY_TIP, TRACKBALL_TICK_DENSITY_DEFAULT)
-                {
-                    set.push((AREA_TICK_DENSITY_PARAM, json!(density.round())));
-                }
+                    crate::canvas::viewer::TRACKBALL_TICK_DENSITY_TIP, TRACKBALL_TICK_DENSITY_DEFAULT);
+                let softened = pill(ui, node_id, "area_tick_soft", cells[at + 2], "soft", &mut soft, |v| format!("{v:.0}%"),
+                    0.0..=100.0, 0.5, crate::canvas::viewer::TRACKBALL_TICK_SOFT_TIP, 0.0);
+                (dense, softened)
+            }).inner;
+            if dense {
+                set.push((AREA_TICK_DENSITY_PARAM, json!(density.round())));
+            }
+            if softened {
+                set.push((AREA_TICK_SOFT_PARAM, json!(soft.round() / 100.0)));
+            }
+            if tick > 0.0 {
                 rects.push(cells[at + 1]);
-                if pill(ui, node_id, "area_tick_soft", cells[at + 2], "soft", &mut soft, |v| format!("{v:.0}%"),
-                    0.0..=100.0, 0.5, crate::canvas::viewer::TRACKBALL_TICK_SOFT_TIP, 0.0)
-                {
-                    set.push((AREA_TICK_SOFT_PARAM, json!(soft.round() / 100.0)));
-                }
                 rects.push(cells[at + 2]);
             }
         }
@@ -815,29 +820,34 @@ pub(super) fn press(node_id: NodeId, ui: &mut egui::Ui, snarl: &mut Snarl<NodeDa
     let mut turbo = n.params.get(AREA_PRESS_TURBO_PARAM).and_then(|v| v.as_bool()).unwrap_or(false);
     let mut changed = false;
     let mut rects: Vec<egui::Rect> = Vec::new();
-    let mut mins = vec![word_w(ui, "one press mode for all")];
-    if lock {
-        mins.extend([150.0, 100.0, word_w(ui, "hold") + GAP + word_w(ui, "turbo")]);
-    }
+    // The row keeps its room, greyed while the switch is off, as the analog and tone rows
+    // do: the switch writes its value as it is clicked, so the frame that turns it on also
+    // draws the row, and a band cut without its room ran off the end of its cells.
+    let mins = vec![word_w(ui, "one press mode for all"), 150.0, 100.0, word_w(ui, "hold") + GAP + word_w(ui, "turbo")];
     let cells = pill_bands(ui, w, &mins);
     changed |= cr::word_toggle(ui, cells[0], &mut lock, "one press mode for all",
         "Rule every mapping's press mode from here, instead of card by card.", ("area_press_lock", node_id.0));
     rects.push(cells[0]);
-    if lock {
+    let mut ruled = false;
+    let splits = ui.add_enabled_ui(lock, |ui| {
         let modes: Vec<(String, &str)> = AREA_PRESS_MODES.iter().map(|m| (m.to_string(), press_mode_label(m))).collect();
         if let Some(m) = cr::pill_combo(ui, cells[1], "mode", &mode, &modes, "The press mode every mapping takes.", ("area_press_mode_pill", node_id.0)) {
             mode = m;
-            changed = true;
+            ruled = true;
         }
-        rects.push(cells[1]);
-        changed |= pill(ui, node_id, "area_press_ms", cells[2], "time", &mut ms, |v| format!("{v:.0} ms"), 1.0..=5000.0, 2.0,
+        ruled |= pill(ui, node_id, "area_press_ms", cells[2], "time", &mut ms, |v| format!("{v:.0} ms"), 1.0..=5000.0, 2.0,
             "The press mode's time window (pulse length for On press / On release, Enter / Leave).", None);
-        rects.push(cells[2]);
         let s = cr::split(cells[3], &[word_w(ui, "hold"), word_w(ui, "turbo")]);
-        changed |= cr::word_toggle(ui, s[0], &mut hold, "hold", "Hold the output for as long as the press lasts.", ("area_press_hold", node_id.0));
-        rects.push(s[0]);
-        changed |= cr::word_toggle(ui, s[1], &mut turbo, "turbo", "Repeat the output while held.", ("area_press_turbo", node_id.0));
-        rects.push(s[1]);
+        ruled |= cr::word_toggle(ui, s[0], &mut hold, "hold", "Hold the output for as long as the press lasts.", ("area_press_hold", node_id.0));
+        ruled |= cr::word_toggle(ui, s[1], &mut turbo, "turbo", "Repeat the output while held.", ("area_press_turbo", node_id.0));
+        s
+    }).inner;
+    changed |= ruled;
+    if lock {
+        rects.push(cells[1]);
+        rects.push(cells[2]);
+        rects.push(splits[0]);
+        rects.push(splits[1]);
     }
     publish_nav_field_rects(ui, node_id, &rects);
     if changed {
