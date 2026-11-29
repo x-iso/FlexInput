@@ -967,8 +967,16 @@ pub(crate) fn mapping_curve_editor(
     // A layer on screen changes this card: the curve the module's own card has, drawn
     // dashed under this one (which is the layer's, in `accent`, the layer's colour).
     ghost: Option<&[[f32; 2]]>,
+    // A card reading a trackpad's press: where the pad clicks on it, marked on the
+    // graph, and where a threshold starts out when turned on.
+    click_at: Option<f32>,
 ) -> bool {
     let mut changed = false;
+    // A new threshold starts where the pad clicks, as the curve gives it out;
+    // elsewhere at half.
+    let thr_default = click_at
+        .map(|c| flexinput_engine::sample_curve(pts, c.clamp(0.0, 1.0), &[]).clamp(0.01, 1.0))
+        .unwrap_or(0.5);
     let w = ui.available_width().clamp(140.0, 360.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 104.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -1109,12 +1117,22 @@ pub(crate) fn mapping_curve_editor(
     } else if thr_focused {
         // Threshold OFF but focused → hint the line at the default so South-to-
         // enable has an anchor.
-        let ly = to(0.0, 0.5).y;
+        let ly = to(0.0, thr_default).y;
         painter.add(egui::Shape::dashed_line(
             &[egui::pos2(g.left(), ly), egui::pos2(g.right(), ly)],
             egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.6)), 4.0, 4.0));
     }
 
+    // Where the pad clicks, on a card reading its press: a faint upright line.
+    if let Some(c) = click_at {
+        let x = to(c, 0.0).x;
+        let col = visuals.weak_text_color().gamma_multiply(0.8);
+        painter.add(egui::Shape::dashed_line(
+            &[egui::pos2(x, g.top()), egui::pos2(x, g.bottom())],
+            egui::Stroke::new(1.0_f32, col), 3.0, 3.0));
+        painter.text(egui::pos2(x + 3.0, g.bottom() - 1.0), egui::Align2::LEFT_BOTTOM, "click",
+            crate::settings::graph_font(9.5), col);
+    }
     // The module's own curve under a layer's, dashed.
     if let Some(own) = ghost.filter(|g| g.len() >= 2) {
         let line: Vec<egui::Pos2> = own.iter().map(|p| to(p[0], p[1])).collect();
@@ -1204,6 +1222,9 @@ pub(crate) fn mapping_curve_editor(
             let (label, hover) = if threshold_is_velocity {
                 ("Velocity threshold",
                  "A note counts only when it is struck at or above this velocity; softer strikes are ignored. The curve above shapes the note's aftertouch (else the channel's pressure, else its velocity) while it is held. Off = every strike counts.")
+            } else if click_at.is_some() {
+                ("Activation threshold",
+                 "Where the press fires this card, through its curve, and where the pad clicks for it: the pad's own click (the dashed upright line, set in the Calibration window) stays quiet while a card reads its press. Off: a digital card fires and clicks where the pad clicks; an analog card follows the whole press without a click. It starts at the pad's click point.")
             } else {
                 ("Activation threshold",
                  "Manual activation point for digital outputs: the binding is held while the curve's output sits on/above the orange line and releases the moment it dips below. Off = default behaviour (freq-modulated taps for analog mode, built-in stick threshold otherwise). Drag the line on the graph to tune it.")
@@ -1212,7 +1233,7 @@ pub(crate) fn mapping_curve_editor(
                 .on_hover_text(hover)
                 .changed()
             {
-                thr_val = if on { Some(0.5) } else { None };
+                thr_val = if on { Some(thr_default) } else { None };
                 changed = true;
             }
             if let Some(t) = thr_val.as_mut() {
@@ -1282,6 +1303,8 @@ pub(crate) fn mapping_card_curve_section(
     live_note: Option<LiveNote>,
     nav_uid: Option<usize>,
     adaptive: Option<AdaptiveRow>,
+    // A card reading a trackpad's press: the pad's click point, and its ticks.
+    press: Option<PressCard>,
 ) -> bool {
     // Render as a flush continuation of the header card above: zero the inter-item
     // gap (on THIS child ui only) and wrap the content in a frame with the card's
@@ -1387,6 +1410,7 @@ pub(crate) fn mapping_card_curve_section(
         live_mag, curve_accent, &vis, nav_uid, nav_field, note_input,
         live_note.filter(|_| note_input),
         ghost.as_deref(),
+        press.and_then(|p| p.click_at),
     );
     if changed {
         if pts == identity_curve() {
@@ -1401,6 +1425,9 @@ pub(crate) fn mapping_card_curve_section(
         }
     }
     if imu_scale_rows(ui, working, nav_field, accent) {
+        changed = true;
+    }
+    if press.is_some_and(|p| p.analog) && press_tick_rows(ui, open_id, working, nav_field, accent) {
         changed = true;
     }
     // Rel. center (adaptive) — the LAST row of the card body, under the curve +
@@ -1444,6 +1471,143 @@ pub(crate) fn mapping_card_curve_section(
             (pass, to_global * out.response.rect)));
     }
     out.inner
+}
+
+/// A mapping card reading a trackpad's press (the engine's `pad_press`): which
+/// pad, where it clicks on its press (the threshold a new one starts at), and
+/// whether the card is analog (it can tick through the press).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PressCard {
+    pub side: usize,
+    pub click_at: Option<f32>,
+    pub analog: bool,
+}
+
+/// Where pad `side` clicks on its press, as the first device behind the card
+/// that knows says (`automap::TOUCH_CLICK_AT_PINS`); none until the pad has a set
+/// click force or has clicked once.
+pub(crate) fn pad_click_at(
+    live_signals: &std::collections::HashMap<(String, String), Signal>,
+    devs: &[String],
+    side: usize,
+) -> Option<f32> {
+    let pin = flexinput_core::automap::TOUCH_CLICK_AT_PINS[side.min(1)];
+    devs.iter().find_map(|d| live_signals.get(&(d.clone(), pin.to_string())).map(|s| s.as_float()))
+}
+
+/// A Remapper card reading a trackpad's press: a press pin among its inputs, or
+/// in the Analog press mode a trackpad click, read as its press.
+pub(crate) fn remapper_press_card(
+    card: &serde_json::Map<String, Value>,
+    live_signals: &std::collections::HashMap<(String, String), Signal>,
+    devs: &[String],
+) -> Option<PressCard> {
+    use flexinput_core::automap::{click_pressure_pin, TOUCH_PRESSURE_PINS};
+    let analog = card.get("mode").and_then(|v| v.as_str()) == Some("analog");
+    let of = |p: &str| TOUCH_PRESSURE_PINS.iter().position(|q| *q == p);
+    let side = card.get("in").and_then(|v| v.as_array())?.iter().filter_map(|v| v.as_str())
+        .find_map(|p| of(p).or_else(|| if analog { click_pressure_pin(p).and_then(of) } else { None }))?;
+    Some(PressCard { side, click_at: pad_click_at(live_signals, devs, side), analog })
+}
+
+/// Gamepad fields of an analog press card's ticks: strength, steps, softness and
+/// the strength-curve toggle.
+pub(crate) const PRESS_TICK_FIELDS: [u64; 4] = [14, 15, 16, 17];
+
+/// An analog press card's ticks through the press: their strength (off at 0),
+/// and while on how many steps the press is cut into, their softness, and
+/// optionally a curve of their strength over the press. Under the curve, so in
+/// the opened section. Returns true when one changed.
+fn press_tick_rows(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    working: &mut serde_json::Map<String, Value>,
+    nav_field: Option<u64>,
+    accent: egui::Color32,
+) -> bool {
+    use flexinput_engine::eval::{
+        PRESS_SOFT_KEY, PRESS_STEPS_DEFAULT, PRESS_STEPS_KEY, PRESS_STEPS_MAX, PRESS_STEPS_MIN, PRESS_TICK_CURVE_KEY,
+        PRESS_TICK_KEY,
+    };
+    let num = |w: &serde_json::Map<String, Value>, k: &str, d: f32| w.get(k).and_then(|v| v.as_f64()).map_or(d, |v| v as f32);
+    let put = |w: &mut serde_json::Map<String, Value>, k: &str, v: f32, default: f32| {
+        if (v - default).abs() < 1e-6 { w.remove(k); } else { w.insert(k.into(), serde_json::json!(v)); }
+    };
+    let ring = |ui: &egui::Ui, r: &egui::Response, field: u64| {
+        if nav_field == Some(field) {
+            ui.painter().rect_stroke(r.rect.expand(2.0), 3.0,
+                egui::Stroke::new(1.5_f32, accent), egui::StrokeKind::Outside);
+            r.scroll_to_me(None);
+        }
+    };
+    let gp = " Gamepad: enter the card, cycle to this field, change with up/down.";
+    let mut changed = false;
+    let mut tick = num(working, PRESS_TICK_KEY, 0.0) as f64 * 100.0;
+    let mut steps = num(working, PRESS_STEPS_KEY, PRESS_STEPS_DEFAULT);
+    let mut soft = num(working, PRESS_SOFT_KEY, 0.0) * 100.0;
+    let mut curved = working.contains_key(PRESS_TICK_CURVE_KEY);
+    ui.add_space(3.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(6.0);
+        let dv = ui.add(egui::DragValue::new(&mut tick).range(0.0..=100.0).speed(0.5)
+                .custom_formatter(|v, _| tick_text(v)).custom_parser(tick_parse).prefix("ticks "))
+            .on_hover_text(format!("A haptic tick on the pad at each step of the press, pressing in and                 easing off, instead of the pad's click. Their strength; off at 0.{gp}"));
+        ring(ui, &dv, PRESS_TICK_FIELDS[0]);
+        if dv.changed() {
+            put(working, PRESS_TICK_KEY, (tick.round() / 100.0) as f32, 0.0);
+            changed = true;
+        }
+        if tick <= 0.0 {
+            return;
+        }
+        let dv = ui.add(egui::DragValue::new(&mut steps).range(PRESS_STEPS_MIN..=PRESS_STEPS_MAX).speed(0.1)
+                .fixed_decimals(0).prefix("steps "))
+            .on_hover_text(format!("How many steps the press, from a touch to the hardest, is cut into: a                 tick as each is passed.{gp}"));
+        ring(ui, &dv, PRESS_TICK_FIELDS[1]);
+        if dv.changed() {
+            put(working, PRESS_STEPS_KEY, steps.round(), PRESS_STEPS_DEFAULT);
+            changed = true;
+        }
+        let dv = ui.add(egui::DragValue::new(&mut soft).range(0.0..=100.0).speed(0.5).fixed_decimals(0)
+                .prefix("soft ").suffix("%"))
+            .on_hover_text(format!("At 0 each tick is the pad's own click, sharp. Above 0 it is a short tone                 that fades in and out by this much, rounder the higher it goes.{gp}"));
+        ring(ui, &dv, PRESS_TICK_FIELDS[2]);
+        if dv.changed() {
+            put(working, PRESS_SOFT_KEY, soft.round() / 100.0, 0.0);
+            changed = true;
+        }
+        let cb = ui.checkbox(&mut curved, egui::RichText::new("stronger deeper").small())
+            .on_hover_text(format!("The ticks' strength follows a curve over the press (drawn below),                 so a harder press ticks harder. Off: the same all the way.{gp}"));
+        ring(ui, &cb, PRESS_TICK_FIELDS[3]);
+        if cb.changed() {
+            if curved {
+                working.insert(PRESS_TICK_CURVE_KEY.into(), serde_json::json!([[0.0, 0.25], [1.0, 1.0]]));
+            } else {
+                working.remove(PRESS_TICK_CURVE_KEY);
+            }
+            changed = true;
+        }
+    });
+    if tick > 0.0 && curved {
+        let mut pts: Vec<[f32; 2]> = working.get(PRESS_TICK_CURVE_KEY).and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|p| {
+                let q = p.as_array()?;
+                Some([q.first()?.as_f64()? as f32, q.get(1)?.as_f64()? as f32])
+            }).collect())
+            .unwrap_or_default();
+        if pts.len() < 2 {
+            pts = vec![[0.0, 0.25], [1.0, 1.0]];
+        }
+        let vis = ui.visuals().clone();
+        if mapping_curve_editor(ui, id.with("press_tick_curve"), &mut pts, None, None, accent, &vis,
+            None, None, false, None, None, None)
+        {
+            working.insert(PRESS_TICK_CURVE_KEY.into(),
+                Value::Array(pts.iter().map(|p| serde_json::json!([p[0], p[1]])).collect()));
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Gamepad field of a card's IMU range for `kind` (10–12), and of its Log/Exp.
@@ -3713,6 +3877,20 @@ pub(crate) fn render_touch_zone_cards(
         }
         _ => None,
     };
+    // Where each pad clicks on its press, for a press card's threshold and graph.
+    let press_devs: Vec<String> = if pad_press || area_press.is_some() {
+        remapper_upstream_device_ids(snarl, node_id, 0, automap_parent)
+    } else {
+        Vec::new()
+    };
+    let field_split = snarl.get_node(node_id)
+        .and_then(|n| n.params.get("field_mode").and_then(|v| v.as_str())) == Some("split");
+    // The pad a zone of field `f` reads the press of: its own on split pads, else
+    // the first.
+    let tz_press_side = if field_split { sel_f.min(1) } else { 0 };
+    let area_side = snarl.get_node(node_id)
+        .and_then(|n| n.params.get("area_input").and_then(|v| v.as_str()))
+        .map_or(0, |i| usize::from(i == "touch2"));
     let live_press: Option<f32> = tz_live_defl.filter(|_| pad_press).and_then(|_| {
         let split = snarl.get_node(node_id)
             .and_then(|n| n.params.get("field_mode").and_then(|v| v.as_str())) == Some("split");
@@ -3847,9 +4025,15 @@ pub(crate) fn render_touch_zone_cards(
                     });
                     let by_press = working.get("by_press").and_then(|v| v.as_bool()).unwrap_or(false);
                     if let (Some(live), true, "area_in") = (area_press, by_press, cur.as_str()) {
+                        // Going by the press, the card can tick through it.
+                        let press = Some(PressCard {
+                            side: area_side,
+                            click_at: pad_click_at(live_signals, &press_devs, area_side),
+                            analog: true,
+                        });
                         mapping_card_curve_section(
                             ui, node_id, "zone_maps", i, &mut working,
-                            true, live, None, None, None,
+                            true, live, None, None, None, press,
                         );
                     }
                 }
@@ -3861,9 +4045,18 @@ pub(crate) fn render_touch_zone_cards(
                 // click card on a pad with a press shapes that press, with a
                 // threshold where it fires.
                 if press_card {
+                    // An Analog card driving a trigger follows the press, and can
+                    // tick through it.
+                    let analog = working.get("mode").and_then(|v| v.as_str()) == Some("analog")
+                        && out_pins.iter().any(|p| matches!(p.as_str(), "left_trigger" | "right_trigger"));
+                    let press = Some(PressCard {
+                        side: tz_press_side,
+                        click_at: pad_click_at(live_signals, &press_devs, tz_press_side),
+                        analog,
+                    });
                     mapping_card_curve_section(
                         ui, node_id, "zone_maps", i, &mut working,
-                        true, live_press, None, None, None,
+                        true, live_press, None, None, None, press,
                     );
                 } else if card_analog || is_swipe {
                     let own = working.get("adaptive").and_then(|v| v.as_f64()).unwrap_or(0.30) as f32;
@@ -3884,7 +4077,7 @@ pub(crate) fn render_touch_zone_cards(
                     mapping_card_curve_section(
                         ui, node_id, "zone_maps", i, &mut working,
                         is_swipe, card_live_mag(&in_pins), None,
-                        if card_analog { nav_uid } else { None }, adaptive,
+                        if card_analog { nav_uid } else { None }, adaptive, None,
                     );
                 }
             },

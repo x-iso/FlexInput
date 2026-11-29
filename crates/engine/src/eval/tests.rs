@@ -10027,3 +10027,184 @@ mod bound_flick_tests {
     }
 
 }
+
+#[cfg(test)]
+mod pad_press_tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    const PAD: &str = "sdl:generic:steam";
+    const DT: f32 = 0.002;
+
+    fn node(module_id: &str, key: &str, cards: Value) -> NodeSnap {
+        let mut params = HashMap::new();
+        params.insert("_automap_device_id".to_string(), Value::String(PAD.into()));
+        params.insert(key.to_string(), cards);
+        NodeSnap {
+            node_uid: 7,
+            module_id: module_id.to_string(),
+            params,
+            n_outputs: 1,
+            input_sources: Vec::new(),
+            device_id: None,
+            output_pin_ids: Vec::new(),
+            aux_f32_override: None,
+            sink_target: None,
+            inline_subgraph: None,
+        }
+    }
+
+    /// The left pad touched in its middle, pressed `p`, its own click down or not.
+    fn pad(p: f32, clicked: bool) -> BusMap {
+        let mut m = BusMap::default();
+        let mut put = |pin: &str, s: Signal| { m.insert((PAD.to_string(), pin.to_string()), s); };
+        put("touch1_active", Signal::Bool(true));
+        put("touch1_x", Signal::Float(0.0));
+        put("touch1_y", Signal::Float(0.0));
+        put("touch1_pressure", Signal::Float(p));
+        put("btn_touchpad", Signal::Bool(clicked));
+        m
+    }
+
+    /// What a module told the pad about its press cards: (owned, passed), left pad.
+    fn told(c: &BusMap) -> (bool, f32) {
+        let key = format!("{FEEDBACK_PAD_PRESS}{PAD}");
+        (
+            c.get_pin(&key, &OWN_PINS[0]).is_some_and(|s| s.as_float() > 0.5),
+            c.get_pin(&key, &PASSED_PINS[0]).map_or(0.0, |s| s.as_float()),
+        )
+    }
+
+    fn remap(n: &NodeSnap, sigs: &BusMap, st: &mut HashMap<usize, NodeState>) -> BusMap {
+        let mut c = BusMap::default();
+        eval_remapper_node(n, 7, sigs, &mut c, st, DT);
+        c
+    }
+
+    /// A Remapper card on the press with a threshold fires and clicks there, over
+    /// the sensor's whole range; without one it fires where the pad clicks, and
+    /// its click is the pad's own.
+    #[test]
+    fn a_remapper_press_card_fires_and_clicks_at_its_threshold() {
+        let n = node("module.remapper", "mappings",
+            json!([{ "in": ["touch1_pressure"], "out": ["btn_south"], "threshold": 0.7 }]));
+        let mut st = HashMap::new();
+        let c = remap(&n, &pad(0.6, true), &mut st);
+        assert_eq!(told(&c), (true, 0.0), "the pad's own click passed, the card's not");
+        assert_ne!(c.get_pin(&"remap:7", &"btn_south"), Some(&Signal::Bool(true)));
+        let c = remap(&n, &pad(0.8, true), &mut st);
+        assert_eq!(told(&c), (true, 1.0));
+        assert_eq!(c.get_pin(&"remap:7", &"btn_south"), Some(&Signal::Bool(true)), "fires past 0.7");
+
+        let n = node("module.remapper", "mappings", json!([{ "in": ["touch1_pressure"], "out": ["btn_south"] }]));
+        let mut st = HashMap::new();
+        let c = remap(&n, &pad(0.9, false), &mut st);
+        assert_eq!(told(&c), (true, 0.0), "hard, but the pad hasn't clicked");
+        assert_ne!(c.get_pin(&"remap:7", &"btn_south"), Some(&Signal::Bool(true)));
+        let c = remap(&n, &pad(0.3, true), &mut st);
+        assert_eq!(told(&c), (true, 1.0), "the pad's click, the card's click point");
+        assert_eq!(c.get_pin(&"remap:7", &"btn_south"), Some(&Signal::Bool(true)));
+    }
+
+    /// An analog card on the press drives its trigger over the whole range and
+    /// ticks the pad at each step; it owns the click without a click point.
+    #[test]
+    fn an_analog_press_card_ticks_through_the_press() {
+        let n = node("module.remapper", "mappings", json!([{
+            "in": ["touch1_pressure"], "out": ["right_trigger"], "mode": "analog",
+            PRESS_TICK_KEY: 0.6, PRESS_STEPS_KEY: 4,
+        }]));
+        let mut st = HashMap::new();
+        let key = (format!("{FEEDBACK_INJECT}{PAD}"), "tp_l_click".to_string());
+        let (mut rises, mut was) = (0, false);
+        let mut last = BusMap::default();
+        for k in 0..=200 {
+            let c = remap(&n, &pad(k as f32 / 200.0, k > 150), &mut st);
+            let up = c.contains_key(&key);
+            if up && !was { rises += 1; }
+            was = up;
+            last = c;
+        }
+        assert_eq!(rises, 3, "a quarter, a half, three quarters");
+        assert_eq!(told(&last), (true, 0.0), "no click point: the pad's own click passes nothing");
+        let rt = last.get_pin(&"remap:7", &"right_trigger").map(|s| s.as_float()).unwrap_or(0.0);
+        assert!((rt - 1.0).abs() < 1e-4, "the whole range: {rt}");
+    }
+
+    /// A Touch Zones click card with a threshold reads the press in its zone,
+    /// owns the pad's click and passes it at its threshold.
+    #[test]
+    fn a_touch_zones_threshold_card_clicks_at_it() {
+        let mut n = node("module.touch_zones", "zone_maps", json!([
+            { "f": 0, "z": 0, "in": ["tz_click"], "out": ["btn_south"], "threshold": 0.5 },
+        ]));
+        n.params.insert("zone_mode".into(), json!("mapping"));
+        let mut st = HashMap::new();
+        let mut run = |p: f32| {
+            let mut c = BusMap::default();
+            eval_touch_zones_map_node(&n, 7, &pad(p, false), &mut c, &mut st, DT);
+            told(&c)
+        };
+        assert_eq!(run(0.4), (true, 0.0));
+        assert_eq!(run(0.55), (true, 1.0));
+        assert_eq!(run(0.46), (true, 1.0), "resting just under: still past");
+        assert_eq!(run(0.3), (true, 0.0));
+    }
+
+    /// An Area Mapper card going by the press owns the pad's click while the point
+    /// is in its cell, and ticks through the press into the node's own queue.
+    #[test]
+    fn an_area_by_press_card_ticks_and_clicks() {
+        let mut n = node("module.area_mapper", "zone_maps", json!([{
+            "z": 0, "out": ["right_trigger"], "by_press": true, "threshold": 0.5,
+            PRESS_TICK_KEY: 0.5, PRESS_STEPS_KEY: 8,
+        }]));
+        n.params.insert(AREA_INPUT_PARAM.into(), json!("touch1"));
+        let mut st = HashMap::new();
+        let key = (format!("{FEEDBACK_INJECT}{PAD}"), "tp_l_click".to_string());
+        let (mut rises, mut was, mut passed) = (0, false, Vec::new());
+        for k in 0..=100 {
+            let mut c = BusMap::default();
+            eval_area_mapper_node(&n, 7, &pad(k as f32 / 100.0, false), &mut c, &mut st, DT);
+            let up = c.contains_key(&key);
+            if up && !was { rises += 1; }
+            was = up;
+            passed.push(told(&c));
+        }
+        assert_eq!(rises, 7, "seven steps of eight");
+        assert_eq!(passed[40], (true, 0.0));
+        assert_eq!(passed[60], (true, 1.0), "past its threshold");
+    }
+
+    /// The feedback pass hands the cards' ownership and count to the pad, and
+    /// nothing while no card reads its press.
+    #[test]
+    fn the_pad_is_told_its_cards_click() {
+        let mut sink = node("device.sink", "unused", Value::Null);
+        sink.sink_target = Some(crate::graph::SinkTarget {
+            device_id: PAD.to_string(),
+            pin_ids: vec!["tp_l_click".to_string(), "tp_r_click".to_string()],
+            multi_sources: vec![Vec::new(); 2],
+            automap_source: None,
+            automap_fallback_dev: None,
+            feedback_sources: Vec::new(),
+            is_self_sink: false,
+            digital_trigger_bridge: false,
+            compiled: Default::default(),
+        });
+        let st = sink.sink_target.as_ref().unwrap();
+        let mut collector = BusMap::default();
+        let mut out = BusMap::default();
+        apply_pad_click(st, &HashMap::new(), &collector, &mut out);
+        assert!(out.get_pin(&PAD, &"pad_click_cards_l").is_none());
+        let key = format!("{FEEDBACK_PAD_PRESS}{PAD}");
+        collector.set_pin(&key, &OWN_PINS[0], Signal::Float(1.0));
+        collector.set_pin(&key, &PASSED_PINS[0], Signal::Float(2.0));
+        let mut out = BusMap::default();
+        apply_pad_click(st, &HashMap::new(), &collector, &mut out);
+        assert_eq!(out.get_pin(&PAD, &"pad_click_cards_l"), Some(&Signal::Float(1.0)));
+        assert_eq!(out.get_pin(&PAD, &"pad_click_passed_l"), Some(&Signal::Float(2.0)));
+        assert!(out.get_pin(&PAD, &"pad_click_cards_r").is_none(), "the other pad, its own");
+    }
+}

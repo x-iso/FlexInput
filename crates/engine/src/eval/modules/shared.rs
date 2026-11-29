@@ -128,6 +128,17 @@ impl MappingShape {
             _ => None,
         }
     }
+
+    /// Whether one input holds a digital card: past its threshold
+    /// ([`analog_gate`](Self::analog_gate)), else held as a button. A trackpad's
+    /// press runs over the sensor's whole range, so without a threshold it holds
+    /// where the pad clicks: while the pad's own click is down.
+    pub(crate) fn held(&self, upstream: &PinSigs, pin: &str) -> bool {
+        self.analog_gate(upstream, pin).unwrap_or_else(|| match press_side(pin, false) {
+            Some(side) => pad_clicked(upstream, side),
+            None => upstream.get(pin).is_some_and(|s| s.as_bool()),
+        })
+    }
 }
 
 /// The card's `curve` points, or empty when absent/malformed.

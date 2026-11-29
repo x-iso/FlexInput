@@ -422,13 +422,11 @@ struct Tracking {
 }
 
 impl Tracking {
-    /// A pad's press: its pressure over the force it clicks at, the set one or
-    /// its own click's once seen (until then the sensor's whole scale), and 1
-    /// from there on.
-    fn press(&self, i: usize, pressure: f32) -> f32 {
+    /// Where a pad clicks on its pressure's scale: the set force, else its own
+    /// click's once seen.
+    fn click_at(&self, i: usize) -> Option<f32> {
         let set = self.config.click_force[i];
-        let force = if set > 0.0 { Some(set) } else { self.pads[i].own_force };
-        (pressure / force.unwrap_or(1.0).max(0.01)).clamp(0.0, 1.0)
+        if set > 0.0 { Some(set) } else { self.pads[i].own_force }
     }
 
     fn process(&mut self, r: &mut Report, now: Instant) {
@@ -862,7 +860,7 @@ impl DeviceBackend for SteamControllerBackend {
     fn poll(&mut self) -> Vec<(String, String, Signal)> {
         let mut out = Vec::new();
         for pad in &mut self.pads {
-            let (report, buttons, imu, reports, own_force, pressure, press) = {
+            let (report, buttons, imu, reports, own_force, pressure, click_at) = {
                 let mut s = pad.slot.lock();
                 if !s.connected {
                     continue;
@@ -876,8 +874,8 @@ impl DeviceBackend for SteamControllerBackend {
                     let touched = s.report.buttons & [bit::LEFT_PAD_TOUCH, bit::RIGHT_PAD_TOUCH][i] != 0;
                     if touched { f32::from(s.report.pressure[i]) / 32768.0 } else { 0.0 }
                 });
-                let press = [0, 1].map(|i| s.tracking.press(i, pressure[i]));
-                (s.report, buttons, s.imu, std::mem::take(&mut s.reports), own_force, pressure, press)
+                let click_at = [0, 1].map(|i| s.tracking.click_at(i));
+                (s.report, buttons, s.imu, std::mem::take(&mut s.reports), own_force, pressure, click_at)
             };
             let dev = pad.dev_id.as_str();
             if reports > 0 {
@@ -895,14 +893,20 @@ impl DeviceBackend for SteamControllerBackend {
             }
             // Its touch fields are its two trackpads, not two fingers on one.
             out.push((dev.to_owned(), flexinput_core::automap::TOUCH_PADS_PIN.into(), Signal::Float(2.0)));
-            // The trackpads' press; and their pressure and where their own click
-            // sets, for the Calibration window.
+            // The trackpads' press over the sensor's whole range, and where each
+            // clicks on it (a press card's default threshold); and for the
+            // Calibration window the same pressure and where their own click sets.
             for i in 0..2 {
-                use flexinput_core::automap::{TOUCH_OWN_FORCE_PINS, TOUCH_PRESSURE_PINS, TOUCH_RAW_PRESSURE_PINS};
-                out.push((dev.to_owned(), TOUCH_PRESSURE_PINS[i].into(), Signal::Float(press[i])));
+                use flexinput_core::automap::{
+                    TOUCH_CLICK_AT_PINS, TOUCH_OWN_FORCE_PINS, TOUCH_PRESSURE_PINS, TOUCH_RAW_PRESSURE_PINS,
+                };
+                out.push((dev.to_owned(), TOUCH_PRESSURE_PINS[i].into(), Signal::Float(pressure[i].clamp(0.0, 1.0))));
                 out.push((dev.to_owned(), TOUCH_RAW_PRESSURE_PINS[i].into(), Signal::Float(pressure[i])));
                 if let Some(f) = own_force[i] {
                     out.push((dev.to_owned(), TOUCH_OWN_FORCE_PINS[i].into(), Signal::Float(f)));
+                }
+                if let Some(f) = click_at[i] {
+                    out.push((dev.to_owned(), TOUCH_CLICK_AT_PINS[i].into(), Signal::Float(f)));
                 }
             }
             // Each report since the last poll through the spike filter as one,
@@ -1117,21 +1121,19 @@ mod tests {
         assert!(t.pads[0].own_force.is_some_and(|f| (f - 0.7).abs() < 1e-3), "{:?}", t.pads[0].own_force);
     }
 
-    // The press is 1 at the click: the set force, else the pad's own once seen,
-    // else the sensor's whole scale.
+    // A pad clicks at the set force, else at its own once seen, else nowhere yet.
     #[test]
-    fn the_press_reaches_one_where_the_pad_clicks() {
+    fn a_pad_clicks_at_its_set_force_else_its_own() {
         let mut t = Tracking { config: TrackingConfig { click_force: [0.4, 0.0], ..Default::default() }, ..Default::default() };
-        assert!((t.press(0, 0.2) - 0.5).abs() < 1e-6);
-        assert_eq!(t.press(0, 0.6), 1.0, "past the click, held at 1");
-        assert!((t.press(1, 0.2) - 0.2).abs() < 1e-6, "the right pad's force is its own");
+        assert_eq!(t.click_at(0), Some(0.4));
+        assert_eq!(t.click_at(1), None, "the right pad's force is its own, and none seen");
         assert!(t.config.set("tp_click_force_r", 0.8));
-        assert!((t.press(1, 0.2) - 0.25).abs() < 1e-6);
+        assert_eq!(t.click_at(1), Some(0.8));
         t.config.click_force = [0.0; 2];
-        assert!((t.press(0, 0.2) - 0.2).abs() < 1e-6, "no click seen yet");
-        t.pads[0].own_force = Some(0.8);
-        assert!((t.press(0, 0.2) - 0.25).abs() < 1e-6);
-        assert!((t.press(1, 0.2) - 0.2).abs() < 1e-6, "each pad its own");
+        assert_eq!(t.click_at(0), None, "no click seen yet");
+        t.pads[0].own_force = Some(0.3);
+        assert_eq!(t.click_at(0), Some(0.3));
+        assert_eq!(t.click_at(1), None, "each pad its own");
     }
 
     // Click stabilisation holds the pointer as the press builds, then goes on

@@ -2104,6 +2104,18 @@ impl FlexInputApp {
                 nav_fields.push(crate::canvas::viewer::IMU_LOG_FIELD as usize);
             }
         }
+        // Fields 14–17: an analog press card's ticks, the row under the curve — their
+        // strength, and while on their steps, softness and strength curve.
+        if curve_open && self.nav_card_press(outer_id, idx).is_some_and(|p| p.analog) {
+            let [strength, steps, soft, curve] = crate::canvas::viewer::PRESS_TICK_FIELDS.map(|f| f as usize);
+            nav_fields.push(strength);
+            let on = self.nav_remap_card_json(outer_id, idx)
+                .and_then(|m| m.get(flexinput_engine::eval::PRESS_TICK_KEY).and_then(|v| v.as_f64()))
+                .is_some_and(|v| v > 0.0);
+            if on {
+                nav_fields.extend([steps, soft, curve]);
+            }
+        }
         // Field 7 (Touch Zones only): the per-card "Rel. center" (adaptive) slider,
         // shown for the same cards the body reveals it on — so it's finally gamepad-
         // reachable, changed with up/down like any other field.
@@ -2315,6 +2327,14 @@ impl FlexInputApp {
                         m.insert("in".into(), serde_json::json!([next]));
                         true
                     });
+                }
+            }
+            14..=17 => {
+                // An analog press card's ticks: up/down step the values, South (and
+                // up/down) the strength curve.
+                let dir = if south && field == 17 { 0 } else { edit_press };
+                if dir != 0 || (south && field == 17) {
+                    self.nav_step_card_press_tick(outer_id, idx, field as u64, dir);
                 }
             }
             7 => {

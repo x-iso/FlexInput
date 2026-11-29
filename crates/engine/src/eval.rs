@@ -1346,7 +1346,7 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
         apply_default_trigger_effects(st, &snap.params, &collector_sigs, sink_outputs);
         let clicks = &mut state.entry(snap.node_uid).or_default().trigger_clicks;
         apply_trigger_click(st, &snap.params, raw_dev_sigs, clicks, dt, sink_outputs);
-        apply_pad_click(st, &snap.params, sink_outputs);
+        apply_pad_click(st, &snap.params, &collector_sigs, sink_outputs);
         apply_trackpad_tracking(st, &snap.params, sink_outputs);
         apply_grip_sensor(st, &snap.params, sink_outputs);
     }

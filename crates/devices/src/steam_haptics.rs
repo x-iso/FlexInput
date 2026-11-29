@@ -443,11 +443,18 @@ impl ClickPins {
 // ── Pad click feedback ────────────────────────────────────────────────────────
 
 /// A click on each trackpad as it is pressed, and optionally released, set in the
-/// Calibration window, each pad its own.
+/// Calibration window, each pad its own. While mapping cards read a pad's press
+/// they own its click (`automap::PAD_CLICK_CARD_PINS`): it plays as the count of
+/// their click points passed goes up and down, and not at the pad's own click.
 #[derive(Default)]
 struct PadClickFeedback {
     sides: [PadClickSide; 2],
     held: [bool; 2],
+    /// Each pad: whether cards own its click, how many of their click points the
+    /// press is past, and how many of those have been played.
+    cards: [bool; 2],
+    passed: [u32; 2],
+    played: [u32; 2],
 }
 
 /// One trackpad's click feedback. `mode` is the `automap::PAD_CLICK_*` bits,
@@ -469,9 +476,20 @@ impl Default for PadClickSide {
 }
 
 impl PadClickFeedback {
-    /// Takes a pad click pin (`automap::PAD_CLICK_PINS`); false for any other.
+    /// Takes a pad click pin (`automap::PAD_CLICK_PINS`, `PAD_CLICK_CARD_PINS`);
+    /// false for any other.
     fn set(&mut self, pin: &str, level: f32) -> bool {
-        use flexinput_core::automap::PAD_CLICK_PINS;
+        use flexinput_core::automap::{PAD_CLICK_CARD_PINS, PAD_CLICK_PINS};
+        for (side, [cards, passed]) in PAD_CLICK_CARD_PINS.iter().enumerate() {
+            if pin == *cards {
+                self.cards[side] = level > 0.5;
+                return true;
+            }
+            if pin == *passed {
+                self.passed[side] = level.max(0.0).round() as u32;
+                return true;
+            }
+        }
         let Some((side, field)) = PAD_CLICK_PINS.iter().enumerate()
             .find_map(|(side, pins)| pins.iter().position(|p| *p == pin).map(|f| (side, f))) else {
             return false;
@@ -496,17 +514,26 @@ impl PadClickFeedback {
             let s = self.sides[side];
             let gain_db = s.gain_db.clamp(GAIN_DB_MIN, 24.0).round() as i8;
             let was = std::mem::replace(&mut self.held[side], down[side]);
-            if s.mode & PAD_CLICK_ON == 0 || was == down[side] {
+            // Owned by cards, a click point passed is a press and one let go a
+            // release; the pad's own click goes by unplayed.
+            let (press, release) = if self.cards[side] {
+                let before = std::mem::replace(&mut self.played[side], self.passed[side]);
+                (self.passed[side] > before, self.passed[side] < before)
+            } else {
+                self.played[side] = 0;
+                (down[side] && !was, !down[side] && was)
+            };
+            if s.mode & PAD_CLICK_ON == 0 || !(press || release) {
                 continue;
             }
-            if !down[side] && s.mode & PAD_CLICK_ON_RELEASE == 0 {
+            if release && s.mode & PAD_CLICK_ON_RELEASE == 0 {
                 continue;
             }
             out[side] = Some(if s.mode & PAD_CLICK_TONE != 0 {
-                let gain_db = if down[side] { gain_db } else { gain_db.saturating_add(PAD_RELEASE_DB) };
+                let gain_db = if press { gain_db } else { gain_db.saturating_add(PAD_RELEASE_DB) };
                 Cmd::PadTone { side, gain_db, shape: ClickShape::new(s.hz, s.ms, s.soft) }
             } else {
-                let strong = down[side] && s.mode & PAD_CLICK_STRONG != 0;
+                let strong = press && s.mode & PAD_CLICK_STRONG != 0;
                 let command = if strong { COMMAND_CLICK_STRONG } else { COMMAND_CLICK };
                 Cmd::PadClick { side, command, gain_db }
             });
@@ -1536,6 +1563,32 @@ mod tests {
         assert!(fb.set("pad_click_mode_r", 0.0));
         assert_eq!(fb.step([false, true]), [firmware(0, COMMAND_CLICK), None]);
         assert!(!fb.set("pad_click_mode", 1.0), "no shared pin");
+    }
+
+    /// Cards owning a pad's click: it plays as their passed count rises and falls,
+    /// and the pad's own click is quiet; let go, the pad's own comes back without
+    /// a click for a press already held.
+    #[test]
+    fn cards_owning_a_pad_click_at_their_points_not_its_own() {
+        use flexinput_core::automap::{PAD_CLICK_ON, PAD_CLICK_ON_RELEASE};
+        let firmware = |side, command| Some(Cmd::PadClick { side, command, gain_db: 0 });
+        let mut fb = PadClickFeedback::default();
+        assert!(fb.set("pad_click_mode_l", f32::from(PAD_CLICK_ON | PAD_CLICK_ON_RELEASE)));
+        assert!(fb.set("pad_click_cards_l", 1.0));
+        assert_eq!(fb.step([true, false]), [None, None], "the pad's own click, quiet");
+        assert!(fb.set("pad_click_passed_l", 1.0));
+        assert_eq!(fb.step([true, false]), [firmware(0, COMMAND_CLICK), None], "a card's point passed");
+        assert_eq!(fb.step([true, false]), [None, None], "once");
+        assert!(fb.set("pad_click_passed_l", 2.0));
+        assert_eq!(fb.step([false, false]), [firmware(0, COMMAND_CLICK), None], "a second card's point");
+        assert!(fb.set("pad_click_passed_l", 0.0));
+        assert_eq!(fb.step([false, false]), [firmware(0, COMMAND_CLICK), None], "let go: a release");
+        assert!(fb.set("pad_click_cards_l", 0.0));
+        assert_eq!(fb.step([true, false]), [firmware(0, COMMAND_CLICK), None], "its own again");
+        assert!(fb.set("pad_click_cards_l", 1.0));
+        assert_eq!(fb.step([true, false]), [None, None]);
+        assert!(fb.set("pad_click_cards_l", 0.0));
+        assert_eq!(fb.step([true, false]), [None, None], "a press held through the change doesn't click");
     }
 
     #[test]

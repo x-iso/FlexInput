@@ -106,8 +106,10 @@ pub(crate) fn eval_touch_zones_map_node(
     };
     let trees = [field_tree(0), field_tree(1)];
     let mut zone_hit: HashMap<(usize, usize), (f32, f32)> = HashMap::new();
-    // The press of the finger in each zone, on a pad that reports one.
+    // The press of the finger in each zone, on a pad that reports one, and which
+    // pad it is (the harder, with a finger of each in one zone).
     let mut zone_press: HashMap<(usize, usize), f32> = HashMap::new();
+    let mut zone_press_side: HashMap<(usize, usize), usize> = HashMap::new();
     for finger in 0..2usize {
         let (px, py, pa) = [("touch1_x", "touch1_y", "touch1_active"),
                             ("touch2_x", "touch2_y", "touch2_active")][finger];
@@ -128,8 +130,12 @@ pub(crate) fn eval_touch_zones_map_node(
         } else { idx };
         zone_hit.insert((field, eff), (lx, ly));
         if let Some(p) = read(automap::TOUCH_PRESSURE_PINS[finger]) {
-            let e = zone_press.entry((field, eff)).or_insert(0.0);
-            *e = e.max(p.as_float().clamp(0.0, 1.0));
+            let p = p.as_float().clamp(0.0, 1.0);
+            let e = zone_press.entry((field, eff)).or_insert(-1.0);
+            if p > *e {
+                *e = p;
+                zone_press_side.insert((field, eff), finger);
+            }
         }
     }
     let click = |field: usize| -> bool {
@@ -452,20 +458,9 @@ pub(crate) fn eval_touch_zones_map_node(
             None => ball.fill(0.0),
         }
     }
-    // Each finger's haptics go out on its trackpad's click pin, one after another: the
-    // zone borders it crossed play first, and its travel tick only when nothing waits,
-    // so the ticks never lag the crossings.
-    let min_secs = haptic_min_secs();
-    for finger in 0..2 {
-        let pulse = &mut ns.aux_f32[finger * slots_per + PULSE_AT..(finger + 1) * slots_per];
-        let mut new = std::mem::take(&mut cross[finger]);
-        if let Some(t) = ticks[finger].filter(|_| new.is_empty() && haptic_queue_empty(pulse)) {
-            new.push(t);
-        }
-        if let Some(bump) = area_haptic_pulses(&new, pulse, min_secs, dt) {
-            play_haptic_bump(collector_sigs, &pads, &dev_id, ["touch1", "touch2"][finger], bump);
-        }
-    }
+    // Cards reading the press in their zone own that pad's click (`pad_press`).
+    let mut press_st = ns.pad_press.take();
+    let mut press_pass = PadPress::default();
 
     for (i, card) in cards.iter().enumerate() {
         let field = card.get("f").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -536,6 +531,24 @@ pub(crate) fn eval_touch_zones_map_node(
 
         let press = PressParams::from_card(card);
         let held = press.gate(raw_held, press_state_get(ns, i), dt);
+        // Reading the press in its zone, a card owns that pad's click: a touch or
+        // click card with a threshold clicks at it, and an Analog card driving a
+        // trigger ticks through the press when set to.
+        if let (None, Some(p)) = (swipe_code, pressed_now) {
+            let drives_trigger = press.is_analog() && card.get("out").and_then(|v| v.as_array()).is_some_and(|a| {
+                a.iter().any(|o| matches!(o.as_str(), Some("left_trigger" | "right_trigger")))
+            });
+            if swipe_threshold.is_some() || drives_trigger {
+                let side = zone_press_side.get(&(field, zone)).copied().unwrap_or(field.min(1));
+                let click = match swipe_threshold {
+                    Some(at) => ClickPoint::At { value: shape.shaped(p), at },
+                    None => ClickPoint::None,
+                };
+                let ticks = if drives_trigger { PressTicks::read(card) } else { None };
+                let st = press_st.get_or_insert_with(Default::default);
+                press_pass.card(st, (0, i), side, p, true, click, ticks.as_ref());
+            }
+        }
 
         // Touchpad-mode STICK deflection = the leaky-integrator trackball (finger
         // motion → deflection, self-centres when the finger stops), amplified by a
@@ -670,6 +683,34 @@ pub(crate) fn eval_touch_zones_map_node(
                     *e = *e || held;
                 }
             }
+        }
+    }
+
+    // The press cards' clicks and ticks: each pad told what its cards own and pass,
+    // and the ticks queued behind that finger's zone crossings.
+    let mut press_ticks: [Vec<[f32; HAPTIC_BUMP]>; 2] = [Vec::new(), Vec::new()];
+    if let Some(mut st) = press_st {
+        let press_to = [0, 1].map(|side| press_pads(snap, &dev_id, dev_sigs, side));
+        press_ticks = press_pass.publish(&mut st, press_to, collector_sigs);
+        ns.pad_press = Some(st);
+    }
+    // Each finger's haptics go out on its trackpad's click pin, one after another: the
+    // zone borders it crossed play first, then its press's ticks, and its travel tick
+    // only when nothing waits, so the ticks never lag the crossings.
+    let min_secs = haptic_min_secs();
+    for finger in 0..2 {
+        let pad = ns.aux_f32[finger * slots_per + PAD_AT];
+        let pulse = &mut ns.aux_f32[finger * slots_per + PULSE_AT..(finger + 1) * slots_per];
+        let mut new = std::mem::take(&mut cross[finger]);
+        new.extend(std::mem::take(&mut press_ticks[finger]).into_iter().map(|mut b| {
+            b[1] = pad;
+            b
+        }));
+        if let Some(t) = ticks[finger].filter(|_| new.is_empty() && haptic_queue_empty(pulse)) {
+            new.push(t);
+        }
+        if let Some(bump) = area_haptic_pulses(&new, pulse, min_secs, dt) {
+            play_haptic_bump(collector_sigs, &pads, &dev_id, ["touch1", "touch2"][finger], bump);
         }
     }
 

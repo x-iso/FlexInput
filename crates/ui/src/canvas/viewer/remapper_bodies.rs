@@ -812,9 +812,10 @@ pub(crate) fn show_remapper_body(
                                     let live_note = live_note_readout(
                                         live_signals, &upstream_devs, &in_pins);
                                     let nav_uid = curve_nav_uid(ui.ctx(), node_id, "mappings", i);
+                                    let press = remapper_press_card(&working, live_signals, &upstream_devs);
                                     if mapping_card_curve_section(
                                         ui, node_id, "mappings", i, &mut working,
-                                        true, live, live_note, nav_uid, None,
+                                        true, live, live_note, nav_uid, None, press,
                                     ) {
                                         working_changed = true;
                                     }
@@ -1353,9 +1354,10 @@ pub(crate) fn show_map_action_body(
                                         (a, b) => a.or(b),
                                     };
                                     let live_note = live_note_readout(live_signals, &upstream_devs, &in_pins);
+                                    let press = remapper_press_card(&working, live_signals, &upstream_devs);
                                     if mapping_card_curve_section(
                                         ui, node_id, "mappings", i, &mut working,
-                                        true, live, live_note, None, None,
+                                        true, live, live_note, None, None, press,
                                     ) {
                                         working_changed = true;
                                     }

@@ -15,6 +15,7 @@ mod jsm;
 mod lean;
 mod map_action;
 mod menu;
+mod pad_press;
 mod remapper;
 mod remapper_hold_back;
 mod rws;
@@ -70,6 +71,15 @@ pub(crate) use touch_zones::*;
 // the per-pad table of a zone's border-cross haptics.
 pub use touch_zones::{TZ_FRICTION_KEY, TZ_TICK_DENSITY_KEY, TZ_TICK_KEY, TZ_TICK_SOFT_KEY, TZ_ZONE_HAPTICS1_KEY, TZ_ZONE_HAPTICS_KEY};
 mod trackball;
+// A card reading a trackpad's press: its keys are the card bodies' too.
+pub use pad_press::{
+    PadPressState, PRESS_SOFT_KEY, PRESS_STEPS_DEFAULT, PRESS_STEPS_KEY, PRESS_STEPS_MAX, PRESS_STEPS_MIN,
+    PRESS_TICK_CURVE_KEY, PRESS_TICK_KEY,
+};
+pub(crate) use pad_press::{
+    pad_clicked, play_press_ticks, press_pads, press_side, ClickPoint, PadPress, PressTicks, FEEDBACK_PAD_PRESS,
+    OWN_PINS, PASSED_PINS,
+};
 // The friction's and the tick density's ranges are the bodies' too.
 pub use trackball::{
     TRACKBALL_FRICTION_DEFAULT, TRACKBALL_FRICTION_MAX, TRACKBALL_FRICTION_MIN, TRACKBALL_TICK_DENSITY_DEFAULT,

@@ -956,13 +956,13 @@ pub(crate) fn eval_area_mapper_node(
     // crossing takes the haptic of the cell it enters, else of the one it leaves; every
     // border the point crossed gives its own bump, however fast. A bump's pad is fixed as
     // it is queued: it stops being "the one touched" if the finger lifts mid-pulse. No
-    // pitch = no tone of its own. The motion's tick goes in when nothing else is waiting,
-    // so it never lags the motion.
+    // pitch = no tone of its own. The bumps go out after the cards, whose press ticks
+    // queue behind them; the motion's tick goes in when nothing else is waiting, so it
+    // never lags the motion.
+    let mut bumps: Vec<[f32; HAPTIC_BUMP]> = Vec::new();
     {
         let (fixed, _) = ns.aux_f32.split_at_mut(pwm_from);
-        let (head, crossings) = fixed.split_at_mut(CROSS_AT);
-        let pulse = &mut head[PULSE_AT..PULSE_AT + HAPTIC_PULSE_SLOTS];
-        let mut bumps: Vec<[f32; HAPTIC_BUMP]> = Vec::new();
+        let (_, crossings) = fixed.split_at_mut(CROSS_AT);
         for (spec, st) in layers.iter().zip(crossings.chunks_mut(HAPTIC_LAYER_SLOTS)) {
             let gated = |id: u32| spec.touch_cells.contains(&id) && !touched;
             let locate = |x: f32, y: f32| Some(spec.layout.locate_id(x, y)).filter(|id| !gated(*id));
@@ -973,12 +973,6 @@ pub(crate) fn eval_area_mapper_node(
                     bumps.push([h.strength.clamp(0.0, 1.0), pad, hz, ms, soft]);
                 }
             }
-        }
-        if let Some(t) = tick.filter(|_| bumps.is_empty() && haptic_queue_empty(pulse)) {
-            bumps.push(t);
-        }
-        if let Some(bump) = area_haptic_pulses(&bumps, pulse, haptic_min_secs(), dt) {
-            play_haptic_bump(collector_sigs, &pads, &dev_id, input, bump);
         }
     }
 
@@ -995,11 +989,15 @@ pub(crate) fn eval_area_mapper_node(
         "turbo": snap.params.get(AREA_PRESS_TURBO_PARAM).and_then(|v| v.as_bool()).unwrap_or(false),
     });
 
-    // A trackpad's press, on a pad that reports one, for cards that go by it.
+    // A trackpad's press, on a pad that reports one, for cards that go by it; and
+    // what those cards keep (`pad_press`): reading it, a card owns that pad's click.
     let pad_press: Option<f32> = touched
         .then(|| bus(&format!("{input}_pressure"), collector_sigs))
         .flatten()
         .map(|s| s.as_float().clamp(0.0, 1.0));
+    let input_side = match input { "touch1" => Some(0), "touch2" => Some(1), _ => None };
+    let mut press_st = ns.pad_press.take();
+    let mut press_pass = PadPress::default();
 
     // ── Cards ──
     let cards = snap.params.get("zone_maps").and_then(|v| v.as_array()).map(|a| a.as_slice()).unwrap_or(&[]);
@@ -1037,6 +1035,16 @@ pub(crate) fn eval_area_mapper_node(
                         let shape = MappingShape::from_card(card);
                         let pressed = shape.shaped(p);
                         let raw = raw && shape.threshold.is_none_or(|t| pressed >= t);
+                        // While the point is in its cell, it owns the pad's click:
+                        // at its threshold, and its ticks through the press.
+                        if let (Some(side), true) = (input_side, share > 0.0) {
+                            let click = match shape.threshold {
+                                Some(at) => ClickPoint::At { value: pressed, at },
+                                None => ClickPoint::None,
+                            };
+                            let st = press_st.get_or_insert_with(Default::default);
+                            press_pass.card(st, (0, i), side, p, true, click, PressTicks::read(card).as_ref());
+                        }
                         (press.gate(raw, slots, dt), share * pressed)
                     }
                     None => (press.gate(raw, slots, dt), share),
@@ -1140,6 +1148,30 @@ pub(crate) fn eval_area_mapper_node(
                 *axis_acc.entry(x).or_insert(0.0) += b.x * g;
                 *axis_acc.entry(y).or_insert(0.0) += b.y * g;
             }
+        }
+    }
+
+    // The press cards' pad told what they own and pass; then the haptics out, the
+    // borders' bumps first, the press's ticks behind them, the motion's tick last.
+    if let Some(mut st) = press_st {
+        let press_to = [0, 1].map(|side| press_pads(snap, &dev_id, dev_sigs, side));
+        let ticks = press_pass.publish(&mut st, press_to, collector_sigs);
+        let pad = area_haptic_pad(&pads, input, dev_sigs).map_or(0.0, |i| i as f32 + 1.0);
+        for side_ticks in ticks {
+            bumps.extend(side_ticks.into_iter().map(|mut b| {
+                b[1] = pad;
+                b
+            }));
+        }
+        ns.pad_press = Some(st);
+    }
+    {
+        let pulse = &mut ns.aux_f32[PULSE_AT..PULSE_AT + HAPTIC_PULSE_SLOTS];
+        if let Some(t) = tick.filter(|_| bumps.is_empty() && haptic_queue_empty(pulse)) {
+            bumps.push(t);
+        }
+        if let Some(bump) = area_haptic_pulses(&bumps, pulse, haptic_min_secs(), dt) {
+            play_haptic_bump(collector_sigs, &pads, &dev_id, input, bump);
         }
     }
 

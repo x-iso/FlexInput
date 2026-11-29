@@ -4714,6 +4714,12 @@ fn shoot_modules() {
                 tints.add(&rig.canvas.snarl, &[], "aa", "🎯 Aim", egui::Color32::from_rgb(236, 150, 54), &settings, false);
                 crate::layers::publish_tints(&rig.ctx, tints);
             }
+            // `SHOOT_CARD_OPEN=mappings:0` opens that card's response-curve section.
+            if let Some((scope, idx)) = std::env::var("SHOOT_CARD_OPEN").ok()
+                .and_then(|s| s.split_once(':').and_then(|(sc, i)| Some((sc.to_string(), i.parse::<usize>().ok()?))))
+            {
+                rig.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("card_curve_open", ids[0].0, scope, idx)), true));
+            }
             rig.idle(8);
             if fold {
                 rig.canvas.snarl.open_node(ids[0], false);

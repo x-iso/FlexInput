@@ -154,9 +154,9 @@ pub(crate) fn eval_map_action_node(
                 // half-circles and full sweeps complete the combo. Mirrors
                 // Remapper's digital path.
                 // An input with a threshold counts once its shaped value
-                // reaches it — a trackpad click by its press — else when held.
-                let pin_on = |p: &str| shape.analog_gate(&upstream, p)
-                    .unwrap_or_else(|| read_upstream(p).map(|s| s.as_bool()).unwrap_or(false));
+                // reaches it — a trackpad click by its press — else when held,
+                // a trackpad's press where the pad clicks.
+                let pin_on = |p: &str| shape.held(&upstream, p);
                 let raw_held = match (gesture_required_bits(&in_pins), shape.threshold) {
                     (Some(required), None) => {
                         let buttons_held = in_pins.iter().all(|p| gesture_pin_to_bit(p).is_some() || pin_on(p));

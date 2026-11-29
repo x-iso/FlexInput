@@ -48,6 +48,9 @@ pub struct NodeState {
     /// Physical pad with its trigger click on (Calibration window), where the
     /// engine plays it: each trigger's crossing and click. Created on first use.
     pub trigger_clicks: Option<Box<crate::eval::TriggerClicks>>,
+    /// A module with cards reading a trackpad's press: each card's click point
+    /// and press steps. Created on first use.
+    pub pad_press: Option<Box<crate::eval::PadPressState>>,
     /// AutoMap Selector / Fork: what it selected on its last tick - the input
     /// port a Selector passes on, the output a Fork sends to - for the game
     /// feedback gated on it (`graph::FeedbackGate`).

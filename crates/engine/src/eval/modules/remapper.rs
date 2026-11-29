@@ -208,13 +208,10 @@ pub(crate) fn eval_remapper_node(
                 // deflection doesn't consume the input it isn't firing on.
                 let shape = MappingShape::from_card(m);
                 let pin_held = |p: &str| {
-                    if let Some(passed) = shape.analog_gate(&upstream, p) {
-                        return passed;
-                    }
-                    if analog_axis_for_cardinal(p).is_some() {
+                    if analog_axis_for_cardinal(p).is_some() && shape.analog_gate(&upstream, p).is_none() {
                         analog_cardinal_input_value(&upstream, p) > 0.0
                     } else {
-                        read_upstream(p).map(|s| s.as_bool()).unwrap_or(false)
+                        shape.held(&upstream, p)
                     }
                 };
                 // Analog cards consume their inputs by the same chord rule that
@@ -233,6 +230,12 @@ pub(crate) fn eval_remapper_node(
                 }
                 in_pins.iter().all(|p| pin_held(p))
             }).collect();
+
+            // Cards reading a trackpad's press own that pad's click: it plays at
+            // each one's click point, and an analog card's ticks through the press
+            // go out here (`pad_press`).
+            remapper_press_haptics(snap, uid, dev_id, dev_sigs, &mappings, &upstream, collector_sigs, state, dt);
+            let ns = state.entry(uid).or_insert_with(NodeState::default);
 
             // Determine which mappings are currently triggered. Sort indices
             // by descending input-set size so longer combos win conflicts, and
@@ -1046,17 +1049,61 @@ pub(crate) fn chord_raw_held(
     ns: &mut NodeState,
 ) -> bool {
     let shape = MappingShape::from_card(m);
-    let pin_on = |p: &str| upstream.get(p).map(|s| s.as_bool()).unwrap_or(false);
     if let (Some(required), None) = (gesture_required_bits(in_pins), shape.threshold) {
         // An IMU input beside the stick gesture gates like a button, past its
         // default line.
-        let buttons_held = in_pins.iter().all(|p| {
-            gesture_pin_to_bit(p).is_some() || shape.analog_gate(upstream, p).unwrap_or_else(|| pin_on(p))
-        });
+        let buttons_held = in_pins.iter().all(|p| gesture_pin_to_bit(p).is_some() || shape.held(upstream, p));
         buttons_held && gesture_tick(required, gesture_state_get(ns, i), upstream)
     } else {
-        in_pins.iter().all(|p| shape.analog_gate(upstream, p).unwrap_or_else(|| pin_on(p)))
+        in_pins.iter().all(|p| shape.held(upstream, p))
     }
+}
+
+/// A Remapper's cards reading a trackpad's press (a press pin, or a trackpad
+/// click in the Analog press mode): each owns that pad's click, which plays at
+/// its threshold — a digital card's without one where the pad clicks, as it fires
+/// there — and an analog card ticks through the press when set to. Nothing is
+/// kept for a node with no such card.
+#[allow(clippy::too_many_arguments)]
+fn remapper_press_haptics(
+    snap: &NodeSnap,
+    uid: usize,
+    dev_id: &str,
+    dev_sigs: &BusMap,
+    mappings: &[Value],
+    upstream: &PinSigs,
+    collector_sigs: &mut BusMap,
+    state: &mut HashMap<usize, NodeState>,
+    dt: f32,
+) {
+    let reads_press = |m: &Value| -> Option<(String, usize, bool)> {
+        let analog = PressParams::from_card(m).is_analog();
+        m.get("in").and_then(|v| v.as_array())?.iter()
+            .filter_map(|v| v.as_str())
+            .find_map(|p| press_side(p, analog).map(|s| (p.to_string(), s, analog)))
+    };
+    let ns = state.entry(uid).or_insert_with(NodeState::default);
+    if ns.pad_press.is_none() && !mappings.iter().any(|m| reads_press(m).is_some()) {
+        return;
+    }
+    let st = ns.pad_press.get_or_insert_with(Default::default);
+    let mut pass = PadPress::default();
+    for (i, m) in mappings.iter().enumerate() {
+        let Some((pin, side, analog)) = reads_press(m) else { continue };
+        let shape = MappingShape::from_card(m);
+        let p = shape.in_value(upstream, &pin).unwrap_or(0.0);
+        let touched = upstream.get(["touch1_active", "touch2_active"][side]).is_some_and(|s| s.as_bool());
+        let click = match shape.threshold {
+            Some(at) => ClickPoint::At { value: shape.shaped(p), at },
+            None if analog => ClickPoint::None,
+            None => ClickPoint::Pad(pad_clicked(upstream, side)),
+        };
+        let ticks = if analog { PressTicks::read(m) } else { None };
+        pass.card(st, (0, i), side, p, touched, click, ticks.as_ref());
+    }
+    let pads = [0, 1].map(|side| press_pads(snap, dev_id, dev_sigs, side));
+    let ticks = pass.publish(st, pads.clone(), collector_sigs);
+    play_press_ticks(st, ticks, &pads, collector_sigs, dt);
 }
 
 /// The analog-mode chord rule: every non-cardinal pin (gate button) must pass,

@@ -19,6 +19,29 @@ All notable changes to FlexInput are documented here. This project adheres to
   hands the deleted border's haptic to the zone that survives, as a cut cell's does, and
   the row's `all zones` gives the whole pad the same setting at once.
 
+- **A card on a trackpad's press clicks at its own threshold, and can tick through the
+  press.** On a Steam Controller, a mapping card reading a trackpad's press (Pad press L / R,
+  or a trackpad click in the Analog press mode; a Touch Zones touch or click card with a
+  threshold; an Area Mapper card going by the press) now owns that pad's click. The pad
+  plays its click, as set in the Calibration window, where the card fires: at its threshold,
+  and without one where the pad clicks by itself. While a card reads its press, the pad's own
+  click at the calibrated point stays quiet, so a press clicks once, where it does something.
+  A new threshold starts at the pad's click point, which the response curve marks with a
+  dashed `click` line. An Analog card adds `ticks` under its curve: a tick at each step of
+  the press, pressing in and easing off, with how many `steps` the press is cut into, a
+  `soft` tone instead of the sharp click, and `stronger deeper`, a curve of their strength
+  over the press. Gamepad nav reaches them all.
+
+### Changed
+
+- **A trackpad's press runs over the sensor's whole range.** Pad press L / R read 1 at the
+  force the pad clicks at and stayed there past it, so a card's response curve topped out at
+  the click and the rest of the press did nothing. It now goes from a touch to the hardest
+  press, the Calibration window's pressure circle, and where the pad clicks is a point on it.
+  A digital card on the press with no threshold still fires where the pad clicks. Cards
+  already shaped against the old scale fire and reach full later now: their threshold and
+  curve want setting again.
+
 ### Fixed
 
 - **Area Mapper: turning the ticks up from off, and the one press mode on.** A row that grows

@@ -40,11 +40,107 @@ impl FlexInputApp {
                     .map(|a| a.iter().filter_map(|v| v.as_str())
                         .any(crate::canvas::viewer::tz_out_pin_is_analog))
                     .unwrap_or(false);
-                // Swipe → curve WITH threshold; analog → curve only; else no curve.
-                if is_swipe { Some(true) } else if analog { Some(false) } else { None }
+                // Swipe → curve WITH threshold; analog → curve only; a touch or click
+                // card on a pad that reports its press → that press's curve WITH
+                // threshold; else no curve.
+                if is_swipe {
+                    Some(true)
+                } else if analog {
+                    Some(false)
+                } else if self.nav_card_press(outer_id, idx).is_some() {
+                    Some(true)
+                } else {
+                    None
+                }
             }
             _ => None,
         }
+    }
+
+    /// The entered card read as one reading a trackpad's press, as the body reads
+    /// it (`PressCard`): a Remapper card on a press pin, or a trackpad click in the
+    /// Analog press mode; a Touch Zones touch or click card on a pad that reports its
+    /// press. Where that pad clicks comes from whichever device says.
+    pub(crate) fn nav_card_press(&self, outer_id: egui_snarl::NodeId, idx: usize)
+        -> Option<crate::canvas::viewer::PressCard>
+    {
+        use flexinput_core::automap::TOUCH_CLICK_AT_PINS;
+        let scope = self.nav_remap_mappings_key(outer_id);
+        let inner = self.nav_selected_inner_node(outer_id)?;
+        let canvas = &self.tabs[self.active_tab].canvas;
+        let node = nav_scope(&canvas.snarl, outer_id)?.get_node(inner)?;
+        let card = node.params.get(scope).and_then(|v| v.as_array())?.get(idx)?.as_object()?;
+        let devs: Vec<String> = self.last_signals.keys()
+            .filter(|(_, p)| TOUCH_CLICK_AT_PINS.contains(&p.as_str()))
+            .map(|(d, _)| d.clone())
+            .collect();
+        match (scope, node.module_id.as_str()) {
+            ("mappings", "module.remapper") => crate::canvas::viewer::remapper_press_card(card, &self.last_signals, &devs),
+            ("zone_maps", "module.touch_zones") => {
+                let pad_press = node.params.get("pad_press").and_then(|v| v.as_bool()).unwrap_or(false);
+                let trig = card.get("in").and_then(|v| v.as_array())
+                    .and_then(|a| a.first()).and_then(|v| v.as_str()).unwrap_or("tz_touch");
+                let outs: Vec<&str> = card.get("out").and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+                if !pad_press || !matches!(trig, "tz_touch" | "tz_click")
+                    || outs.iter().any(|p| crate::canvas::viewer::tz_out_pin_is_analog(p))
+                {
+                    return None;
+                }
+                let split = node.params.get("field_mode").and_then(|v| v.as_str()) == Some("split");
+                let side = if split { card.get("f").and_then(|v| v.as_u64()).unwrap_or(0).min(1) as usize } else { 0 };
+                let analog = card.get("mode").and_then(|v| v.as_str()) == Some("analog")
+                    && outs.iter().any(|p| matches!(*p, "left_trigger" | "right_trigger"));
+                Some(crate::canvas::viewer::PressCard {
+                    side,
+                    click_at: crate::canvas::viewer::pad_click_at(&self.last_signals, &devs, side),
+                    analog,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Step one of an analog press card's tick values (`PRESS_TICK_FIELDS`):
+    /// strength, steps or softness by `dir`; the strength curve on or off (`dir` 0
+    /// flips it). A value landing on its default is stored as nothing.
+    pub(crate) fn nav_step_card_press_tick(&mut self, outer_id: egui_snarl::NodeId, idx: usize, field: u64, dir: i32) -> bool {
+        use flexinput_engine::eval::{
+            PRESS_SOFT_KEY, PRESS_STEPS_DEFAULT, PRESS_STEPS_KEY, PRESS_STEPS_MAX, PRESS_STEPS_MIN,
+            PRESS_TICK_CURVE_KEY, PRESS_TICK_KEY,
+        };
+        let fields = crate::canvas::viewer::PRESS_TICK_FIELDS;
+        self.nav_remap_card_obj_mut(outer_id, idx, |m| {
+            let num = |m: &serde_json::Map<String, serde_json::Value>, k: &str, d: f32| {
+                m.get(k).and_then(|v| v.as_f64()).map_or(d, |v| v as f32)
+            };
+            let put = |m: &mut serde_json::Map<String, serde_json::Value>, k: &str, v: f32, default: f32| {
+                if (v - default).abs() < 1e-4 { m.remove(k); } else { m.insert(k.to_string(), serde_json::json!(v)); }
+            };
+            let d = dir as f32;
+            if field == fields[0] {
+                let v = ((num(m, PRESS_TICK_KEY, 0.0) + d * 0.1).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+                put(m, PRESS_TICK_KEY, v, 0.0);
+            } else if field == fields[1] {
+                let v = (num(m, PRESS_STEPS_KEY, PRESS_STEPS_DEFAULT) + d).clamp(PRESS_STEPS_MIN, PRESS_STEPS_MAX).round();
+                put(m, PRESS_STEPS_KEY, v, PRESS_STEPS_DEFAULT);
+            } else if field == fields[2] {
+                let v = ((num(m, PRESS_SOFT_KEY, 0.0) + d * 0.1).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+                put(m, PRESS_SOFT_KEY, v, 0.0);
+            } else {
+                let on = m.contains_key(PRESS_TICK_CURVE_KEY);
+                let next = if dir == 0 { !on } else { dir > 0 };
+                if next == on {
+                    return false;
+                }
+                if next {
+                    m.insert(PRESS_TICK_CURVE_KEY.to_string(), serde_json::json!([[0.0, 0.25], [1.0, 1.0]]));
+                } else {
+                    m.remove(PRESS_TICK_CURVE_KEY);
+                }
+            }
+            true
+        })
     }
 
     /// Ctx-temp id for a card's response-curve open flag (matches the body's
@@ -59,14 +155,25 @@ impl FlexInputApp {
         ctx.data_mut(|d| d.insert_temp(Self::nav_card_curve_open_id(inner, scope, idx), open));
     }
 
-    /// Toggle the presence of a card's `threshold` param (default 0.5 when added).
-    /// Returns whether it changed anything.
+    /// Toggle the presence of a card's `threshold` param: added at half, or on a
+    /// card reading a trackpad's press where the pad clicks, as the card's curve
+    /// gives it out. Returns whether it changed anything.
     pub(crate) fn nav_toggle_card_threshold(&mut self, outer_id: egui_snarl::NodeId, idx: usize) -> bool {
+        let click_at = self.nav_card_press(outer_id, idx).and_then(|p| p.click_at);
         self.nav_remap_card_obj_mut(outer_id, idx, |m| {
             if m.contains_key("threshold") {
                 m.remove("threshold");
             } else {
-                m.insert("threshold".to_string(), serde_json::json!(0.5));
+                let pts: Vec<[f32; 2]> = m.get("curve").and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|p| {
+                        let q = p.as_array()?;
+                        Some([q.first()?.as_f64()? as f32, q.get(1)?.as_f64()? as f32])
+                    }).collect())
+                    .unwrap_or_default();
+                let at = click_at.map(|c| if pts.len() >= 2 { flexinput_engine::sample_curve(&pts, c, &[]) } else { c })
+                    .unwrap_or(0.5)
+                    .clamp(0.01, 1.0);
+                m.insert("threshold".to_string(), serde_json::json!(at));
             }
             true
         })

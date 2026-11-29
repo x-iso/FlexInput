@@ -611,15 +611,20 @@ fn hd_freq_norm(actuator: ClickActuator, hz: f32) -> f32 {
 /// A Steam Controller's click feedback on its trackpads (Calibration window), on
 /// pins no layout declares, every tick while it is on (as it is until turned
 /// off); zero-on-drop ends it. Only a pad with the trackpads' own click pins.
+///
+/// While mapping cards read a pad's press (`modules::pad_press`), they own its
+/// click: the pad is told so, and how many of their click points the press is
+/// past, and plays its click as that count goes up and down.
 pub(crate) fn apply_pad_click(
     st: &SinkTarget,
     params: &HashMap<String, serde_json::Value>,
+    collector_sigs: &BusMap,
     sink_outputs: &mut BusMap,
 ) {
     use flexinput_core::automap::{
-        PAD_CLICK_DB, PAD_CLICK_HZ, PAD_CLICK_MS, PAD_CLICK_ON, PAD_CLICK_ON_DEFAULT, PAD_CLICK_ON_RELEASE,
-        PAD_CLICK_PARAMS, PAD_CLICK_PINS, PAD_CLICK_RELEASE_DEFAULT, PAD_CLICK_SIDE_PARAMS, PAD_CLICK_STRONG,
-        PAD_CLICK_TONE,
+        PAD_CLICK_CARD_PINS, PAD_CLICK_DB, PAD_CLICK_HZ, PAD_CLICK_MS, PAD_CLICK_ON, PAD_CLICK_ON_DEFAULT,
+        PAD_CLICK_ON_RELEASE, PAD_CLICK_PARAMS, PAD_CLICK_PINS, PAD_CLICK_RELEASE_DEFAULT, PAD_CLICK_SIDE_PARAMS,
+        PAD_CLICK_STRONG, PAD_CLICK_TONE,
     };
     if !st.pin_ids.iter().any(|p| p == "tp_l_click") {
         return;
@@ -648,6 +653,14 @@ pub(crate) fn apply_pad_click(
         sink_outputs.set_pin(&dev, &hz, Signal::Float(num(5, PAD_CLICK_HZ)));
         sink_outputs.set_pin(&dev, &ms, Signal::Float(num(6, PAD_CLICK_MS)));
         sink_outputs.set_pin(&dev, &soft, Signal::Float(num(7, 0.0)));
+        // The cards reading this pad's press, if any, own its click.
+        let key = format!("{}{dev}", super::FEEDBACK_PAD_PRESS);
+        if collector_sigs.get_pin(&key, &super::OWN_PINS[side]).is_some_and(|s| s.as_float() > 0.5) {
+            let passed = collector_sigs.get_pin(&key, &super::PASSED_PINS[side]).map_or(0.0, |s| s.as_float());
+            let [cards, passed_pin] = PAD_CLICK_CARD_PINS[side];
+            sink_outputs.set_pin(&dev, &cards, Signal::Float(1.0));
+            sink_outputs.set_pin(&dev, &passed_pin, Signal::Float(passed));
+        }
     }
 }
 

@@ -339,15 +339,20 @@ pub fn add_touch_vectors<S: std::hash::BuildHasher>(
     }
 }
 
-/// A trackpad's press, left then right on a Steam Controller: 0 untouched, 1 at
-/// the force it clicks at (the set click force, else its own click's, once seen),
-/// and held there past it. Real pins, on the bus like a trigger.
+/// A trackpad's press, left then right on a Steam Controller: 0 untouched, up
+/// to 1 at the sensor's whole range (SDL's scale, the Calibration window's
+/// pressure circle). Where the pad clicks is a point on it
+/// ([`TOUCH_CLICK_AT_PINS`]), the default threshold of a card that reads it.
+/// Real pins, on the bus like a trigger.
 pub const TOUCH_PRESSURE_PINS: [&str; 2] = ["touch1_pressure", "touch2_pressure"];
 /// The same pads' pressure as the sensor gives it (0–1, SDL's scale), and the
 /// force their own click was seen to take, once it has clicked: for the
 /// Calibration window, like [`CAPACITIVE_MASK_PIN`] no real pins.
 pub const TOUCH_RAW_PRESSURE_PINS: [&str; 2] = ["__touch1_pressure", "__touch2_pressure"];
 pub const TOUCH_OWN_FORCE_PINS: [&str; 2] = ["__touch1_own_force", "__touch2_own_force"];
+/// Where each pad clicks on its press's scale: the set click force, else its
+/// own click's once seen; absent until one is known. No real pins.
+pub const TOUCH_CLICK_AT_PINS: [&str; 2] = ["__touch1_click_at", "__touch2_click_at"];
 
 /// The press pin that is a trackpad click's analog side, on a pad that has one:
 /// the left pad's click (and the zone clicks made of it) and the right's. A
@@ -402,6 +407,14 @@ pub const PAD_CLICK_SIDE_PARAMS: [[&str; 8]; 2] = [
 pub const PAD_CLICK_PINS: [[&str; 5]; 2] = [
     ["pad_click_mode_l", "pad_click_gain_l", "pad_click_hz_l", "pad_click_ms_l", "pad_click_soft_l"],
     ["pad_click_mode_r", "pad_click_gain_r", "pad_click_hz_r", "pad_click_ms_r", "pad_click_soft_r"],
+];
+/// Cards reading a pad's press own its click (left then right): 1 while any
+/// does, and how many of their click points the press is past. The pad plays
+/// its click feedback as that count goes up and down instead of at its own
+/// click, which then stays quiet.
+pub const PAD_CLICK_CARD_PINS: [[&str; 2]; 2] = [
+    ["pad_click_cards_l", "pad_click_passed_l"],
+    ["pad_click_cards_r", "pad_click_passed_r"],
 ];
 
 /// A Steam Controller's spare controls under both of its vocabularies:
