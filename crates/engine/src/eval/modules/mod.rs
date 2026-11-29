@@ -64,8 +64,9 @@ pub use rws::{
 // shares the rotation itself.
 pub use stick_rotation::*;
 pub(crate) use touch_zones::*;
-// The trackball's friction and haptic tick card keys, which the zone's body edits.
-pub use touch_zones::{TZ_FRICTION_KEY, TZ_TICK_DENSITY_KEY, TZ_TICK_KEY, TZ_TICK_SOFT_KEY};
+// The trackball's friction and haptic tick card keys, which the zone's body edits, and
+// the per-pad table of a zone's border-cross haptics.
+pub use touch_zones::{TZ_FRICTION_KEY, TZ_TICK_DENSITY_KEY, TZ_TICK_KEY, TZ_TICK_SOFT_KEY, TZ_ZONE_HAPTICS1_KEY, TZ_ZONE_HAPTICS_KEY};
 mod trackball;
 // The friction's and the tick density's ranges are the bodies' too.
 pub use trackball::{

@@ -173,6 +173,15 @@ impl CellHaptic {
     }
 }
 
+/// A `{ "<zone id>": CellHaptic }` param read as a table, the way every module that
+/// offers border-cross haptics stores one: the Area Mapper's cells, a Touch Zones pad's
+/// zones, a Menu ring's zones. A zone id with nothing readable on it has no haptic.
+pub fn zone_haptics(v: Option<&Value>) -> HashMap<u32, CellHaptic> {
+    v.and_then(|v| v.as_object().cloned())
+        .map(|m| m.iter().filter_map(|(k, v)| Some((k.parse().ok()?, CellHaptic::from_value(v)?))).collect())
+        .unwrap_or_default()
+}
+
 /// The XY pairs an Area Mapper can read, in the header's order.
 pub const AREA_INPUTS: &[&str] = &["left_stick", "right_stick", "touch1", "touch2"];
 
@@ -207,11 +216,7 @@ impl AreaLayerSpec {
             touch_cells: get(AREA_TOUCH_CELLS_PARAM).and_then(|v| v.as_array().cloned())
                 .map(|a| a.iter().filter_map(|v| v.as_u64().map(|i| i as u32)).collect())
                 .unwrap_or_default(),
-            haptics: get(AREA_CELL_HAPTICS_PARAM).and_then(|v| v.as_object().cloned())
-                .map(|m| m.iter().filter_map(|(k, v)| {
-                    Some((k.parse().ok()?, CellHaptic::from_value(v)?))
-                }).collect())
-                .unwrap_or_default(),
+            haptics: zone_haptics(get(AREA_CELL_HAPTICS_PARAM).as_ref()),
             analog: get(AREA_LAYER_ANALOG_PARAM).and_then(|v| v.as_bool()).unwrap_or(false),
             analog_ms: get(AREA_LAYER_MS_PARAM).and_then(|v| v.as_f64()).map(|v| v as f32)
                 .unwrap_or(AREA_ANALOG_MS_DEFAULT).max(1.0),

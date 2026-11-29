@@ -2275,6 +2275,53 @@ mod trigger_tests {
         assert_eq!(rises(&zone(0.0)), [0, 0], "ticks off");
     }
 
+    /// A zone's border-cross haptics: a finger walking out of one zone into the next
+    /// plays the haptic set on the zone it ENTERS, and a zone with nothing set on it is
+    /// silent. The mapping's own settings play no part — a zone with no card at all
+    /// still clicks, which is what the card-based tick keys could not do.
+    #[test]
+    fn touch_zones_zone_border_crossing_plays_its_haptic() {
+        let node = |haptics: Value| {
+            let mut n = empty_node(1, "module.touch_zones");
+            n.params.insert("zone_mode".into(), Value::String("mapping".into()));
+            n.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+            // No tree: the grid fallback, one divider = left zone 0 and right zone 1.
+            n.params.insert("col_edges".into(), serde_json::json!([0.5]));
+            n.params.insert(TZ_ZONE_HAPTICS_KEY.into(), haptics);
+            n
+        };
+        // One finger (touch 1, the left trackpad) walks from the left zone's middle to
+        // the right zone's middle.
+        let walk = |n: &NodeSnap| {
+            let mut state = HashMap::new();
+            let (mut was, mut rises, mut hz) = (false, 0, 0.0);
+            let mut px = -0.5;
+            for k in 0..300 {
+                if k % 4 == 0 { px += 0.01; }
+                let mut m: BusMap = BusMap::default();
+                m.insert(("pad".into(), "touch1_active".into()), Signal::Bool(true));
+                m.insert(("pad".into(), "touch1_x".into()), Signal::Float(px));
+                m.insert(("pad".into(), "touch1_y".into()), Signal::Float(0.0));
+                let mut c = BusMap::default();
+                eval_touch_zones_map_node(n, 1, &m, &mut c, &mut state, 0.0005);
+                let up = c.get_pin(&format!("{FEEDBACK_INJECT}pad"), "tp_l_click").is_some();
+                if up && !was { rises += 1; }
+                was = up;
+                if let Some(&Signal::Float(v)) = c.get_pin(&format!("{FEEDBACK_CLICK_TONE}pad"), "tp_l_click_hz") { hz = v; }
+            }
+            (rises, hz)
+        };
+        let (rises, _) = walk(&node(serde_json::json!({ "1": { "s": 0.6 } })));
+        assert_eq!(rises, 1, "one bump, for the one border it crossed");
+        let (rises, _) = walk(&node(Value::Null));
+        assert_eq!(rises, 0, "nothing set, nothing plays");
+        let (rises, _) = walk(&node(serde_json::json!({ "0": { "s": 0.6 } })));
+        assert_eq!(rises, 1, "leaving a zone that has one plays that one");
+        let (rises, hz) = walk(&node(serde_json::json!({ "1": { "s": 0.6, "hz": 320.0, "ms": 30.0, "soft": 0.5 } })));
+        assert_eq!(rises, 1, "and it is still one bump");
+        assert_eq!(hz, 320.0, "with the tone that zone was given");
+    }
+
     // A zone can carry BOTH an analog (tz_touch) card and a click (tz_click) card;
     // clicking must still fire the click mapping while the analog output runs.
     #[test]

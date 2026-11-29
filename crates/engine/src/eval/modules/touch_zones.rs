@@ -16,6 +16,13 @@ pub const TZ_TICK_KEY: &str = "tick";
 /// their softness, 0..1 (0 = the pad's own click).
 pub const TZ_TICK_DENSITY_KEY: &str = "tick_density";
 pub const TZ_TICK_SOFT_KEY: &str = "tick_soft";
+/// A zone's border-cross haptics, as the Area Mapper's cells have them: a
+/// `{ "<zone id>": { "s": strength, "hz":.., "ms":.., "soft":.. } }` table, one per
+/// field — `tz_zone_haptics` for the first pad, `tz_zone_haptics1` for the second, like
+/// the zone trees. Zone ids repeat across the two pads of a split pad, so the table is
+/// per pad and a zone with no entry is silent.
+pub const TZ_ZONE_HAPTICS_KEY: &str = "tz_zone_haptics";
+pub const TZ_ZONE_HAPTICS1_KEY: &str = "tz_zone_haptics1";
 
 /// Evaluate a Touch Zones node in MAPPING mode — shared by the top-level and
 /// sub-patch loops. Resolves each active finger to its zone (per field), then
@@ -62,14 +69,16 @@ pub(crate) fn eval_touch_zones_map_node(
     // the finger's motion (`trackball::pad_motion`), 13-15 = the ball a flick let
     // go [vx, vy, rolling], 16-17 = the zone it rolls in [field, zone], 18 = the
     // travel toward the next haptic tick, 19 = the pad the ticks play on (+1),
-    // then the flick the finger may lift with (`trackball::flick_follow`) and its
-    // ticks going out (`area_haptic_pulses`).
+    // then the flick the finger may lift with (`trackball::flick_follow`), the path
+    // it took through the zones (`area_border_crossings`) and its haptics going out
+    // (`area_haptic_pulses`).
     const BALL_AT: usize = 13;
     const BALL_ZONE_AT: usize = BALL_AT + BALL_SLOTS;
     const TRAVEL_AT: usize = BALL_ZONE_AT + 2;
     const PAD_AT: usize = TRAVEL_AT + 1;
     const FLICK_AT: usize = PAD_AT + 1;
-    const PULSE_AT: usize = FLICK_AT + FLICK_SLOTS;
+    const CROSS_AT: usize = FLICK_AT + FLICK_SLOTS;
+    const PULSE_AT: usize = CROSS_AT + HAPTIC_LAYER_SLOTS;
     const SLOTS_PER: usize = PULSE_AT + HAPTIC_PULSE_SLOTS;
     // Zones the user marked "hold": once a gesture STARTS in one, that finger
     // stays attributed to it for the whole touch even if it slides into a
@@ -253,9 +262,15 @@ pub(crate) fn eval_touch_zones_map_node(
             .find_map(|c| c.get(key).and_then(|v| v.as_f64()));
         TickSet::read(num(TZ_TICK_KEY), num(TZ_TICK_DENSITY_KEY), num(TZ_TICK_SOFT_KEY))
     };
+    // A zone's border-cross haptic, per pad, keyed by zone id in that pad's own tree:
+    // the Area Mapper's cell clicks, on the way into a zone and on the way out.
+    let zone_haptics_for = |field: usize| -> HashMap<u32, CellHaptic> {
+        zone_haptics(snap.params.get(if field == 0 { TZ_ZONE_HAPTICS_KEY } else { TZ_ZONE_HAPTICS1_KEY }))
+    };
     let pads = haptic_pads(snap);
-    // Each finger's tick due this tick.
+    // Each finger's tick due this tick, and the border crossings it made.
     let mut ticks: [Option<[f32; HAPTIC_BUMP]>; 2] = [None, None];
+    let mut cross: [Vec<[f32; HAPTIC_BUMP]>; 2] = [Vec::new(), Vec::new()];
     // Adaptive centre from a landing point + zone rect (both-axes rule, matching the
     // touchdown capture): landing inside the inner region → relative centre, else
     // the zone's geometric centre. Used to recompute a per-card centre.
@@ -358,7 +373,7 @@ pub(crate) fn eval_touch_zones_map_node(
             let motion = pad_motion(&mut ns.aux_f32[base + 11..base + 13], (dpx, -dpy), dt);
             stick_by_zone.insert((field, sz), motion);
             // The flick it may lift with (+Y up, as the motion).
-            flick_follow(&mut ns.aux_f32[base + FLICK_AT..base + PULSE_AT], (ux, -uy), !prev_active, dt);
+            flick_follow(&mut ns.aux_f32[base + FLICK_AT..base + CROSS_AT], (ux, -uy), !prev_active, dt);
             // Its ticks, on the trackpad it's on.
             let pad = area_haptic_pad(&pads, ["touch1", "touch2"][finger], dev_sigs).map_or(0.0, |i| i as f32 + 1.0);
             ns.aux_f32[base + PAD_AT] = pad;
@@ -367,12 +382,27 @@ pub(crate) fn eval_touch_zones_map_node(
             {
                 ticks[finger] = Some(t.bump(pad));
             }
+            // Its border crossings: a step into a neighbouring zone plays that zone's
+            // haptic, as an Area Mapper cell's does. The path between two touch reports
+            // is walked, so a swipe over thin zones gives one bump per border; landing
+            // and lifting cross nothing.
+            let haptics = zone_haptics_for(field);
+            if !haptics.is_empty() {
+                let locate = |x: f32, y: f32| Some(trees[field].locate(x, y).0 as u32);
+                let st = &mut ns.aux_f32[base + CROSS_AT..base + CROSS_AT + HAPTIC_LAYER_SLOTS];
+                for (from, to) in area_border_crossings(Some(glam::Vec2::new(ux, uy)), locate, st) {
+                    if let Some(h) = haptics.get(&to).or_else(|| haptics.get(&from)) {
+                        let [hz, ms, soft] = h.tone.map_or([0.0; 3], |t| [t.hz, t.ms, t.soft]);
+                        cross[finger].push([h.strength.clamp(0.0, 1.0), pad, hz, ms, soft]);
+                    }
+                }
+            }
         } else {
             // Lifted: a Trackball zone lets its ball go at the finger's flick.
             if prev_active {
                 let (f, z) = (ns.aux_f32[base + 3], ns.aux_f32[base + 4]);
                 if friction_for(f as usize, z as usize).is_some() {
-                    let (head, flick) = ns.aux_f32[base..base + PULSE_AT].split_at_mut(FLICK_AT);
+                    let (head, flick) = ns.aux_f32[base..base + CROSS_AT].split_at_mut(FLICK_AT);
                     trackball_let_go(&mut head[BALL_AT..BALL_ZONE_AT], flick);
                     ns.aux_f32[base + BALL_ZONE_AT] = f;
                     ns.aux_f32[base + BALL_ZONE_AT + 1] = z;
@@ -381,6 +411,10 @@ pub(crate) fn eval_touch_zones_map_node(
             ns.aux_f32[base] = 0.0;
             ns.aux_f32[base + 11] = 0.0;
             ns.aux_f32[base + 12] = 0.0;
+            // A lifted finger crosses nothing, and starts its next touch fresh: the
+            // path's last point and the hysteresis anchor are forgotten.
+            let st = &mut ns.aux_f32[base + CROSS_AT..base + CROSS_AT + HAPTIC_LAYER_SLOTS];
+            area_border_crossings(None, |_, _| None, st);
         }
         if ns.aux_f32[base + 6] > 0.0 {
             swipes.push((ns.aux_f32[base + 3] as usize,
@@ -418,11 +452,16 @@ pub(crate) fn eval_touch_zones_map_node(
             None => ball.fill(0.0),
         }
     }
-    // Each finger's ticks go out on its trackpad's haptic pin, one after another.
+    // Each finger's haptics go out on its trackpad's click pin, one after another: the
+    // zone borders it crossed play first, and its travel tick only when nothing waits,
+    // so the ticks never lag the crossings.
     let min_secs = haptic_min_secs();
     for finger in 0..2 {
         let pulse = &mut ns.aux_f32[finger * slots_per + PULSE_AT..(finger + 1) * slots_per];
-        let new: Vec<[f32; HAPTIC_BUMP]> = ticks[finger].filter(|_| haptic_queue_empty(pulse)).into_iter().collect();
+        let mut new = std::mem::take(&mut cross[finger]);
+        if let Some(t) = ticks[finger].filter(|_| new.is_empty() && haptic_queue_empty(pulse)) {
+            new.push(t);
+        }
         if let Some(bump) = area_haptic_pulses(&new, pulse, min_secs, dt) {
             play_haptic_bump(collector_sigs, &pads, &dev_id, ["touch1", "touch2"][finger], bump);
         }
