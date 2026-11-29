@@ -604,17 +604,6 @@ impl FlexInputApp {
             node.params.insert(key.to_string(), serde_json::Value::Bool(val));
         }
     }
-    /// Remove a param on a sub-patch inner node (mirrors the mouse handlers'
-    /// `node.params.remove(k)` for capture-state keys the nav needs to clear).
-    pub(crate) fn remove_subpatch_param(&mut self, outer_id: egui_snarl::NodeId,
-        inner: egui_snarl::NodeId, key: &str)
-    {
-        let canvas = &mut self.tabs[self.active_tab].canvas;
-        let Some(sp) = nav_scope_mut(&mut canvas.snarl, outer_id) else { return; };
-        if let Some(node) = sp.get_node_mut(inner) {
-            node.params.remove(key);
-        }
-    }
     pub(crate) fn get_subpatch_param_bool(&self, outer_id: egui_snarl::NodeId,
         inner: egui_snarl::NodeId, key: &str) -> Option<bool>
     {

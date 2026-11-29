@@ -17,7 +17,8 @@ All notable changes to FlexInput are documented here. This project adheres to
   swipe over three borders gives three bumps. Landing and lifting a finger cross nothing,
   and a Menu highlight moved with Next or Previous has no path to play. Removing a divider
   hands the deleted border's haptic to the zone that survives, as a cut cell's does, and
-  the row's `all zones` gives the whole pad the same setting at once.
+  the row's `all zones` gives the whole pad the same setting at once. The row sits over the
+  zone's mappings, where an Area Mapper cell keeps its own.
 
 - **A card on a trackpad's press clicks at its own threshold, and can tick through the
   press.** On a Steam Controller, a mapping card reading a trackpad's press (Pad press L / R,
@@ -41,6 +42,19 @@ All notable changes to FlexInput are documented here. This project adheres to
   A digital card on the press with no threshold still fires where the pad clicks. Cards
   already shaped against the old scale fire and reach full later now: their threshold and
   curve want setting again.
+
+- **Touch Zones makes a mapping the way a Remapper does.** A zone's buttons are the
+  Remapper's now: `Learn gesture`, then `Learn output`, a `Stop` while either listens,
+  `Choose…`, `Clear` and `Add`. Before, Learn led to a 🎮 / Choose… / Add / Cancel row of
+  its own. Learn listens to what the finger does, not where it does it: a touch, a click or
+  a swipe anywhere, on either of a Steam Controller's pads, goes onto the zone Learn was
+  armed on. Before, the mapping went to the zone the gesture started in, and a single-pad
+  module heard only the left pad. `Choose…` picks the gesture too, from a small board of
+  its own (a touch, a click, a swipe four ways), then moves on to the full output board, with
+  West between the two; a card's input row opens the same board to change its gesture. The
+  Virtual Menu and the Area Mapper, whose zones are their own trigger, get the same row with
+  a plain `Learn` for the output. A zone's touchpad mode and mouse speed moved to a row of
+  their own under the buttons.
 
 ### Fixed
 

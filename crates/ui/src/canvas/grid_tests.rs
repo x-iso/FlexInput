@@ -6121,6 +6121,101 @@ fn a_menu_zone_haptic_lands_on_the_zone() {
     assert_eq!(table(&rig), Some(serde_json::json!({ "1": { "s": 1.0 } })), "the Menu's own table, keyed by zone");
 }
 
+/// A Touch Zones zone's mappings are made as a Remapper card is: Learn the gesture (a Stop
+/// while it listens), then Learn the output; Choose… opens on the side Learn would take
+/// next, the other a West away; Clear starts over; Add. The zone's haptic sits over its
+/// mappings, as an Area Mapper cell's does over its own.
+#[test]
+fn a_zone_learns_its_gesture_then_its_output_as_a_remapper_card_does() {
+    use crate::kbm_picker::PickStage;
+    let (mut rig, ids) = Rig::real("module.touch_zones", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    rig.screen = egui::vec2(3200.0, 2800.0);
+    let set = |rig: &mut Rig, k: &str, v: serde_json::Value| {
+        if let Some(node) = rig.canvas.snarl.get_node_mut(n) {
+            node.params.insert(k.into(), v);
+        }
+    };
+    set(&mut rig, "zone_mode", serde_json::json!("mapping"));
+    set(&mut rig, "sel_field", serde_json::json!(0));
+    set(&mut rig, "sel_zone", serde_json::json!(1));
+    rig.idle(6);
+    let param = |rig: &Rig, k: &str| rig.canvas.snarl.get_node(n).and_then(|d| d.params.get(k).cloned());
+    let at = |rig: &Rig, word: &str| rig.painted_text(word).unwrap_or_else(|| panic!("no {word:?} painted")).1;
+
+    let (haptic, heading, learn) = (at(&rig, "haptic"), at(&rig, "Zone 1 mappings"), at(&rig, "Learn gesture"));
+    assert!(haptic.bottom() < heading.top() && heading.bottom() < learn.top(),
+        "the haptic over the mappings, then their buttons: {haptic:?} {heading:?} {learn:?}");
+    assert!(rig.painted_text("Choose").is_some(), "Choose beside Learn");
+    assert!(rig.painted_text("Clear").is_none(), "nothing to clear yet");
+
+    // Learn listens for the gesture: a Stop then, with a Clear beside it.
+    rig.click(learn.center());
+    assert_eq!(param(&rig, "_tz_phase"), Some(serde_json::json!("learning")));
+    assert!(rig.painted_text("Clear").is_some(), "a capture under way can be cleared");
+    rig.click(at(&rig, "Stop").center());
+    assert_eq!(param(&rig, "_tz_phase"), Some(serde_json::json!("idle")), "Stop stops listening");
+
+    // With a gesture (as one demonstrated or picked leaves it), Learn goes on to the
+    // output: it listens for a press, a Stop while it does.
+    set(&mut rig, "_tz_phase", serde_json::json!("captured"));
+    set(&mut rig, "_tz_trig", serde_json::json!("tz_swipe_left"));
+    rig.idle(4);
+    rig.click(at(&rig, "Learn output").center());
+    assert_eq!(param(&rig, "_tz_gp_arm"), Some(serde_json::json!(true)), "the output's capture armed");
+    rig.click(at(&rig, "Stop").center());
+    assert_eq!(param(&rig, "_tz_gp_arm"), Some(serde_json::json!(false)), "and disarmed");
+
+    // Choose opens on the output now, the gesture a West away.
+    let _ = crate::canvas::viewer::take_special_picker_request(&rig.ctx);
+    rig.click(at(&rig, "Choose").center());
+    let req = crate::canvas::viewer::take_special_picker_request(&rig.ctx).expect("Choose opens the picker");
+    assert_eq!((req.stage, req.input_key.as_deref(), req.draft_key.as_str()),
+        (PickStage::Output, Some("_tz_trig"), "_tz_draft_out"));
+
+    // Clear starts over: no gesture, back to Learn gesture, and Choose opens on the gestures.
+    rig.click(at(&rig, "Clear").center());
+    assert_eq!((param(&rig, "_tz_phase"), param(&rig, "_tz_trig")), (Some(serde_json::json!("idle")), None));
+    assert!(rig.painted_text("Learn gesture").is_some() && rig.painted_text("Clear").is_none());
+    rig.click(at(&rig, "Choose").center());
+    let req = crate::canvas::viewer::take_special_picker_request(&rig.ctx).expect("Choose opens the picker");
+    assert_eq!(req.stage, PickStage::Input, "with no gesture yet, on the gestures");
+}
+
+/// A Virtual Menu zone's trigger is the zone, so its Learn learns the output straight
+/// away, and its Choose opens on the outputs alone — the rest of the row is the
+/// Remapper's: a Stop while Learn listens, Clear, Add.
+#[test]
+fn a_menu_zone_learns_its_output_at_once() {
+    let (mut rig, ids) = Rig::real("module.menu", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    rig.screen = egui::vec2(3200.0, 2800.0);
+    if let Some(node) = rig.canvas.snarl.get_node_mut(n) {
+        node.params.insert("zone_mode".into(), serde_json::json!("mapping"));
+        node.params.insert("sel_field".into(), serde_json::json!(0));
+        node.params.insert("sel_zone".into(), serde_json::json!(1));
+    }
+    rig.idle(6);
+    let param = |rig: &Rig, k: &str| rig.canvas.snarl.get_node(n).and_then(|d| d.params.get(k).cloned());
+    let at = |rig: &Rig, word: &str| rig.painted_text(word).unwrap_or_else(|| panic!("no {word:?} painted")).1;
+    let (haptic, learn) = (at(&rig, "haptic"), at(&rig, "Learn"));
+    assert!(haptic.bottom() < learn.top(), "the haptic over the mappings' buttons");
+    rig.click(learn.center());
+    assert_eq!(
+        (param(&rig, "_tz_phase"), param(&rig, "_tz_trig"), param(&rig, "_tz_gp_arm")),
+        (Some(serde_json::json!("captured")), Some(serde_json::json!("menu_sel")), Some(serde_json::json!(true))),
+        "Learn binds the zone's selection and listens for the output"
+    );
+    rig.click(at(&rig, "Stop").center());
+    assert_eq!(param(&rig, "_tz_gp_arm"), Some(serde_json::json!(false)));
+    let _ = crate::canvas::viewer::take_special_picker_request(&rig.ctx);
+    rig.click(at(&rig, "Choose").center());
+    let req = crate::canvas::viewer::take_special_picker_request(&rig.ctx).expect("Choose opens the picker");
+    assert_eq!((req.stage, req.input_key), (crate::kbm_picker::PickStage::Output, None), "outputs only");
+    rig.click(at(&rig, "Clear").center());
+    assert_eq!(param(&rig, "_tz_phase"), Some(serde_json::json!("idle")));
+}
+
 /// With a transition time, every module settles at the size it has without one and stays
 /// there. Laid out inside a frame easing to its size, a body sized to its room measured a
 /// new size every frame of the glide and started another: modules strobed between two

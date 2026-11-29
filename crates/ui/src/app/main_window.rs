@@ -190,16 +190,17 @@ impl UiPassAcc {
 }
 
 /// Whether a Touch Zones / Area Mapper / Virtual Menu picker session has finished and
-/// should close, judged from the node's `_tz_phase`: the draft flow commits (or cancels)
-/// its assignment by leaving "captured", which is the only way a session opened on a zone
-/// ends by itself.
+/// should close, judged from the node's `_tz_phase`: the draft flow commits (or clears)
+/// its assignment by leaving "captured" — or, a Touch Zones zone still choosing its
+/// gesture, [`TZ_CHOOSING`](crate::canvas::viewer::TZ_CHOOSING) — which is the only way a
+/// session opened on a zone ends by itself.
 ///
 /// A session opened on an existing card's output row is not that flow: it edits the card
 /// in place, moves no phase, and never has one to leave — an Area Mapper cell's card has
 /// no `_tz_phase` at all. The draft's rule alone closed such a session the frame after it
 /// opened, so a card's output was never editable by mouse or pad.
 fn tz_picker_over(phase: Option<&str>, editing_card: bool) -> bool {
-    !editing_card && phase != Some("captured")
+    !editing_card && !matches!(phase, Some(p) if p == "captured" || p == crate::canvas::viewer::TZ_CHOOSING)
 }
 
 impl FlexInputApp {
@@ -1378,6 +1379,7 @@ mod tests {
         assert!(tz_picker_over(Some("idle"), false), "a draft abandoned in idle goes");
         assert!(tz_picker_over(None, false), "a draft whose phase is gone goes");
         assert!(!tz_picker_over(Some("captured"), false), "a draft being assigned stays");
+        assert!(!tz_picker_over(Some(crate::canvas::viewer::TZ_CHOOSING), false), "so does one choosing its gesture");
         assert!(!tz_picker_over(Some("idle"), true), "a card edit has no phase to finish");
         assert!(!tz_picker_over(None, true), "an area cell's card has no phase at all");
     }

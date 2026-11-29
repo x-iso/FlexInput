@@ -199,6 +199,8 @@ pub fn stage_allows(stage: PickStage, pin: &str) -> bool {
         // drives. (The touchpad's analog swipe OUT is the other way round.)
         || flexinput_core::touchzones::is_swipe_pin(pin)
         || flexinput_core::touchzones::is_swipe_axis_pin(pin)
+        // A Touch Zones zone's gesture: what sets the zone off.
+        || is_tz_gesture(pin)
         || pin == OPTICAL_CONTACT;
     let output_only = pin.starts_with("key_")
         || flexinput_core::media::is_media_pin(pin)
@@ -296,8 +298,8 @@ pub fn is_pad_cell(pin: &str) -> bool {
 /// Controller's two pads (`steam`), told apart by the letter on them.
 pub fn cell_caption(pin: &str, steam: bool) -> Option<&'static str> {
     Some(match pin {
-        "touch_left" | "touch_center" | "touch_right" => "touch",
-        "touchpad_left" | "touchpad_center" | "touchpad_right" | "btn_touchpad" => "click",
+        "touch_left" | "touch_center" | "touch_right" | "tz_touch" => "touch",
+        "touchpad_left" | "touchpad_center" | "touchpad_right" | "btn_touchpad" | "tz_click" => "click",
         "touchpad_any" => "any",
         "touch1_active" | "touch2_active" if steam => "touch",
         "btn_touchpad2" if steam => "click",
@@ -460,6 +462,26 @@ pub struct PickerLayout {
     /// two trackpads ([`STEAM_TOUCHPADS`]), and the right one's click, which the
     /// bus calls Misc 2, sits there rather than with the Misc buttons.
     pub steam: bool,
+    /// A Touch Zones zone's trigger: the gestures a finger makes on a zone
+    /// ([`TZ_GESTURES`]) and nothing else. Which pad or finger made it doesn't
+    /// matter: the zone is the where, the gesture the what.
+    pub gestures: bool,
+}
+
+/// What sets a Touch Zones zone off: a touch, a click, or a swipe one of four ways — on
+/// whichever pad, by whichever finger. The board a zone's trigger is chosen from.
+pub const TZ_GESTURES: &[KbmCell] = &[
+    c("tz_touch", 0.0, PAD_ROW_Y),
+    c("tz_click", 1.0, PAD_ROW_Y),
+    c("tz_swipe_up", 3.0, PAD_ROW_Y),
+    c("tz_swipe_down", 4.0, PAD_ROW_Y),
+    c("tz_swipe_left", 5.0, PAD_ROW_Y),
+    c("tz_swipe_right", 6.0, PAD_ROW_Y),
+];
+
+/// Is `pin` one of a Touch Zones zone's gestures ([`TZ_GESTURES`])?
+pub fn is_tz_gesture(pin: &str) -> bool {
+    TZ_GESTURES.iter().any(|c| c.pin == pin)
 }
 
 /// Where the flick cells sit. The mouse's is under the mouse cluster, wide enough
@@ -482,6 +504,9 @@ fn flick_cell(via: flexinput_core::flick::FlickVia, x: f32, y: f32, width: f32) 
 
 /// A caption over a cluster, and where (grid units) it goes.
 pub fn cluster_captions(layout: PickerLayout) -> Vec<(&'static str, f32, f32)> {
+    if layout.gestures {
+        return vec![("TOUCH", 0.0, PAD_ROW_Y - 0.42), ("SWIPE", 3.0, PAD_ROW_Y - 0.42)];
+    }
     let mut v = Vec::new();
     if layout.pad {
         let (x, y) = pad_caption_at();
@@ -553,7 +578,11 @@ pub fn picker_cells(
     layout: PickerLayout,
     macros: &[crate::macro_icons::MacroDisplayEntry],
 ) -> Vec<PickerCell> {
-    let PickerLayout { tz, pad, sticks, whole_sticks, inputs, orient, flick, steam } = layout;
+    let PickerLayout { tz, pad, sticks, whole_sticks, inputs, orient, flick, steam, gestures } = layout;
+    // A zone's trigger is one of its gestures, so that's all its board has.
+    if gestures {
+        return TZ_GESTURES.iter().map(PickerCell::from).collect();
+    }
     let mut cells: Vec<PickerCell> = KBM_LAYOUT.iter().map(PickerCell::from).collect();
     // The rate OUT column sits on every board: a trackpad swipe, a stick
     // direction or a trigger aims a cursor and turns a wheel from an ordinary
@@ -970,7 +999,7 @@ mod pad_cluster_tests {
         };
         // Every cluster at once, under every touchpad variant.
         for (tz, steam) in [(false, false), (true, false), (false, true)] {
-            let all = picker_cells(PickerLayout { tz, pad: true, sticks: true, whole_sticks: true, inputs: true, orient: true, flick: true, steam }, &[]);
+            let all = picker_cells(PickerLayout { tz, pad: true, sticks: true, whole_sticks: true, inputs: true, orient: true, flick: true, steam, gestures: false }, &[]);
             for (i, a) in all.iter().enumerate() {
                 for b in all.iter().skip(i + 1) {
                     assert!(!overlaps(a, b), "{} overlaps {} at ({}, {})", a.pin, b.pin, a.x, a.y);
@@ -1213,6 +1242,26 @@ mod stage_tests {
             "a zone's two-dimensional deflection fills the XY move");
         assert!(cell(base, "mouse").is_none(),
             "an ordinary card's single input takes the two axes instead");
+    }
+
+    /// A Touch Zones zone's trigger is chosen from its gestures alone — a touch, a
+    /// click, a swipe four ways, with no pad or finger to them — all on the one tab;
+    /// they are read, never sent, and no other board carries them.
+    #[test]
+    fn a_zones_gesture_board_has_its_gestures_alone() {
+        let board = PickerLayout { tz: true, pad: true, sticks: true, whole_sticks: true, orient: true, gestures: true, ..Default::default() };
+        let pins: Vec<String> = picker_cells(board, &[]).into_iter().map(|c| c.pin).collect();
+        assert_eq!(pins, ["tz_touch", "tz_click", "tz_swipe_up", "tz_swipe_down", "tz_swipe_left", "tz_swipe_right"]);
+        let on_tab = tab_cells(picker_cells(board, &[]), PickerTab::Gamepad);
+        assert_eq!(on_tab.len(), pins.len(), "one tab holds them all");
+        assert!(on_tab.iter().all(|c| c.y >= 0.0), "from its top");
+        for p in &pins {
+            assert!(stage_allows(PickStage::Input, p) && !stage_allows(PickStage::Output, p), "{p} is read, not sent");
+        }
+        let output_board = PickerLayout { gestures: false, ..board };
+        assert!(picker_cells(output_board, &[]).iter().all(|c| !is_tz_gesture(&c.pin)), "nor on the outputs' board");
+        assert_eq!(cell_caption("tz_touch", false), Some("touch"));
+        assert_eq!(cell_caption("tz_click", false), Some("click"));
     }
 
     /// The picker draws a cell in the pad's dialect on its board AND in the

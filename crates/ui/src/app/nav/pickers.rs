@@ -300,9 +300,13 @@ impl FlexInputApp {
     /// switching to it from the keyboard tab goes to the gamepad.
     pub(crate) fn picker_switch_stage(&mut self, stage: crate::kbm_picker::PickStage) {
         use crate::kbm_picker::{PickStage, PickerTab};
+        let was_gestures = self.picker_layout().gestures;
         self.gamepad_nav.kbm_picker_stage = stage;
         self.gamepad_nav.kbm_picker_list = None;
         let tab = match (stage, self.picker_tab()) {
+            // Off a zone's gestures and onto its outputs: they start at the keys,
+            // as a Choose opening on them does.
+            (PickStage::Output, _) if was_gestures => PickerTab::Kbm,
             (PickStage::Input, PickerTab::Kbm) => PickerTab::Gamepad,
             (_, t) => t,
         };
@@ -317,6 +321,18 @@ impl FlexInputApp {
     /// One place, because a session left half-set is a picker that opens next
     /// time still typing into the last thing that asked.
     pub(crate) fn close_kbm_picker(&mut self) {
+        // A Touch Zones zone closed while still choosing its gesture picked none:
+        // back to the start.
+        if self.gamepad_nav.kbm_picker_open && self.gamepad_nav.kbm_picker_touch_zones {
+            if let Some(inner) = self.gamepad_nav.kbm_picker_node {
+                let path = self.gamepad_nav.kbm_picker_path.clone();
+                if self.picker_target_param_str(&path, inner, "_tz_phase").as_deref()
+                    == Some(crate::canvas::viewer::TZ_CHOOSING)
+                {
+                    self.picker_set_param_str(&path, inner, "_tz_phase", "idle");
+                }
+            }
+        }
         // A card being edited is tidied and its session committed for undo.
         self.finish_picker_card_edit();
         self.gamepad_nav.kbm_picker_open = false;
@@ -649,7 +665,11 @@ impl FlexInputApp {
         let tz = self.gamepad_nav.kbm_picker_touch_zones;
         let pad_skin = if stage == PickStage::Input { side_skins.0 } else { side_skins.1 };
 
+        // A Touch Zones zone's input is its gesture.
+        let gesture_side = tz && self.gamepad_nav.kbm_picker_in_key.is_some();
         let title = match purpose {
+            crate::gamepad_nav::PickerUse::Chord if layout.gestures && editing_card => "Edit card gesture",
+            crate::gamepad_nav::PickerUse::Chord if layout.gestures => "Choose gesture",
             crate::gamepad_nav::PickerUse::Chord if editing_card && stage == PickStage::Input => "Edit card input",
             crate::gamepad_nav::PickerUse::Chord if editing_card => "Edit card output",
             crate::gamepad_nav::PickerUse::Chord if stage == PickStage::Input => "Choose input",
@@ -845,7 +865,7 @@ impl FlexInputApp {
                 };
                 let chord_purpose = purpose == crate::gamepad_nav::PickerUse::Chord;
                 if let (Some(ins), true) = (in_chord.as_ref(), chord_purpose) {
-                    preview(ui, "Input:", ins, Some(PickStage::Input));
+                    preview(ui, if gesture_side { "Gesture:" } else { "Input:" }, ins, Some(PickStage::Input));
                 }
                 if has_out || !chord_purpose {
                     preview(ui, "Output:", &chord, chord_purpose.then_some(PickStage::Output));

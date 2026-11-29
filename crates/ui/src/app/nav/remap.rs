@@ -901,19 +901,6 @@ impl FlexInputApp {
             .unwrap_or_default()
     }
 
-    /// Write a string-array param on an inner sub-patch node.
-    pub(crate) fn set_subpatch_param_str_array(&mut self, outer: egui_snarl::NodeId,
-        inner: egui_snarl::NodeId, key: &str, vals: &[String])
-    {
-        let canvas = &mut self.tabs[self.active_tab].canvas;
-        let Some(sp) = nav_scope_mut(&mut canvas.snarl, outer) else { return; };
-        if let Some(node) = sp.get_node_mut(inner) {
-            let arr: Vec<serde_json::Value> = vals.iter()
-                .map(|s| serde_json::Value::String(s.clone())).collect();
-            node.params.insert(key.to_string(), serde_json::Value::Array(arr));
-        }
-    }
-
     // ── KB/M picker addressing (arbitrary sub-patch depth) ────────────────
     // The Special picker can target a node sitting directly on the tab canvas
     // (`path = []`) or nested through any chain of sub-patches (`path` = the
@@ -1060,8 +1047,12 @@ impl FlexInputApp {
         if key.is_empty() {
             return Vec::new();
         }
+        // A list, or a single pin kept as a string (a Touch Zones draft's gesture).
         self.picker_slot_get(key)
-            .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()))
+            .and_then(|v| match v {
+                serde_json::Value::String(s) if !s.is_empty() => Some(vec![s]),
+                v => v.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()),
+            })
             .unwrap_or_default()
     }
 
@@ -1243,6 +1234,10 @@ impl FlexInputApp {
         if self.gamepad_nav.kbm_picker_use == crate::gamepad_nav::PickerUse::Text || self.gamepad_nav.kbm_picker_kbm_only {
             return vec![PickerTab::Kbm];
         }
+        // A zone's gestures sit on the gamepad's band, and are all there is.
+        if self.picker_layout().gestures {
+            return vec![PickerTab::Gamepad];
+        }
         let mut tabs = vec![PickerTab::Kbm];
         if self.picker_layout().pad {
             tabs.push(PickerTab::Gamepad);
@@ -1344,6 +1339,9 @@ impl FlexInputApp {
                 };
                 side == crate::canvas::remapper_icons::Skin::Steam
             },
+            // A Touch Zones zone's trigger: its gestures, on a board of their own.
+            gestures: chord && tz && self.gamepad_nav.kbm_picker_in_key.is_some()
+                && self.gamepad_nav.kbm_picker_stage == crate::kbm_picker::PickStage::Input,
         }
     }
 
@@ -1397,6 +1395,11 @@ impl FlexInputApp {
     pub(crate) fn picker_set_chord(&mut self, chord: &crate::kbm_picker::TimedChord) {
         let path = self.gamepad_nav.kbm_picker_path.clone();
         let Some(inner) = self.gamepad_nav.kbm_picker_node else { return; };
+        // A zone's trigger is one gesture: the list's last, or none.
+        if self.picker_layout().gestures {
+            self.picker_set_gesture(chord.pins.last().map(String::as_str));
+            return;
+        }
         let key = self.picker_active_key();
         if self.gamepad_nav.kbm_picker_card.is_some() {
             let (gk, dk) = crate::kbm_picker::timing_keys(&key);
@@ -1418,6 +1421,28 @@ impl FlexInputApp {
         if self.gamepad_nav.kbm_picker_stage == crate::kbm_picker::PickStage::Input && chord.pins.is_empty() {
             self.picker_set_param_str(&path, inner, "ui_phase", "capturing");
         }
+    }
+
+    /// Set a Touch Zones zone's gesture, the trigger its Choose picks: a card's
+    /// `in` becomes that one gesture (a card keeps the one it has rather than
+    /// none); the draft's `_tz_trig` takes it and the zone moves on to its
+    /// output, as a demonstrated gesture does, or with none goes back to choosing
+    /// one — still a draft, so the picker stays up.
+    pub(crate) fn picker_set_gesture(&mut self, pin: Option<&str>) {
+        let path = self.gamepad_nav.kbm_picker_path.clone();
+        let Some(inner) = self.gamepad_nav.kbm_picker_node else { return; };
+        if self.gamepad_nav.kbm_picker_card.is_some() {
+            if let Some(pin) = pin {
+                self.picker_slot_set(vec![("in".to_string(), Some(serde_json::json!([pin])))]);
+            }
+            return;
+        }
+        let pin = pin.unwrap_or_default().to_string();
+        self.picker_write(&path, inner, &move |node| {
+            node.params.insert("_tz_trig".into(), serde_json::Value::from(pin.as_str()));
+            let phase = if pin.is_empty() { crate::canvas::viewer::TZ_CHOOSING } else { "captured" };
+            node.params.insert("_tz_phase".into(), serde_json::Value::from(phase));
+        });
     }
 
     /// Apply an edit to the chord list, keeping the list's focus on something
@@ -1493,6 +1518,15 @@ impl FlexInputApp {
         // same way it joins a draft — an input once, an output again only after
         // a gap — and nothing about the node's capture phase moves.
         let editing_card = self.gamepad_nav.kbm_picker_card.is_some();
+        if stage == crate::kbm_picker::PickStage::Input && self.picker_layout().gestures {
+            self.picker_set_gesture(Some(pin));
+            // One gesture is the whole trigger: a new mapping goes on to what it
+            // sends. (A card's gesture changed is all that edit was for.)
+            if !editing_card && self.picker_has_both_stages() {
+                self.picker_switch_stage(crate::kbm_picker::PickStage::Output);
+            }
+            return;
+        }
         if stage == crate::kbm_picker::PickStage::Input {
             if editing_card {
                 let mut ins = self.picker_slot_pins("in");
@@ -1674,9 +1708,10 @@ impl FlexInputApp {
     }
 
     /// Which sides of the selected card list's cards the picker can change:
-    /// `(input, output)`. A Remapper card both; a Map Action card its input (it
-    /// has no output); a Lean card and a zone's card (Touch Zones, Virtual Menu,
-    /// Area Mapper) their outputs — their trigger is the lean or the zone.
+    /// `(input, output)`. A Remapper card both, and a Touch Zones card its
+    /// gesture and its outputs; a Map Action card its input (it has no output); a
+    /// Lean card and a Virtual Menu or Area Mapper zone's card their outputs —
+    /// their trigger is the lean or the zone.
     pub(crate) fn nav_card_picker_sides(&self, outer_id: egui_snarl::NodeId) -> (bool, bool) {
         if self.nav_lean_side(outer_id).is_some() {
             return (false, true);
@@ -1684,7 +1719,8 @@ impl FlexInputApp {
         match self.nav_selected_element(outer_id).as_ref().map(|(m, e)| (m.as_str(), e.as_str())) {
             Some(("module.remapper", _)) => (true, true),
             Some(("module.map_action", _)) => (true, false),
-            Some(("module.touch_zones" | "module.menu" | "module.area_mapper", "cards")) => (false, true),
+            Some(("module.touch_zones", "cards")) => (true, true),
+            Some(("module.menu" | "module.area_mapper", "cards")) => (false, true),
             _ => (false, false),
         }
     }
@@ -1753,7 +1789,8 @@ impl FlexInputApp {
                 ("module.map_action", Some(i)) => Req::map_action_card(inner, path, i),
                 ("module.map_action", None) => Req::map_action(inner, path),
                 ("module.touch_zones" | "module.menu" | "module.area_mapper", Some(i)) => {
-                    Req::zone_card(inner, path, i, self.nav_menu_exclude(outer_id, inner))
+                    let gesture = module == "module.touch_zones";
+                    Req::zone_card(inner, path, i, stage, gesture, self.nav_menu_exclude(outer_id, inner))
                 }
                 _ => return,
             }

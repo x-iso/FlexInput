@@ -3144,6 +3144,110 @@ pub(crate) fn tz_commit_card(snarl: &mut Snarl<NodeData>, node_id: NodeId,
     }
 }
 
+/// The scratch a demonstrated gesture keeps while it's being made (`tz_learn_capture`).
+const TZ_CAPTURE_SCRATCH: [&str; 7] =
+    ["_tz_cap_active", "_tz_cap_sx", "_tz_cap_sy", "_tz_cap_click", "_tz_cap_moved", "_tz_cap_dir", "_tz_cap_field"];
+
+/// A zone's draft output, its timing, and the output capture's own scratch, emptied.
+fn tz_drop_draft_out(node: &mut NodeData) {
+    for k in ["_tz_draft_out", "_tz_draft_out_gap", "_tz_draft_out_dur", "_tz_gp_base", "_tz_gp_seen"] {
+        node.params.remove(k);
+    }
+}
+
+/// Is the zone's Learn listening right now — for a gesture, or for the output's press?
+/// Its button is a Stop then.
+pub(crate) fn tz_learn_listening(node: &NodeData) -> bool {
+    match node.params.get("_tz_phase").and_then(|v| v.as_str()).unwrap_or("idle") {
+        "learning" => true,
+        "captured" => node.params.get("_tz_gp_arm").and_then(|v| v.as_bool()).unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// A zone's Learn pressed, by what its draft has: on Touch Zones, listen for a gesture
+/// — or, with one, for the output's press; on a Virtual Menu or Area Mapper zone, whose
+/// trigger is the zone (`implicit`, the trigger a new card takes), for the output's press
+/// at once. While either listens it's a Stop: the gesture's back to none, the output's
+/// capture disarmed with what it caught kept. Shared by the button and the pad.
+pub(crate) fn tz_learn_pressed(node: &mut NodeData, implicit: Option<&str>) {
+    let phase = node.params.get("_tz_phase").and_then(|v| v.as_str()).unwrap_or("idle").to_string();
+    let armed = tz_learn_listening(node) && phase == "captured";
+    match (phase.as_str(), implicit) {
+        ("learning", _) => {
+            node.params.insert("_tz_phase".into(), Value::from("idle"));
+        }
+        ("captured", _) if armed => {
+            node.params.insert("_tz_gp_arm".into(), Value::from(false));
+            node.params.remove("_tz_gp_base");
+            node.params.remove("_tz_gp_seen");
+        }
+        ("captured", _) => {
+            node.params.insert("_tz_gp_arm".into(), Value::from(true));
+            node.params.remove("_tz_gp_base");
+            node.params.remove("_tz_gp_seen");
+        }
+        (_, Some(trig)) => {
+            node.params.insert("_tz_phase".into(), Value::from("captured"));
+            node.params.insert("_tz_trig".into(), Value::from(trig));
+            node.params.insert("_tz_gp_arm".into(), Value::from(true));
+            tz_drop_draft_out(node);
+        }
+        (_, None) => {
+            node.params.insert("_tz_phase".into(), Value::from("learning"));
+            node.params.remove("_tz_trig");
+            for k in TZ_CAPTURE_SCRATCH { node.params.remove(k); }
+        }
+    }
+}
+
+/// A zone's Clear: the draft dropped — its gesture and its output — and nothing left
+/// listening, back to Learn. An Area Mapper cell keeps the trigger picked beside the
+/// buttons, which isn't the draft's but the next card's.
+pub(crate) fn tz_clear_draft(node: &mut NodeData) {
+    node.params.insert("_tz_phase".into(), Value::from("idle"));
+    node.params.remove("_tz_gp_arm");
+    tz_drop_draft_out(node);
+    for k in TZ_CAPTURE_SCRATCH { node.params.remove(k); }
+    let area_trig = node.params.get("_tz_trig").and_then(|v| v.as_str()).is_some_and(|t| t.starts_with("area_"));
+    if !area_trig {
+        node.params.remove("_tz_trig");
+    }
+}
+
+/// The draft phase of a Touch Zones zone whose Choose is open with no gesture picked yet:
+/// a draft under way (Clear clears it, the picker stays up), not one finished, which
+/// leaves "captured" for "idle" and closes the picker. Done takes it back to "idle".
+pub(crate) const TZ_CHOOSING: &str = "choosing";
+
+/// Before a zone's Choose opens: nothing left listening — the picker has the pad now —
+/// and a Virtual Menu or Area Mapper zone bound to its trigger (`implicit`), as its Learn
+/// binds it. A Touch Zones zone with no gesture yet is choosing one ([`TZ_CHOOSING`]).
+pub(crate) fn tz_choose_prepare(node: &mut NodeData, implicit: Option<&str>) {
+    node.params.insert("_tz_gp_arm".into(), Value::from(false));
+    node.params.remove("_tz_gp_base");
+    node.params.remove("_tz_gp_seen");
+    let phase = node.params.get("_tz_phase").and_then(|v| v.as_str()).unwrap_or("idle").to_string();
+    match implicit {
+        Some(trig) if phase != "captured" => {
+            node.params.insert("_tz_phase".into(), Value::from("captured"));
+            node.params.insert("_tz_trig".into(), Value::from(trig));
+            tz_drop_draft_out(node);
+        }
+        None if phase != "captured" => {
+            node.params.insert("_tz_phase".into(), Value::from(TZ_CHOOSING));
+        }
+        _ => {}
+    }
+}
+
+/// Whether a zone's draft has its gesture (Touch Zones) or trigger, so its Choose opens
+/// on the output and its Learn learns that.
+pub(crate) fn tz_draft_has_trigger(node: &NodeData) -> bool {
+    node.params.get("_tz_phase").and_then(|v| v.as_str()) == Some("captured")
+        && node.params.get("_tz_trig").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty())
+}
+
 /// The Area Mapper card trigger dropdown: In / Enter / Leave. Returns the new
 /// token when the user picks a different one.
 fn area_trigger_picker(ui: &mut egui::Ui, salt: impl std::hash::Hash, current: &str) -> (Option<&'static str>, egui::Rect) {
@@ -3167,6 +3271,68 @@ fn area_trigger_picker(ui: &mut egui::Ui, salt: impl std::hash::Hash, current: &
         .response
         .on_hover_text("When this mapping fires: while the point is inside the cell, as it enters, or as it leaves.");
     (picked, r.rect)
+}
+
+/// A Touch Zones or Menu zone's border haptic, `w` wide: the switch and its strength,
+/// "all zones", then a tone band of pitch, length and softness. (The Area Mapper sets
+/// its cells' haptics on its own rows.) The bands keep their room, greyed while the zone
+/// has no haptic: a row that grows when a switch turns on moves a pinned module's shape,
+/// which is what a pill of it then runs off.
+fn tz_zone_haptic_rows(ui: &mut egui::Ui, snarl: &mut Snarl<NodeData>, node_id: NodeId, sel_f: usize, sel_z: usize, w: f32) {
+    use crate::canvas::viewer::kit::GAP;
+    use super::curve_rows::{pill_bands, real_pill, word_toggle, word_w};
+    let current = tz_zone_haptic(snarl, node_id, sel_f, sel_z);
+    let mut on = current.is_some();
+    let mut pct = current.map_or(1.0, |h| h.strength) * 100.0;
+    let tone = current.and_then(|h| h.tone);
+    let mut tone_on = tone.is_some();
+    let (default_hz, default_ms) = (flexinput_core::automap::PAD_CLICK_HZ, flexinput_core::automap::PAD_CLICK_MS);
+    let mut t = tone.unwrap_or(CellTone { hz: default_hz, ms: default_ms, soft: 0.0 });
+    let mut hchanged = false;
+    let all;
+    let cells = pill_bands(ui, w, &[word_w(ui, "haptic") + GAP + 110.0, word_w(ui, "all zones")]);
+    {
+        let r = cells[0];
+        let tog = egui::Rect::from_min_size(r.min, egui::vec2(word_w(ui, "haptic"), r.height()));
+        hchanged |= word_toggle(ui, tog, &mut on, "haptic", TZ_ZONE_HAPTIC_TIP, ("tz_haptic", node_id.0));
+        let pill = egui::Rect::from_min_max(egui::pos2(tog.right() + GAP, r.top()), r.max);
+        let shown = format!("{pct:.0}%");
+        hchanged |= real_pill(ui, node_id, "tz_haptic_pct", pill, "strength", &mut pct, &shown, 5.0..=100.0, 0.5,
+            "How strong the haptic is.", 100.0);
+        all = ui.put(cells[1], egui::Button::new("all zones"))
+            .on_hover_text("Give every zone on this pad this zone's haptic setting.").clicked();
+    }
+    {
+        let cells = pill_bands(ui, w, &[word_w(ui, "tone"), 100.0, 90.0, 90.0]);
+        hchanged |= ui.add_enabled_ui(on, |ui| word_toggle(ui, cells[0], &mut tone_on, "tone",
+            "Give this zone's click its own pitch, length and softness. Off, it plays the pad's plain click. A pad without these actuators gets its short rumble either way.",
+            ("tz_tone", node_id.0))).inner;
+        ui.add_enabled_ui(on && tone_on, |ui| {
+            let shown = format!("{:.0} Hz", t.hz);
+            hchanged |= real_pill(ui, node_id, "tz_tone_hz", cells[1], "pitch", &mut t.hz, &shown, 60.0..=600.0, 1.0,
+                "The click's pitch. Lower feels like a thud, higher like a tick.", default_hz);
+            let shown = format!("{:.0} ms", t.ms);
+            hchanged |= real_pill(ui, node_id, "tz_tone_ms", cells[2], "length", &mut t.ms, &shown, 4.0..=80.0, 0.2,
+                "The click's length: short feels crisp, long feels more like a pulse.", default_ms);
+            let mut soft = t.soft * 100.0;
+            let shown = format!("{soft:.0}%");
+            if real_pill(ui, node_id, "tz_tone_soft", cells[3], "soft|softness", &mut soft, &shown, 0.0..=100.0, 0.5,
+                "Sharp to soft. At 0 the click starts and stops dead; higher, more of it fades in and out, until at 100% it swells and dies away.", 0.0)
+            {
+                t.soft = soft / 100.0;
+                hchanged = true;
+            }
+        });
+    }
+    let haptic = on.then_some(CellHaptic { strength: pct / 100.0, tone: tone_on.then_some(t) });
+    if hchanged {
+        tz_set_zone_haptic(snarl, node_id, sel_f, sel_z, haptic);
+    }
+    if all {
+        for z in tz_field_tree(snarl, node_id, sel_f).ids() {
+            tz_set_zone_haptic(snarl, node_id, sel_f, z as usize, haptic);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3222,22 +3388,14 @@ pub(crate) fn render_touch_zone_cards(
     // idle → Learn → (demonstrate on pad) → captured → Choose / gamepad → commit.
     // (Menu nodes never enter "learning" — their trigger is fixed.)
     if !implicit_trig && phase == "learning" {
-        if let Some((trig, field)) =
-            tz_learn_capture(snarl, node_id, live_signals, dev.as_deref(), !single, sel_f)
-        {
-            // The zone the gesture STARTED on becomes the mapping's target — matching
-            // the Learn hint "demonstrate … on a zone". Located from the captured
-            // touchdown point in the tree of the pad it was made on (split mode can
-            // capture on either pad, whichever tab was showing; the tab-follow was
-            // suppressed during "learning", so the selection moves here instead).
-            let sx = getp(snarl, "_tz_cap_sx").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
-            let sy = getp(snarl, "_tz_cap_sy").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
-            let start_zone = tz_field_tree(snarl, node_id, field).locate(sx, sy).0 as usize;
+        // Learn is armed on the selected zone and only asks what the finger does —
+        // a touch, a click or a swipe — so the gesture can be made anywhere, on either
+        // pad, and the card lands on the zone Learn was armed on (the tab-follow is
+        // suppressed while "learning", so the selection stays there).
+        if let Some(trig) = tz_learn_capture(snarl, node_id, live_signals, dev.as_deref()) {
             if let Some(node) = snarl.get_node_mut(node_id) {
                 node.params.insert("_tz_trig".into(), Value::from(trig.as_str()));
                 node.params.insert("_tz_phase".into(), Value::from("captured"));
-                node.params.insert("sel_field".into(), Value::from(field as u64));
-                node.params.insert("sel_zone".into(), Value::from(start_zone as u64));
             }
         }
     }
@@ -3386,6 +3544,11 @@ pub(crate) fn render_touch_zone_cards(
             .find_map(|c| c.get("tp_mode").and_then(|v| v.as_str()).map(String::from)))
         .unwrap_or_else(|| "synced".into());
 
+    // The zone's haptic — its switch, strength and tone — over its mappings, as an Area
+    // Mapper cell's sits over its own (that module draws its cells' on its own rows).
+    if !area_mode {
+        tz_zone_haptic_rows(ui, snarl, node_id, sel_f, sel_z, TZ_CARD_W);
+    }
     // ── Header ────────────────────────────────────────────────────────────
     // Row 1: which zone + capture STATUS (listening / registered trigger →
     // picked output). Row 2 (below): the action BUTTONS + mouse multiplier.
@@ -3423,8 +3586,11 @@ pub(crate) fn render_touch_zone_cards(
         }
         match phase.as_str() {
             "learning" => {
-                ui.label(egui::RichText::new("· listening — touch / click / swipe a zone…")
+                ui.label(egui::RichText::new("· touch, click or swipe anywhere on the pad…")
                     .italics().color(accent));
+            }
+            TZ_CHOOSING => {
+                ui.label(egui::RichText::new("· pick the gesture…").italics().weak());
             }
             "captured" => {
                 ui.label(egui::RichText::new("·").weak());
@@ -3437,12 +3603,10 @@ pub(crate) fn render_touch_zone_cards(
                     ui.label(egui::RichText::new("→").weak());
                 }
                 if draft_out.is_empty() {
-                    let hint = if implicit_trig
-                        && getp(snarl, "_tz_gp_arm").and_then(|v| v.as_bool()).unwrap_or(false)
-                    {
+                    let hint = if getp(snarl, "_tz_gp_arm").and_then(|v| v.as_bool()).unwrap_or(false) {
                         "press a gamepad button or key…"
                     } else {
-                        "(pick output)"
+                        "(Learn or Choose… the output)"
                     };
                     ui.label(egui::RichText::new(hint).italics().weak());
                 } else {
@@ -3452,138 +3616,82 @@ pub(crate) fn render_touch_zone_cards(
             _ => {}
         }
     });
-    // Row 2: actions + mouse multiplier. Constrained to the mapping-card width
-    // (TZ_CARD_W) so the right-aligned mouse multiplier pins to the CARD's right
-    // edge — not the widget's available width, which grows when the touchpad is
-    // scaled up (that made the control drift ever further right and jam against
-    // the scrollbar).
-    // Action-button rects, captured in the SAME order as `nav_tz_action_items`
-    // (app.rs) so the gamepad-nav glow rings the focused button and scroll-into-
-    // view lands on it. Order per phase: idle=[learn]; learning=[cancel];
-    // captured=[assign, gamepad, add, cancel].
+    // Row 2: the action buttons, the Remapper's row: Learn — the gesture, then the
+    // output, a Stop while it listens (a Menu or Area Mapper zone's trigger is the zone,
+    // so its Learn learns the output) — Choose…, Clear while there's a draft, and Add.
+    // Constrained to the mapping-card width (TZ_CARD_W) so the row doesn't drift as the
+    // touchpad widget is scaled up. The rects go out in the SAME order as
+    // `nav_tz_action_items`, so the gamepad-nav glow rings the focused button and
+    // scroll-into-view lands on it: learn, assign (Choose…), clear while there's a
+    // draft, add, then an Area Mapper's trigger.
     let mut act_rects: Vec<egui::Rect> = Vec::new();
     let mut mouse_rect: Option<egui::Rect> = None;
     let mut mode_rect: Option<egui::Rect> = None;
-    // The buttons share the card's width, each as wide as the others - the Remapper's action
-    // row - less what the zone's analog controls at the right end take.
     let show_speed = has_mouse_card || (has_analog_card && tz_mode_follows_motion(&tp_mode));
-    let reserved = if area_mode {
-        104.0
+    let implicit = implicit_trig.then_some(idle_trig.as_str());
+    let has_trigger = snarl.get_node(node_id).is_some_and(tz_draft_has_trigger);
+    let listening = snarl.get_node(node_id).is_some_and(tz_learn_listening);
+    let has_draft = phase != "idle" || !draft_out.is_empty();
+    let addable = phase == "captured" && !trigger.is_empty() && !draft_out.is_empty();
+    let place = if area_mode { "cell" } else { "zone" };
+    let (learn_label, learn_tip) = if listening && phase == "learning" {
+        ("Stop", "Stop listening for the gesture.".to_string())
+    } else if listening {
+        ("Stop", "Stop listening for the output; what was pressed is kept.".to_string())
+    } else if implicit_trig {
+        ("Learn", format!("Learn this {place}'s output: press a gamepad button, a key or a MIDI control."))
+    } else if has_trigger {
+        ("Learn output", "Learn what the gesture sends: press a gamepad button, a key or a MIDI control.".to_string())
     } else {
-        (if has_analog_card { 104.0 } else { 0.0 }) + (if show_speed { 70.0 } else { 0.0 })
+        ("Learn gesture", "Learn what sets this zone off: touch, click or swipe anywhere on the pad, on either of a Steam Controller's pads. The mapping goes on this zone wherever the gesture was made.".to_string())
     };
-    let buttons = match phase.as_str() {
-        "idle" if implicit_trig => 2,
-        "idle" | "learning" => 1,
-        _ => 4,
-    };
-    let bw = super::remapper_bodies::action_width(ui, TZ_CARD_W - reserved, buttons.max(3));
-    let action = |ui: &egui::Ui, label: &str| super::remapper_bodies::action_button(ui, label, bw);
+    let learn_words: &[&str] = if implicit_trig { &["Learn", "Stop"] } else { &["Learn gesture", "Learn output", "Stop"] };
+    let row_w = TZ_CARD_W - if area_mode { 104.0 } else { 0.0 };
+    let (learn_w, bw, font) =
+        super::remapper_bodies::learn_first_widths(ui, row_w, 3 + usize::from(has_draft), learn_words);
+    let action = |label: &str, w: f32| super::remapper_bodies::action_button_font(label, w, font.clone());
     ui.allocate_ui_with_layout(
         egui::vec2(TZ_CARD_W, 26.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
         ui.spacing_mut().interact_size.y = 26.0;
-        match phase.as_str() {
-            "idle" if implicit_trig => {
-                // Menu: the trigger is this zone's selection — go straight to
-                // picking the DESTINATION (gamepad learn or the picker).
-                let b = ui.add(action(ui, "Learn"))
-                    .on_hover_text("Learn a gamepad button or keyboard key as this zone's output — press one.");
-                act_rects.push(b.rect);
-                if b.clicked() {
-                    if let Some(node) = snarl.get_node_mut(node_id) {
-                        node.params.insert("_tz_phase".into(), Value::from("captured"));
-                        node.params.insert("_tz_trig".into(), Value::from(idle_trig.as_str()));
-                        node.params.insert("_tz_gp_arm".into(), Value::from(true));
-                        for k in ["_tz_draft_out", "_tz_draft_out_gap", "_tz_draft_out_dur", "_tz_gp_base", "_tz_gp_seen"] { node.params.remove(k); }
-                    }
-                }
-                let b = ui.add(action(ui, "Choose…"))
-                    .on_hover_text("Choose keyboard / mouse / gamepad / stick / macro outputs for this zone. Pick several for a chord, then Add.");
-                act_rects.push(b.rect);
-                if b.clicked() {
-                    if let Some(node) = snarl.get_node_mut(node_id) {
-                        node.params.insert("_tz_phase".into(), Value::from("captured"));
-                        node.params.insert("_tz_trig".into(), Value::from(idle_trig.as_str()));
-                        node.params.remove("_tz_draft_out");
-                        clear_draft_timing(node, "_tz_draft_out");
-                    }
-                    request_special_picker(ui.ctx(), SpecialPickerRequest {
-                        inner: node_id,
-                        path: subpatch_path(automap_parent),
-                        draft_key: "_tz_draft_out".to_string(),
-                        phase_key: None,
-                        touch_zones: true,
-                        exclude_pin_prefix: menu_excl.clone(),
-                        ..Default::default()
-                    });
-                }
+        let b = ui.add(action(learn_label, learn_w)).on_hover_text(learn_tip);
+        act_rects.push(b.rect);
+        if b.clicked() {
+            if let Some(node) = snarl.get_node_mut(node_id) {
+                tz_learn_pressed(node, implicit);
             }
-            "idle" => {
-                let b = ui.add(action(ui, "Learn"))
-                    .on_hover_text("Demonstrate a touch, click, or swipe on a zone, then assign an output.");
-                act_rects.push(b.rect);
-                if b.clicked() {
-                    if let Some(node) = snarl.get_node_mut(node_id) {
-                        node.params.insert("_tz_phase".into(), Value::from("learning"));
-                        for k in ["_tz_trig", "_tz_cap_active", "_tz_cap_sx", "_tz_cap_sy",
-                                  "_tz_cap_click", "_tz_cap_moved", "_tz_cap_dir",
-                                  "_tz_cap_field"] { node.params.remove(k); }
-                    }
-                }
+        }
+        let choose_tip = if implicit_trig {
+            format!("Choose this {place}'s output from a board: keys, the mouse, the pad, macros, layers or MIDI. Pick several for a chord, then Add.")
+        } else {
+            "Choose from a board: the gesture that sets this zone off (a touch, a click or a swipe), then what it sends: keys, the mouse, the pad, macros, layers or MIDI. West, or a click on the other side's name, switches between them.".to_string()
+        };
+        let b = ui.add(action("Choose…", bw)).on_hover_text(choose_tip);
+        act_rects.push(b.rect);
+        if b.clicked() {
+            if let Some(node) = snarl.get_node_mut(node_id) {
+                tz_choose_prepare(node, implicit);
             }
-            "learning" => {
-                let b = ui.add(action(ui, "Cancel"));
-                act_rects.push(b.rect);
-                if b.clicked() {
-                    if let Some(node) = snarl.get_node_mut(node_id) {
-                        node.params.insert("_tz_phase".into(), Value::from("idle"));
-                    }
-                }
-            }
-            _ => { // captured
-                let b = ui.add(action(ui, "Choose…"))
-                    .on_hover_text("Choose keyboard / mouse / mouse-delta / gamepad / stick outputs. Pick several for a chord, then Add.");
-                act_rects.push(b.rect);
-                if b.clicked() {
-                    request_special_picker(ui.ctx(), SpecialPickerRequest {
-                        inner: node_id,
-                        path: subpatch_path(automap_parent),
-                        draft_key: "_tz_draft_out".to_string(),
-                        phase_key: None,
-                        touch_zones: true,
-                        exclude_pin_prefix: menu_excl.clone(),
-                        ..Default::default()
-                    });
-                }
-                let armed = getp(snarl, "_tz_gp_arm").and_then(|v| v.as_bool()).unwrap_or(false);
-                let b = ui.add(action(ui, if armed { "🎮…" } else { "🎮" }).selected(armed))
-                    .on_hover_text("Learn a gamepad button or keyboard key as the output — press one now.");
-                act_rects.push(b.rect);
-                if b.clicked() {
-                    if let Some(node) = snarl.get_node_mut(node_id) {
-                        node.params.insert("_tz_gp_arm".into(), Value::from(!armed));
-                        node.params.remove("_tz_gp_base");
-                        node.params.remove("_tz_gp_seen");
-                    }
-                }
-                let add = ui.add_enabled(!draft_out.is_empty(), action(ui, "Add"));
-                act_rects.push(add.rect);
-                if add.on_hover_text("Add this zone mapping").clicked() && !draft_out.is_empty() {
-                    tz_commit_card(snarl, node_id, sel_f, sel_z, &trigger, &draft_out);
-                }
-                let b = ui.add(action(ui, "Cancel"));
-                act_rects.push(b.rect);
-                if b.clicked() {
-                    if let Some(node) = snarl.get_node_mut(node_id) {
-                        node.params.insert("_tz_phase".into(), Value::from("idle"));
-                        for k in ["_tz_draft_out", "_tz_draft_out_gap", "_tz_draft_out_dur", "_tz_gp_arm", "_tz_gp_base", "_tz_gp_seen"] { node.params.remove(k); }
-                    }
+            request_special_picker(ui.ctx(), SpecialPickerRequest::zone_draft(
+                node_id, subpatch_path(automap_parent), !implicit_trig, has_trigger, menu_excl.clone()));
+        }
+        if has_draft {
+            let tip = if implicit_trig { "Start this mapping over: drop its output." } else { "Start this mapping over: drop its gesture and its output." };
+            let b = ui.add(action("Clear", bw)).on_hover_text(tip);
+            act_rects.push(b.rect);
+            if b.clicked() {
+                if let Some(node) = snarl.get_node_mut(node_id) {
+                    tz_clear_draft(node);
                 }
             }
         }
-        if area_mode && phase != "learning" {
+        let add = ui.add_enabled(addable, action("Add", bw));
+        act_rects.push(add.rect);
+        if add.on_hover_text(format!("Add this mapping to the {place}")).clicked() && addable {
+            tz_commit_card(snarl, node_id, sel_f, sel_z, &trigger, &draft_out);
+        }
+        if area_mode {
             let (picked, r) = area_trigger_picker(ui, (node_id, "draft"), &idle_trig);
             act_rects.push(r);
             if let Some(t) = picked {
@@ -3592,91 +3700,96 @@ pub(crate) fn render_touch_zone_cards(
                 }
             }
         }
-        // Node-global analog controls, right-aligned: the "Touchpad mode" dropdown
-        // (relative/absolute + touchpad, shown for any analog card) and the mouse-
-        // speed multiplier (only when a card drives the mouse). Both are gamepad
-        // targets; rects publish mode → mouse → hold, matching nav_tz_action_items.
-        if (has_analog_card || has_mouse_card) && !area_mode {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Mouse-speed sits rightmost (added first in a right-to-left row).
-                // Shown for a mouse card, OR for a touchpad-mode stick zone — there the
-                // multiplier scales the trackball deflection, so RS/LS can be amplified
-                // too (the user's "mouse scale doesn't apply to RS" report). In non-
-                // touchpad stick modes it wouldn't affect the stick, so it stays hidden.
-                if show_speed {
-                    // Per-zone speed (stored on the selected zone's cards like
-                    // tp_mode/adaptive), migrating from the old node-global value.
-                    let mut spd = snarl.get_node(node_id)
-                        .and_then(|n| n.params.get("zone_maps").and_then(|v| v.as_array()))
-                        .and_then(|cards| cards.iter()
-                            .filter(|c| c.get("f").and_then(|v| v.as_u64()).unwrap_or(0) == sel_f as u64
-                                     && c.get("z").and_then(|v| v.as_u64()).unwrap_or(0) == sel_z as u64)
-                            .find_map(|c| c.get("mouse_speed").and_then(|v| v.as_f64())))
-                        .or_else(|| getp(snarl, "mouse_speed").and_then(|v| v.as_f64()))
-                        .unwrap_or(1.0) as f32;
-                    let dv = ui.add(egui::DragValue::new(&mut spd).speed(0.02).range(0.1..=10.0).prefix("🖱 "))
-                        .on_hover_text("This zone's speed multiplier (1.0 ≈ a firm gyro/right-stick flick at full zone deflection, or roughly a 1:1 touchpad sweep). Scales the relative-mouse velocity, and in Touchpad mode also the stick deflection (so RS/LS can be amplified). The sink's own mouse sensitivity still applies on top. Gamepad: focus it and change with the d-pad / left stick.");
-                    mouse_rect = Some(dv.rect);
-                    if dv.changed() {
-                        if let Some(node) = snarl.get_node_mut(node_id) {
-                            if let Some(cards) = node.params.get_mut("zone_maps").and_then(|v| v.as_array_mut()) {
-                                for c in cards.iter_mut() {
-                                    let f = c.get("f").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                                    let z = c.get("z").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                                    if f == sel_f && z == sel_z {
-                                        if let Some(o) = c.as_object_mut() {
-                                            o.insert("mouse_speed".into(), Value::from(spd as f64));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // "Touchpad mode": how analog deflection is derived. A ComboBox for
-                // mouse; gamepad cycles it in place with LT/RT (see nav). The
-                // relative/absolute VALUE lives per-card (below); this picks whether
-                // the top card drives all (Synced), each card is independent
-                // (Per-card), or the pointer tracks finger motion (Touchpad).
-                if has_analog_card {
-                    let label = match tp_mode.as_str() {
-                        "percard" => "⌖ Per-card",
-                        "touchpad" => "⌖ Touchpad",
-                        "trackball" => "⌖ Trackball",
-                        _ => "⌖ Synced",
-                    };
-                    let mut chosen: Option<&str> = None;
-                    let cb = egui::ComboBox::from_id_salt(("tz_tp_mode", node_id.0))
-                        .selected_text(egui::RichText::new(label).size(crate::settings::ui_size(11.0)))
-                        .width(96.0)
-                        .show_ui(ui, |ui| {
-                            if ui.selectable_label(tp_mode == "synced", "Synced (top card drives all)").clicked() { chosen = Some("synced"); }
-                            if ui.selectable_label(tp_mode == "percard", "Per-card (each independent)").clicked() { chosen = Some("percard"); }
-                            if ui.selectable_label(tp_mode == "touchpad", "Touchpad (finger motion)").clicked() { chosen = Some("touchpad"); }
-                            if ui.selectable_label(tp_mode == "trackball", "Trackball (finger motion, rolls on)").clicked() { chosen = Some("trackball"); }
-                        });
-                    let mode_resp = cb.response.on_hover_text("How a zone's analog deflection is derived. Synced: every card in a zone uses the top card's relative/absolute setting. Per-card: each card uses its own. Touchpad: the mouse pointer and a stick follow the finger's motion like a laptop touchpad (scroll still uses deflection). Trackball: as Touchpad, and a flick (lifting your finger while it moves fast) keeps the pointer rolling, slowing down by the zone's friction; touch the zone to stop it. Gamepad: focus it and cycle with up/down.");
-                    mode_rect = Some(mode_resp.rect);
-                    if let Some(m) = chosen {
-                        // Write the mode onto every card of the SELECTED zone.
-                        if let Some(node) = snarl.get_node_mut(node_id) {
-                            if let Some(cards) = node.params.get_mut("zone_maps").and_then(|v| v.as_array_mut()) {
-                                for c in cards.iter_mut() {
-                                    let f = c.get("f").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                                    let z = c.get("z").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                                    if f == sel_f && z == sel_z {
-                                        if let Some(o) = c.as_object_mut() {
-                                            o.insert("tp_mode".into(), Value::from(m));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
     });
+    // Row 2b: the zone's analog controls, right-aligned on a row of their own under the
+    // buttons, the card's width: the "Touchpad mode" dropdown (relative/absolute +
+    // touchpad, shown for any analog card) and the mouse-speed multiplier (only when a
+    // card drives the mouse). Both are gamepad targets; rects publish mode → mouse →
+    // hold, matching nav_tz_action_items.
+    if (has_analog_card || has_mouse_card) && !area_mode {
+        ui.allocate_ui_with_layout(
+            egui::vec2(TZ_CARD_W, 26.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+            ui.spacing_mut().interact_size.y = 26.0;
+            // Mouse-speed sits rightmost (added first in a right-to-left row).
+            // Shown for a mouse card, OR for a touchpad-mode stick zone — there the
+            // multiplier scales the trackball deflection, so RS/LS can be amplified
+            // too (the user's "mouse scale doesn't apply to RS" report). In non-
+            // touchpad stick modes it wouldn't affect the stick, so it stays hidden.
+            if show_speed {
+                // Per-zone speed (stored on the selected zone's cards like
+                // tp_mode/adaptive), migrating from the old node-global value.
+                let mut spd = snarl.get_node(node_id)
+                    .and_then(|n| n.params.get("zone_maps").and_then(|v| v.as_array()))
+                    .and_then(|cards| cards.iter()
+                        .filter(|c| c.get("f").and_then(|v| v.as_u64()).unwrap_or(0) == sel_f as u64
+                                 && c.get("z").and_then(|v| v.as_u64()).unwrap_or(0) == sel_z as u64)
+                        .find_map(|c| c.get("mouse_speed").and_then(|v| v.as_f64())))
+                    .or_else(|| getp(snarl, "mouse_speed").and_then(|v| v.as_f64()))
+                    .unwrap_or(1.0) as f32;
+                let dv = ui.add(egui::DragValue::new(&mut spd).speed(0.02).range(0.1..=10.0).prefix("🖱 "))
+                    .on_hover_text("This zone's speed multiplier (1.0 ≈ a firm gyro/right-stick flick at full zone deflection, or roughly a 1:1 touchpad sweep). Scales the relative-mouse velocity, and in Touchpad mode also the stick deflection (so RS/LS can be amplified). The sink's own mouse sensitivity still applies on top. Gamepad: focus it and change with the d-pad / left stick.");
+                mouse_rect = Some(dv.rect);
+                if dv.changed() {
+                    if let Some(node) = snarl.get_node_mut(node_id) {
+                        if let Some(cards) = node.params.get_mut("zone_maps").and_then(|v| v.as_array_mut()) {
+                            for c in cards.iter_mut() {
+                                let f = c.get("f").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                                let z = c.get("z").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                                if f == sel_f && z == sel_z {
+                                    if let Some(o) = c.as_object_mut() {
+                                        o.insert("mouse_speed".into(), Value::from(spd as f64));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // "Touchpad mode": how analog deflection is derived. A ComboBox for
+            // mouse; gamepad cycles it in place with LT/RT (see nav). The
+            // relative/absolute VALUE lives per-card (below); this picks whether
+            // the top card drives all (Synced), each card is independent
+            // (Per-card), or the pointer tracks finger motion (Touchpad).
+            if has_analog_card {
+                let label = match tp_mode.as_str() {
+                    "percard" => "⌖ Per-card",
+                    "touchpad" => "⌖ Touchpad",
+                    "trackball" => "⌖ Trackball",
+                    _ => "⌖ Synced",
+                };
+                let mut chosen: Option<&str> = None;
+                let cb = egui::ComboBox::from_id_salt(("tz_tp_mode", node_id.0))
+                    .selected_text(egui::RichText::new(label).size(crate::settings::ui_size(11.0)))
+                    .width(96.0)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(tp_mode == "synced", "Synced (top card drives all)").clicked() { chosen = Some("synced"); }
+                        if ui.selectable_label(tp_mode == "percard", "Per-card (each independent)").clicked() { chosen = Some("percard"); }
+                        if ui.selectable_label(tp_mode == "touchpad", "Touchpad (finger motion)").clicked() { chosen = Some("touchpad"); }
+                        if ui.selectable_label(tp_mode == "trackball", "Trackball (finger motion, rolls on)").clicked() { chosen = Some("trackball"); }
+                    });
+                let mode_resp = cb.response.on_hover_text("How a zone's analog deflection is derived. Synced: every card in a zone uses the top card's relative/absolute setting. Per-card: each card uses its own. Touchpad: the mouse pointer and a stick follow the finger's motion like a laptop touchpad (scroll still uses deflection). Trackball: as Touchpad, and a flick (lifting your finger while it moves fast) keeps the pointer rolling, slowing down by the zone's friction; touch the zone to stop it. Gamepad: focus it and cycle with up/down.");
+                mode_rect = Some(mode_resp.rect);
+                if let Some(m) = chosen {
+                    // Write the mode onto every card of the SELECTED zone.
+                    if let Some(node) = snarl.get_node_mut(node_id) {
+                        if let Some(cards) = node.params.get_mut("zone_maps").and_then(|v| v.as_array_mut()) {
+                            for c in cards.iter_mut() {
+                                let f = c.get("f").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                                let z = c.get("z").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                                if f == sel_f && z == sel_z {
+                                    if let Some(o) = c.as_object_mut() {
+                                        o.insert("tp_mode".into(), Value::from(m));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
     // Row 3, under the analog controls of a zone following the finger's motion:
     // its haptic ticks (with their density and softness while on), and a
     // Trackball's friction (how fast the ball a flick lets go slows down),
@@ -3734,67 +3847,6 @@ pub(crate) fn render_touch_zone_cards(
             }
         });
     }
-    // Row 4, for a zone of Touch Zones or the Menu (the Area Mapper sets its cells'
-    // haptics on its own row): the haptic this zone's borders play, and its tone. The
-    // bands keep their room, greyed while the zone has no haptic — a row that grows when
-    // a switch turns on moves a pinned module's shape, which is what a pill of it then
-    // runs off.
-    if !area_mode {
-        use crate::canvas::viewer::kit::GAP;
-        use super::curve_rows::{pill_bands, real_pill, word_toggle, word_w};
-        let current = tz_zone_haptic(snarl, node_id, sel_f, sel_z);
-        let mut on = current.is_some();
-        let mut pct = current.map_or(1.0, |h| h.strength) * 100.0;
-        let tone = current.and_then(|h| h.tone);
-        let mut tone_on = tone.is_some();
-        let (default_hz, default_ms) = (flexinput_core::automap::PAD_CLICK_HZ, flexinput_core::automap::PAD_CLICK_MS);
-        let mut t = tone.unwrap_or(CellTone { hz: default_hz, ms: default_ms, soft: 0.0 });
-        let mut hchanged = false;
-        let all;
-        let cells = pill_bands(ui, TZ_CARD_W, &[word_w(ui, "haptic") + GAP + 110.0, word_w(ui, "all zones")]);
-        {
-            let r = cells[0];
-            let tog = egui::Rect::from_min_size(r.min, egui::vec2(word_w(ui, "haptic"), r.height()));
-            hchanged |= word_toggle(ui, tog, &mut on, "haptic", TZ_ZONE_HAPTIC_TIP, ("tz_haptic", node_id.0));
-            let pill = egui::Rect::from_min_max(egui::pos2(tog.right() + GAP, r.top()), r.max);
-            let shown = format!("{pct:.0}%");
-            hchanged |= real_pill(ui, node_id, "tz_haptic_pct", pill, "strength", &mut pct, &shown, 5.0..=100.0, 0.5,
-                "How strong the haptic is.", 100.0);
-            all = ui.put(cells[1], egui::Button::new("all zones"))
-                .on_hover_text("Give every zone on this pad this zone's haptic setting.").clicked();
-        }
-        {
-            let cells = pill_bands(ui, TZ_CARD_W, &[word_w(ui, "tone"), 100.0, 90.0, 90.0]);
-            hchanged |= ui.add_enabled_ui(on, |ui| word_toggle(ui, cells[0], &mut tone_on, "tone",
-                "Give this zone's click its own pitch, length and softness. Off, it plays the pad's plain click. A pad without these actuators gets its short rumble either way.",
-                ("tz_tone", node_id.0))).inner;
-            ui.add_enabled_ui(on && tone_on, |ui| {
-                let shown = format!("{:.0} Hz", t.hz);
-                hchanged |= real_pill(ui, node_id, "tz_tone_hz", cells[1], "pitch", &mut t.hz, &shown, 60.0..=600.0, 1.0,
-                    "The click's pitch. Lower feels like a thud, higher like a tick.", default_hz);
-                let shown = format!("{:.0} ms", t.ms);
-                hchanged |= real_pill(ui, node_id, "tz_tone_ms", cells[2], "length", &mut t.ms, &shown, 4.0..=80.0, 0.2,
-                    "The click's length: short feels crisp, long feels more like a pulse.", default_ms);
-                let mut soft = t.soft * 100.0;
-                let shown = format!("{soft:.0}%");
-                if real_pill(ui, node_id, "tz_tone_soft", cells[3], "soft|softness", &mut soft, &shown, 0.0..=100.0, 0.5,
-                    "Sharp to soft. At 0 the click starts and stops dead; higher, more of it fades in and out, until at 100% it swells and dies away.", 0.0)
-                {
-                    t.soft = soft / 100.0;
-                    hchanged = true;
-                }
-            });
-        }
-        let haptic = on.then_some(CellHaptic { strength: pct / 100.0, tone: tone_on.then_some(t) });
-        if hchanged {
-            tz_set_zone_haptic(snarl, node_id, sel_f, sel_z, haptic);
-        }
-        if all {
-            for z in tz_field_tree(snarl, node_id, sel_f).ids() {
-                tz_set_zone_haptic(snarl, node_id, sel_f, z as usize, haptic);
-            }
-        }
-    }
     // Order MUST match nav_tz_action_items: mode, mouse_speed, tick, tick_density,
     // tick_soft, friction, hold.
     if let Some(r) = mode_rect { act_rects.push(r); }
@@ -3837,7 +3889,7 @@ pub(crate) fn render_touch_zone_cards(
         } else if menu_mode {
             "No mappings — Learn a gamepad or key output, or Choose… one for this zone."
         } else {
-            "No mappings — press Learn, then demonstrate on a zone."
+            "No mappings — Learn or Choose… a gesture (a touch, a click or a swipe), then its output."
         };
         ui.label(egui::RichText::new(hint).weak());
     }
@@ -3957,11 +4009,12 @@ pub(crate) fn render_touch_zone_cards(
             egui::vec2(TZ_CARD_W, 1.0),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                // The out row opens the picker on the card's outputs; its
-                // trigger (the in row) is the zone's, not a pick.
+                // The out row opens the picker on the card's outputs; on Touch
+                // Zones the in row on its gesture. A Menu or Area Mapper card's
+                // trigger is the zone, not a pick.
                 let picker_path = subpatch_path(automap_parent);
-                let row_edit = RowEdit::out_only(
-                    picker_card_edit_side(ui.ctx(), &picker_path, node_id, "zone_maps", i));
+                let editing = picker_card_edit_side(ui.ctx(), &picker_path, node_id, "zone_maps", i);
+                let row_edit = if implicit_trig { RowEdit::out_only(editing) } else { RowEdit::in_and_out(editing) };
                 let result = remapper_mapping_card_pixel(
                     ui, node_id, i, &mut working,
                     &in_pins, Some(&out_pins), skin, skin,
@@ -3969,9 +4022,9 @@ pub(crate) fn render_touch_zone_cards(
                     card_conf.as_ref(), Some(row_edit),
                 );
                 if result.delete_clicked { remove = Some(i); }
-                if result.row_clicked.is_some() {
+                if let Some(stage) = result.row_clicked {
                     request_special_picker(ui.ctx(),
-                        SpecialPickerRequest::zone_card(node_id, picker_path, i, menu_excl.clone()));
+                        SpecialPickerRequest::zone_card(node_id, picker_path, i, stage, !implicit_trig, menu_excl.clone()));
                 }
                 if let Some((side_out, pin_idx)) = result.midi_chip_clicked {
                     request_midi_modal(ui.ctx(), MidiModalRequest {
@@ -4111,22 +4164,19 @@ pub(crate) fn render_touch_zone_cards(
 
 /// UI-side trigger capture during Learn: track one finger from touch-down to
 /// release and classify the gesture — swipe (moved past threshold), click (pad
-/// pressed), else plain touch. Returns the trigger token and the field it was
-/// demonstrated on, on release. Scratch persists in `_tz_cap_*` node params.
+/// pressed), else plain touch. Returns the trigger token on release. Scratch
+/// persists in `_tz_cap_*` node params.
 ///
-/// Which finger: single mode watches touch1, as before. Split mode gives each
-/// field its own finger (touch1 → Pad A, touch2 → Pad B, the same pairing the
-/// engine uses), so it watches whichever pad is touched first — `pref_field`'s
-/// finger wins a tie — and holds that finger until release. The field and click
-/// pin are chosen with it, so the gesture is read from the pad it was made on.
+/// Only what the finger does counts, not where: whichever finger touches first —
+/// on either of a Steam Controller's pads, or a second finger on one pad — is
+/// held until it lifts, and a click on any pad is its click. The zone it goes to
+/// is the one Learn was armed on.
 pub(crate) fn tz_learn_capture(
     snarl: &mut Snarl<NodeData>,
     node_id: NodeId,
     live_signals: &std::collections::HashMap<(String, String), Signal>,
     dev: Option<&str>,
-    split: bool,
-    pref_field: usize,
-) -> Option<(String, usize)> {
+) -> Option<String> {
     use flexinput_core::touchzones as tz;
     let dev = dev?;
     let readf = |pin: &str| live_signals.get(&(dev.to_string(), pin.to_string())).map(|s| s.as_float()).unwrap_or(0.0);
@@ -4136,17 +4186,14 @@ pub(crate) fn tz_learn_capture(
                                              ("touch2_x", "touch2_y", "touch2_active")];
     let node = snarl.get_node_mut(node_id)?;
     let prev_active = node.params.get("_tz_cap_active").and_then(|v| v.as_bool()).unwrap_or(false);
-    let field = if !split {
-        0
-    } else if prev_active {
+    let field = if prev_active {
         node.params.get("_tz_cap_field").and_then(|v| v.as_u64()).unwrap_or(0).min(1) as usize
     } else {
-        let pref = pref_field.min(1);
-        if readb(FINGER[pref].2) { pref } else if readb(FINGER[1 - pref].2) { 1 - pref } else { pref }
+        usize::from(!readb(FINGER[0].2) && readb(FINGER[1].2))
     };
     let (px, py, pa) = FINGER[field];
     let active = readb(pa);
-    let click = tz::field_click_pins(field).iter().any(|p| readb(p));
+    let click = (0..2).any(|f| tz::field_click_pins(f).iter().any(|p| readb(p)));
     let (ux, uy) = tz::pad_point_to_unit(readf(px), readf(py));
     let mut result = None;
     if active {
@@ -4181,7 +4228,7 @@ pub(crate) fn tz_learn_capture(
             let trig = if moved {
                 match dir { 1 => "tz_swipe_up", 2 => "tz_swipe_down", 3 => "tz_swipe_left", _ => "tz_swipe_right" }.to_string()
             } else if clicked { "tz_click".to_string() } else { "tz_touch".to_string() };
-            result = Some((trig, field));
+            result = Some(trig);
         }
         node.params.insert("_tz_cap_active".into(), Value::from(false));
     }
@@ -4361,6 +4408,110 @@ mod tz_ports_tree_tests {
         // A new leaf (id 2) got its own ports.
         let z2_act = tz::zone_pin_id(0, 2, tz::ZoneComp::Active);
         assert!(slot(&s, &z2_act).is_some(), "new leaf 2 active port added");
+    }
+}
+
+#[cfg(test)]
+mod tz_learn_row_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn zone_node() -> NodeData {
+        NodeData {
+            module_id: "module.touch_zones".to_string(),
+            display_name: "Touch Zones".to_string(),
+            category: "test".to_string(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            params: std::collections::HashMap::new(),
+            subpatch: None,
+            extra: crate::canvas::node::NodeExtra::default(),
+        }
+    }
+
+    /// One frame of Learn listening to pad "pad", with these of its pins live.
+    fn heard(snarl: &mut Snarl<NodeData>, id: NodeId, live: &[(&str, Signal)]) -> Option<String> {
+        let live: std::collections::HashMap<(String, String), Signal> =
+            live.iter().map(|(p, s)| (("pad".to_string(), p.to_string()), s.clone())).collect();
+        tz_learn_capture(snarl, id, &live, Some("pad"))
+    }
+
+    /// Learn asks what the finger does, not where: a swipe on a Steam Controller's right
+    /// pad is heard on a single-pad module whose zone is on the left, and a click on either
+    /// pad is a click.
+    #[test]
+    fn a_gesture_is_heard_on_either_pad() {
+        let mut snarl = Snarl::new();
+        let id = snarl.insert_node(egui::pos2(0.0, 0.0), zone_node());
+        let finger = |n: &str, x: f32| {
+            vec![(format!("touch{n}_active"), Signal::Bool(true)), (format!("touch{n}_x"), Signal::Float(x)),
+                 (format!("touch{n}_y"), Signal::Float(0.0))]
+        };
+        fn refs(v: &[(String, Signal)]) -> Vec<(&str, Signal)> {
+            v.iter().map(|(p, s)| (p.as_str(), s.clone())).collect()
+        }
+        assert_eq!(heard(&mut snarl, id, &refs(&finger("2", -0.6))), None, "a gesture is heard to its end");
+        assert_eq!(heard(&mut snarl, id, &refs(&finger("2", 0.6))), None);
+        assert_eq!(heard(&mut snarl, id, &[]).as_deref(), Some("tz_swipe_right"), "the right pad's swipe");
+
+        let mut press = finger("1", 0.0);
+        assert_eq!(heard(&mut snarl, id, &refs(&press)), None);
+        press.push(("btn_touchpad2".to_string(), Signal::Bool(true)));
+        assert_eq!(heard(&mut snarl, id, &refs(&press)), None);
+        assert_eq!(heard(&mut snarl, id, &[]).as_deref(), Some("tz_click"), "the other pad's click is a click");
+    }
+
+    /// A Touch Zones zone's Learn: the gesture (a Stop while it listens), then — with one —
+    /// the output's press, whose Stop keeps what it caught; Clear drops the lot.
+    #[test]
+    fn a_zone_learns_its_gesture_then_its_output() {
+        let mut n = zone_node();
+        tz_learn_pressed(&mut n, None);
+        assert_eq!(n.params.get("_tz_phase"), Some(&json!("learning")));
+        assert!(tz_learn_listening(&n) && !tz_draft_has_trigger(&n));
+        tz_learn_pressed(&mut n, None);
+        assert_eq!(n.params.get("_tz_phase"), Some(&json!("idle")), "Stop");
+
+        n.params.insert("_tz_phase".into(), json!("captured"));
+        n.params.insert("_tz_trig".into(), json!("tz_touch"));
+        assert!(tz_draft_has_trigger(&n) && !tz_learn_listening(&n));
+        tz_learn_pressed(&mut n, None);
+        assert_eq!(n.params.get("_tz_gp_arm"), Some(&json!(true)), "Learn output arms the capture");
+        assert!(tz_learn_listening(&n));
+        n.params.insert("_tz_draft_out".into(), json!(["key_w"]));
+        tz_learn_pressed(&mut n, None);
+        assert_eq!(n.params.get("_tz_gp_arm"), Some(&json!(false)), "Stop");
+        assert_eq!(n.params.get("_tz_draft_out"), Some(&json!(["key_w"])), "keeping what it caught");
+
+        tz_clear_draft(&mut n);
+        assert_eq!(n.params.get("_tz_phase"), Some(&json!("idle")));
+        assert!(n.params.get("_tz_trig").is_none() && n.params.get("_tz_draft_out").is_none());
+    }
+
+    /// A Menu or Area Mapper zone's Learn binds the zone's trigger and listens for the
+    /// output at once; Choose leaves nothing listening; an Area Mapper cell's picked trigger
+    /// outlives Clear. A Touch Zones zone's Choose while listening for a gesture stops that.
+    #[test]
+    fn a_menu_or_area_zone_learns_its_output_at_once() {
+        let mut n = zone_node();
+        tz_learn_pressed(&mut n, Some("menu_sel"));
+        assert_eq!(
+            (n.params.get("_tz_phase"), n.params.get("_tz_trig"), n.params.get("_tz_gp_arm")),
+            (Some(&json!("captured")), Some(&json!("menu_sel")), Some(&json!(true)))
+        );
+        tz_choose_prepare(&mut n, Some("menu_sel"));
+        assert_eq!(n.params.get("_tz_gp_arm"), Some(&json!(false)), "the picker has the pad");
+        assert_eq!(n.params.get("_tz_phase"), Some(&json!("captured")), "the draft kept");
+
+        n.params.insert("_tz_trig".into(), json!("area_enter"));
+        tz_clear_draft(&mut n);
+        assert_eq!(n.params.get("_tz_trig"), Some(&json!("area_enter")), "the cell's trigger is the next card's");
+
+        let mut t = zone_node();
+        tz_learn_pressed(&mut t, None);
+        tz_choose_prepare(&mut t, None);
+        assert_eq!(t.params.get("_tz_phase"), Some(&json!(TZ_CHOOSING)), "choosing the gesture, no longer listening for it");
+        assert!(!tz_learn_listening(&t) && !tz_draft_has_trigger(&t));
     }
 }
 

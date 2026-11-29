@@ -260,15 +260,49 @@ impl SpecialPickerRequest {
         }
     }
 
+    /// A zone's Choose. On Touch Zones (`gesture`) both its sides: the gesture
+    /// until the draft has one (`has_gesture`), then the output, with West between
+    /// them — as a Remapper's Choose opens where its Learn would capture next. A
+    /// Virtual Menu or Area Mapper zone's output only: its trigger is the zone.
+    /// `exclude_pin_prefix` keeps a menu's own targets off its cards.
+    pub fn zone_draft(
+        inner: NodeId,
+        path: Vec<usize>,
+        gesture: bool,
+        has_gesture: bool,
+        exclude_pin_prefix: Option<String>,
+    ) -> Self {
+        use crate::kbm_picker::PickStage;
+        SpecialPickerRequest {
+            inner,
+            path,
+            draft_key: "_tz_draft_out".to_string(),
+            touch_zones: true,
+            exclude_pin_prefix,
+            input_key: gesture.then(|| "_tz_trig".to_string()),
+            stage: if gesture && !has_gesture { PickStage::Input } else { PickStage::Output },
+            ..Default::default()
+        }
+    }
+
     /// Change one of a Touch Zones / Virtual Menu / Area Mapper zone's existing
-    /// cards: its outputs — its trigger is the zone. `exclude_pin_prefix` keeps
-    /// a menu's own targets off its cards, as on its Choose.
-    pub fn zone_card(inner: NodeId, path: Vec<usize>, card: usize, exclude_pin_prefix: Option<String>) -> Self {
+    /// cards: on Touch Zones (`gesture`) its gesture or its outputs, as `stage`
+    /// asks; elsewhere its outputs — its trigger is the zone. `exclude_pin_prefix`
+    /// keeps a menu's own targets off its cards, as on its Choose.
+    pub fn zone_card(
+        inner: NodeId,
+        path: Vec<usize>,
+        card: usize,
+        stage: crate::kbm_picker::PickStage,
+        gesture: bool,
+        exclude_pin_prefix: Option<String>,
+    ) -> Self {
         SpecialPickerRequest {
             inner,
             path,
             draft_key: "out".to_string(),
-            stage: crate::kbm_picker::PickStage::Output,
+            stage: if gesture { stage } else { crate::kbm_picker::PickStage::Output },
+            input_key: gesture.then(|| "in".to_string()),
             touch_zones: true,
             exclude_pin_prefix,
             card: Some(("zone_maps".to_string(), card)),

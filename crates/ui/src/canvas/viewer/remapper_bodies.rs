@@ -41,6 +41,30 @@ pub(crate) fn action_font(ui: &egui::Ui, labels: &[&str], w: f32) -> egui::FontI
     egui::FontId::new(size, base.family)
 }
 
+/// The widths and font of an action row `row_w` wide of `n` buttons whose first, Learn,
+/// changes its word with what it would capture next (`learn_words`): Learn as wide as its
+/// longest word needs at the row's font — never narrower than an even share, never more
+/// than half the row — and the rest sharing what's left, each as wide as the others.
+/// "Learn gesture" in a quarter of the row would shrink every button's word to fit it.
+/// Returns `(learn width, the others' width, the row's font)`; it doesn't move with the
+/// word Learn shows, so the row stays put as the capture moves on.
+pub(crate) fn learn_first_widths(ui: &egui::Ui, row_w: f32, n: usize, learn_words: &[&str]) -> (f32, f32, egui::FontId) {
+    let even = action_width(ui, row_w, n);
+    let base = super::simple_bodies::control_font_at(super::simple_bodies::control_font_size() + 1.0);
+    let pad = 2.0 * ui.spacing().button_padding.x + 2.0;
+    let need = learn_words
+        .iter()
+        .map(|w| ui.painter().layout_no_wrap((*w).to_owned(), base.clone(), egui::Color32::PLACEHOLDER).size().x)
+        .fold(0.0, f32::max)
+        + pad;
+    let learn_w = need.max(even).min((row_w * 0.5).max(even));
+    let others = n.saturating_sub(1).max(1) as f32;
+    let rest = ((row_w - learn_w - others * ui.spacing().item_spacing.x) / others).max(44.0);
+    let a = action_font(ui, learn_words, learn_w);
+    let b = action_font(ui, &ACTION_WORDS, rest);
+    (learn_w, rest, if a.size <= b.size { a } else { b })
+}
+
 /// An action button in `font` ([`action_font`]), never on two lines: at 16 points and up
 /// "MIDI…" broke onto two, its dots under its letters.
 pub(crate) fn action_button_font(label: &str, w: f32, font: egui::FontId) -> egui::Button<'static> {

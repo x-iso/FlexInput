@@ -1056,6 +1056,7 @@ pub const GAMEPAD_INPUT_PINS: &[(&str, &str)] = &[
     // Touchpad (family-agnostic glyphs — always render in their native PS style)
     ("btn_touchpad", "Touchpad (click)"),
     ("tz_touch", "Touchpad (touch)"),
+    ("tz_click", "Touchpad (click)"),
     ("touch_swipe_x", "Touchpad swipe X"),
     ("touch_swipe_y", "Touchpad swipe Y"),
     ("tz_swipe_up", "Touchpad swipe up"),

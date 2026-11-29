@@ -438,31 +438,21 @@ impl FlexInputApp {
     /// control is appended LAST (matching the right-aligned DragValue), navigable
     /// like a button and nudged with LT/RT. Keeping this identical to the body
     /// keeps the nav glow on the right item.
-    pub(crate) fn nav_tz_action_items(phase: &str, has_analog: bool, show_mouse_speed: bool,
+    pub(crate) fn nav_tz_action_items(has_draft: bool, has_analog: bool, show_mouse_speed: bool,
         tick: Option<bool>, friction: bool, menu: bool, area: bool) -> Vec<&'static str>
     {
-        // An Area Mapper cell is triggered like a menu zone (no gesture to
-        // demonstrate), plus a trigger picker after the buttons — a VALUE item
-        // cycled with up/down, like tp_mode. It has no hold or touchpad mode.
+        // The Remapper's row, in every phase: Learn (the gesture, then the output;
+        // a Stop while it listens), Choose, Clear while there's a draft (`has_draft`),
+        // Add. A Virtual Menu or Area Mapper zone's Learn learns the output at once.
+        let mut v = vec!["learn", "assign"];
+        if has_draft { v.push("clear"); }
+        v.push("add");
+        // An Area Mapper cell adds its trigger picker after the buttons — a VALUE
+        // item cycled with up/down, like tp_mode. It has no hold or touchpad mode.
         if area {
-            let mut v = match phase {
-                "idle" => vec!["learn", "assign"],
-                "learning" => vec!["cancel"],
-                _ => vec!["assign", "gamepad", "add", "cancel"],
-            };
-            if phase != "learning" { v.push("area_trig"); }
+            v.push("area_trig");
             return v;
         }
-        // A Virtual Menu zone is triggered by its own selection (no touch/swipe),
-        // so it skips the touch-"learning" phase: idle offers Learn (arm a
-        // gamepad-button capture) AND Choose (pick a specific output) directly,
-        // matching the mouse menu card. Touch Zones demonstrates a gesture first.
-        let mut v = match (menu, phase) {
-            (true, "idle")  => vec!["learn", "assign"],
-            (false, "idle") => vec!["learn"],
-            (_, "learning") => vec!["cancel"],
-            _               => vec!["assign", "gamepad", "add", "cancel"], // captured
-        };
         // Order MUST match the body's act_rects push order: tp_mode, mouse_speed,
         // then hold LAST. tp_mode is a VALUE cycled with LT/RT (like mouse_speed),
         // not a South-activated button. `show_mouse_speed` mirrors the body's
@@ -760,7 +750,22 @@ impl FlexInputApp {
         let friction = self.nav_tz_shows_friction(outer, inner);
         let menu = self.nav_selected_module_id(outer).as_deref() == Some("module.menu");
         let area = self.nav_is_area(outer);
-        Self::nav_tz_action_items(phase, has_analog, show_speed, tick, friction, menu, area)
+        let has_draft = self.nav_tz_has_draft(outer, inner, phase);
+        Self::nav_tz_action_items(has_draft, has_analog, show_speed, tick, friction, menu, area)
+    }
+
+    /// Whether the zone's draft has anything to Clear, as the body reads it: a capture
+    /// under way, or an output picked.
+    fn nav_tz_has_draft(&self, outer: egui_snarl::NodeId, inner: egui_snarl::NodeId, phase: &str) -> bool {
+        phase != "idle" || !self.nav_remap_draft_vec(outer, inner, "_tz_draft_out").is_empty()
+    }
+
+    /// Run one of the zone body's draft steps (`tz_learn_pressed`, …) on the selected
+    /// zone list's node, every live copy of it — the step its button runs.
+    fn nav_tz_step(&mut self, outer: egui_snarl::NodeId, inner: egui_snarl::NodeId,
+        step: &dyn Fn(&mut crate::canvas::NodeData))
+    {
+        self.picker_write(&nav_path(outer), inner, step);
     }
 
     /// Publish the TzCards selection so the shared Remapper glow overlay rings the
@@ -793,39 +798,35 @@ impl FlexInputApp {
         ctx.request_repaint();
     }
 
-    /// The zone's Choose…: the picker on its draft output. A menu or Area
-    /// Mapper zone (`menu`) binds to its selection / cell trigger (`trig`)
-    /// first, as the mouse's Choose does from idle; a Touch Zones zone is
-    /// already `captured` when this is offered.
+    /// The zone's Choose…, as its button opens it (`tz_choose_prepare`, then
+    /// `SpecialPickerRequest::zone_draft`): nothing left listening, a menu or Area
+    /// Mapper zone (`implicit`, its selection / cell trigger) bound to its trigger,
+    /// and the picker on the side the draft wants next — a Touch Zones zone's
+    /// gesture until it has one, then its output. `stage` asks for a side instead
+    /// (Select / Start), where the zone has it.
     pub(crate) fn nav_tz_choose_draft(&mut self, outer_id: egui_snarl::NodeId,
-        inner: egui_snarl::NodeId, menu: bool, trig: &str)
+        inner: egui_snarl::NodeId, implicit: Option<&str>, stage: Option<crate::kbm_picker::PickStage>)
     {
-        if menu {
-            self.set_subpatch_param_str(outer_id, inner, "_tz_phase", "captured");
-            self.set_subpatch_param_str(outer_id, inner, "_tz_trig", trig);
-            self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out", &[]);
-            self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out_gap", &[]);
-            self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out_dur", &[]);
-        }
+        let trig = implicit.map(str::to_owned);
+        self.nav_tz_step(outer_id, inner, &move |n| crate::canvas::viewer::tz_choose_prepare(n, trig.as_deref()));
+        let has_trigger = self.picker_node(&nav_path(outer_id), inner)
+            .is_some_and(crate::canvas::viewer::tz_draft_has_trigger);
         // A menu's OWN output pins are excluded so a zone can't map to itself
         // (mirrors the mouse menu path's `menu_excl`). Gamepad-navigable KB/M
         // picker, routed over the game when the config overlay is up (see the
         // central promotion in update()).
         let exclude_pin_prefix = self.nav_menu_exclude(outer_id, inner);
-        self.open_special_picker(crate::canvas::viewer::SpecialPickerRequest {
-            inner,
-            path: nav_path(outer_id),
-            draft_key: "_tz_draft_out".to_string(),
-            phase_key: None,
-            touch_zones: true,
-            exclude_pin_prefix,
-            ..Default::default()
-        }, None);
+        let mut req = crate::canvas::viewer::SpecialPickerRequest::zone_draft(
+            inner, nav_path(outer_id), implicit.is_none(), has_trigger, exclude_pin_prefix);
+        if let (Some(stage), true) = (stage, req.input_key.is_some()) {
+            req.stage = stage;
+        }
+        self.open_special_picker(req, None);
     }
 
     /// Drive the Touch Zones mapping CARDS widget (`TzCards`). Adapts the
     /// Remapper's proven two-row model (`nav_drive_remapper`): the ACTION row
-    /// (Learn / Choose / 🎮 / ＋Add / Cancel) is navigated LEFT/RIGHT; the card
+    /// (Learn / Choose / Clear / Add, as the Remapper's) is navigated LEFT/RIGHT; the card
     /// list below it UP/DOWN. Down from the actions lands on the first card, Up
     /// from the first card returns to the actions. South activates a focused
     /// action or ENTERS a focused card for field editing (shared `RemapCard`
@@ -864,6 +865,9 @@ impl FlexInputApp {
         } else {
             "menu_sel".to_string()
         };
+        // The trigger a menu or Area Mapper zone's new card takes; a Touch Zones
+        // zone has a gesture instead.
+        let implicit = menu.then_some(trig.as_str());
 
         // INERT while gamepad-learn is armed: the raw button must reach the body's
         // capture (baseline-ignore there stops the arming button self-capturing).
@@ -895,7 +899,8 @@ impl FlexInputApp {
 
         // Two-row cursor: [0..n_actions) = action buttons, [n_actions..total) =
         // the selected zone's cards.
-        let actions = Self::nav_tz_action_items(&phase, has_analog, show_speed, tick, friction, menu && !area, area);
+        let has_draft = self.nav_tz_has_draft(outer_id, inner, &phase);
+        let actions = Self::nav_tz_action_items(has_draft, has_analog, show_speed, tick, friction, menu && !area, area);
         let n_actions = actions.len();
         let card_idxs = self.nav_tz_zone_card_indices(outer_id, inner);
         let count = card_idxs.len();
@@ -913,15 +918,15 @@ impl FlexInputApp {
 
         let cur = self.gamepad_nav.card_index;
         let on_actions = cur < n_actions;
-        // Start (claimed here — `nav_claimed_buttons`): the picker on the
-        // focused card's outputs, or the draft's Choose from the action row
-        // when the phase offers one. A zone's trigger isn't picked, so Select
-        // stays the app's.
+        // Select / Start (claimed here — `nav_claimed_buttons`): the picker on
+        // the focused card's gesture or outputs, or from the action row the
+        // draft's Choose on that side. A menu or Area Mapper zone's trigger is
+        // the zone, so there Select stays the app's.
         if let Some(stage) = self.nav_card_picker_press(outer_id, nav) {
             if !on_actions {
                 self.nav_open_card_picker(outer_id, inner, Some(card_idxs[cur - n_actions]), stage);
-            } else if actions.contains(&"assign") {
-                self.nav_tz_choose_draft(outer_id, inner, menu, &trig);
+            } else {
+                self.nav_tz_choose_draft(outer_id, inner, implicit, Some(stage));
             }
             self.nav_tz_publish_selection(ctx, outer_id, inner, &phase);
             ctx.request_repaint();
@@ -972,44 +977,25 @@ impl FlexInputApp {
             if nav.is_rising("btn_south") {
                 match actions[sel] {
                     "learn" => {
-                        if menu {
-                            // Menu: the trigger is the zone's own selection, so
-                            // arm a gamepad-button capture of the OUTPUT (mirrors
-                            // the mouse menu "Learn"). No touch demonstration. The
-                            // driver goes INERT while `_tz_gp_arm` is set so the
-                            // next button press reaches the body's capture; clear
-                            // the stale baseline/seen so it re-captures fresh.
-                            self.set_subpatch_param_str(outer_id, inner, "_tz_phase", "captured");
-                            self.set_subpatch_param_str(outer_id, inner, "_tz_trig", &trig);
-                            self.set_subpatch_param_bool(outer_id, inner, "_tz_gp_arm", true);
-                            self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out", &[]);
-                            self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out_gap", &[]);
-                            self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out_dur", &[]);
-                            self.remove_subpatch_param(outer_id, inner, "_tz_gp_base");
-                            self.remove_subpatch_param(outer_id, inner, "_tz_gp_seen");
-                        } else {
-                            self.set_subpatch_param_str(outer_id, inner, "_tz_phase", "learning");
-                            self.set_subpatch_param_str(outer_id, inner, "_tz_trig", "");
-                        }
-                        self.gamepad_nav.card_index = 0; // action list changed
+                        // The body's Learn, step for step: a Touch Zones zone
+                        // listens for its gesture, then for the output's press; a
+                        // menu or Area Mapper zone for the output's at once. While
+                        // the output's capture is armed the driver goes INERT so
+                        // the next press reaches the body's capture (whose baseline
+                        // keeps this South out of it).
+                        let trig = implicit.map(str::to_owned);
+                        self.nav_tz_step(outer_id, inner,
+                            &move |n| crate::canvas::viewer::tz_learn_pressed(n, trig.as_deref()));
                     }
-                    "cancel" => {
-                        self.set_subpatch_param_str(outer_id, inner, "_tz_phase", "idle");
-                        self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out", &[]);
-                        self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out_gap", &[]);
-                        self.set_subpatch_param_str_array(outer_id, inner, "_tz_draft_out_dur", &[]);
-                        self.set_subpatch_param_bool(outer_id, inner, "_tz_gp_arm", false);
-                        self.gamepad_nav.card_index = 0;
+                    "clear" => {
+                        self.nav_tz_step(outer_id, inner, &crate::canvas::viewer::tz_clear_draft);
+                        self.gamepad_nav.card_index = 0; // the action list shrank
                     }
-                    "assign" => self.nav_tz_choose_draft(outer_id, inner, menu, &trig),
-                    "gamepad" => {
-                        let armed = self.get_subpatch_param_bool(outer_id, inner, "_tz_gp_arm").unwrap_or(false);
-                        self.set_subpatch_param_bool(outer_id, inner, "_tz_gp_arm", !armed);
-                    }
+                    "assign" => self.nav_tz_choose_draft(outer_id, inner, implicit, None),
                     "add" => {
-                        // Commit only when there's a draft (mirrors the ＋Add button's
-                        // enable rule); the body consumes `_tz_commit_add`.
-                        if !self.nav_remap_draft_vec(outer_id, inner, "_tz_draft_out").is_empty() {
+                        // Commit only when the draft is whole (mirrors the Add
+                        // button's enable rule); the body consumes `_tz_commit_add`.
+                        if phase == "captured" && !self.nav_remap_draft_vec(outer_id, inner, "_tz_draft_out").is_empty() {
                             self.set_subpatch_param_bool(outer_id, inner, "_tz_commit_add", true);
                         }
                     }
@@ -1046,5 +1032,25 @@ impl FlexInputApp {
 
         self.nav_tz_publish_selection(ctx, outer_id, inner, &phase);
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pad walks a zone's buttons as the body lays them out, the Remapper's row in
+    /// every phase: Learn, Choose, Clear while there's a draft, Add — then an Area Mapper
+    /// cell's trigger, or a Touch Zones zone's analog values and its hold.
+    #[test]
+    fn a_zones_action_row_is_the_remappers() {
+        let items = FlexInputApp::nav_tz_action_items;
+        assert_eq!(items(false, false, false, None, false, false, false), ["learn", "assign", "add", "hold"]);
+        assert_eq!(items(true, false, false, None, false, false, false), ["learn", "assign", "clear", "add", "hold"]);
+        assert_eq!(items(true, true, true, Some(false), false, false, false),
+            ["learn", "assign", "clear", "add", "tp_mode", "mouse_speed", "tick", "hold"]);
+        assert_eq!(items(false, false, false, None, false, true, false), ["learn", "assign", "add"], "a menu zone has no hold");
+        assert_eq!(items(true, true, false, Some(true), true, false, true), ["learn", "assign", "clear", "add", "area_trig"],
+            "an Area Mapper cell: its trigger after the buttons");
     }
 }
