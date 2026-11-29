@@ -30,6 +30,15 @@ All notable changes to FlexInput are documented here. This project adheres to
   layout cannot move, with only the PWM phases behind them, and a phase out of range starts
   the pulse over.
 
+- **Area Mapper, Touch Zones and Menu: a card's output row opens the picker.** Clicking a
+  mapping card's output row, and the gamepad shortcut for it, opened the Choose picker and
+  closed it in the same breath: the watcher that ends a zone *assignment* once its node
+  leaves `_tz_phase = "captured"` ruled every Touch Zones picker session, and a session
+  opened on an existing card edits that card in place — it has no phase to finish, and a
+  cell's card in an Area Mapper has none at all. The watcher is for the draft flow only now;
+  a card edit opens and stays open until the user finishes it, as a Remapper card's always
+  has.
+
 ## [0.18.2] - 2026-11-25
 
 ### Added

@@ -189,6 +189,19 @@ impl UiPassAcc {
     }
 }
 
+/// Whether a Touch Zones / Area Mapper / Virtual Menu picker session has finished and
+/// should close, judged from the node's `_tz_phase`: the draft flow commits (or cancels)
+/// its assignment by leaving "captured", which is the only way a session opened on a zone
+/// ends by itself.
+///
+/// A session opened on an existing card's output row is not that flow: it edits the card
+/// in place, moves no phase, and never has one to leave — an Area Mapper cell's card has
+/// no `_tz_phase` at all. The draft's rule alone closed such a session the frame after it
+/// opened, so a card's output was never editable by mouse or pad.
+fn tz_picker_over(phase: Option<&str>, editing_card: bool) -> bool {
+    !editing_card && phase != Some("captured")
+}
+
 impl FlexInputApp {
     /// While any of these is up a window has to keep drawing: pickers and the
     /// MIDI editor live in OS windows egui destroys the moment a pass doesn't
@@ -450,7 +463,8 @@ impl FlexInputApp {
             let path = self.gamepad_nav.kbm_picker_path.clone();
             if let Some(inner) = self.gamepad_nav.kbm_picker_node {
                 let phase = self.picker_target_param_str(&path, inner, "_tz_phase");
-                if phase.as_deref() != Some("captured") {
+                let editing_card = self.gamepad_nav.kbm_picker_card.is_some();
+                if tz_picker_over(phase.as_deref(), editing_card) {
                     self.close_kbm_picker();
                 }
             }
@@ -1353,6 +1367,19 @@ mod tests {
     fn a_minimized_window_freezes_without_the_setting() {
         let mut f = WindowFreeze::default();
         assert_eq!(f.step(&window(true, false, false), true, false), WindowStep::KeepFrame);
+    }
+
+    /// A picker opened on a zone card's own output row edits that card and moves no
+    /// `_tz_phase`, so the draft's rule — close once the phase leaves "captured" — closed
+    /// it the frame after it opened: Touch Zones, Area Mapper and Menu cards never opened
+    /// the picker, by mouse or by pad.
+    #[test]
+    fn a_zone_card_picker_outlives_the_draft_phase_rule() {
+        assert!(tz_picker_over(Some("idle"), false), "a draft abandoned in idle goes");
+        assert!(tz_picker_over(None, false), "a draft whose phase is gone goes");
+        assert!(!tz_picker_over(Some("captured"), false), "a draft being assigned stays");
+        assert!(!tz_picker_over(Some("idle"), true), "a card edit has no phase to finish");
+        assert!(!tz_picker_over(None, true), "an area cell's card has no phase at all");
     }
 
     #[test]
