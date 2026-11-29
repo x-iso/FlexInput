@@ -50,6 +50,8 @@ pub use jsm::{jsm_at_names, jsm_at_name_spans, jsm_bindings, jsm_catalogue, jsm_
 pub(crate) use lean::*;
 pub(crate) use map_action::*;
 pub(crate) use menu::*;
+// The per-zone border-cross haptics table, which the Menu's body edits.
+pub use menu::MENU_ZONE_HAPTICS_KEY;
 pub(crate) use remapper::*;
 pub(crate) use remapper_hold_back::*;
 // Read by the UI to decide when a card offers its "in order" toggle.

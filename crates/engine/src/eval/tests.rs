@@ -4695,6 +4695,36 @@ mod menu_eval_tests {
         vec![None, Some(Signal::Bool(b)), None, None]
     }
 
+    /// The Menu's zones keep the same border-cross haptics as the Area Mapper's cells:
+    /// the pointer stepping into a neighbour plays that zone's click, on the actuator of
+    /// the source steering it, and a zone with nothing set on it is silent.
+    #[test]
+    fn menu_zone_border_crossing_plays_its_haptic() {
+        let menu = |haptics: Value| {
+            let mut n = menu_snap(1);
+            n.params.insert(MENU_ZONE_HAPTICS_KEY.into(), haptics);
+            n
+        };
+        let sweep = |n: &NodeSnap| {
+            let mut c: BusMap = BusMap::default();
+            let mut state = HashMap::new();
+            let (mut was, mut rises) = (false, 0);
+            // Show held: the stick walks from the top-left zone into the top-right one.
+            eval_menu_node(n, 1, &show(true), &dev_stick(-0.8, 0.8), &mut c, &mut state, 0.016);
+            for k in 0..40 {
+                let x = -0.8 + k as f32 * 0.04;
+                eval_menu_node(n, 1, &show(true), &dev_stick(x, 0.8), &mut c, &mut state, 0.016);
+                let up = c.get_pin(&format!("{FEEDBACK_INJECT}dev"), "grip_l_click").is_some();
+                if up && !was { rises += 1; }
+                was = up;
+            }
+            rises
+        };
+        assert_eq!(sweep(&menu(serde_json::json!({ "1": { "s": 0.6 } }))), 1, "one border, one bump");
+        assert_eq!(sweep(&menu(Value::Null)), 0, "nothing set, nothing plays");
+        assert_eq!(sweep(&menu(serde_json::json!({ "0": { "s": 0.6 } }))), 1, "leaving a set zone plays that one");
+    }
+
     // Hold activation + release-select: wired Show opens, stick bottom-right
     // highlights zone 3 (hover is sticky once the stick returns to center),
     // releasing Show closes AND selects — the zone's card fires for the pulse.

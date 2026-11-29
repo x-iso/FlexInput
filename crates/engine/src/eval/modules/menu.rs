@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// A zone's border-cross haptics, as the Area Mapper's cells and a Touch Zones pad's
+/// zones keep them: a `{ "<zone id>": { "s": strength, "hz":.., "ms":.., "soft":.. } }`
+/// table. The Menu has one field, so one table. A zone with no entry is silent.
+pub const MENU_ZONE_HAPTICS_KEY: &str = "menu_zone_haptics";
+
 /// Evaluate a Virtual Menu node — shared by the top-level and sub-patch loops.
 /// Runs the open → hover → select state machine, fires mapping-mode cards,
 /// publishes overrides + pointer suppression under `menumap:{uid}`, and
@@ -137,8 +142,13 @@ pub(crate) fn eval_menu_node(
     // [12] latch-mode owner (0 = none, 1 = LS, 2 = RS, 3 = touch, 4 = gyro),
     // [13]/[14] prev Next / prev Previous,
     // [15] the highlight came from Next/Previous (held against a resting
-    //      pointer even with sticky hover off) ──
-    const SLOTS: usize = 16;
+    //      pointer even with sticky hover off),
+    // [16..22] the path the pointer took through the zones, for its border-cross
+    //      haptics (`area_border_crossings`), and [22..] its haptics going out
+    //      (`area_haptic_pulses`) ──
+    const CROSS_AT: usize = 16;
+    const PULSE_AT: usize = CROSS_AT + HAPTIC_LAYER_SLOTS;
+    const SLOTS: usize = PULSE_AT + HAPTIC_PULSE_SLOTS;
     const SELECT_PULSE_MS: f32 = 120.0;
     let ns = state.entry(uid).or_insert_with(NodeState::default);
     while ns.aux_f32.len() < SLOTS { ns.aux_f32.push(0.0); }
@@ -332,6 +342,10 @@ pub(crate) fn eval_menu_node(
     // highlight came from Next/Previous, which no pointer was holding.
     let mut hover: i32 = if prev_open { prev_hover } else { -1 };
     let mut hover_local = (ns.aux_f32[7], ns.aux_f32[8]);
+    // Where the pointer stands IN THE TREE'S OWN space: the unit rect in grid mode,
+    // angle and radius in radial. A border can only be crossed with a point to cross
+    // from, so Next/Previous cycles and a resting pointer have nothing to play.
+    let mut tree_point: Option<(f32, f32)> = None;
     if open {
         match ptr_unit {
             Some((ux, uy)) => {
@@ -348,6 +362,7 @@ pub(crate) fn eval_menu_node(
                         // arc, Y across its ring band.
                         let rv = ((mag - deadzone) / (1.0 - deadzone).max(1e-3)).clamp(0.0, 0.999);
                         let ax = (au - radial_origin).rem_euclid(1.0).min(0.9999);
+                        tree_point = Some((ax, rv));
                         let (zid, lx, ly) = tree.locate(ax, rv);
                         hover = zid as i32;
                         hover_local = (lx, ly);
@@ -356,6 +371,7 @@ pub(crate) fn eval_menu_node(
                         hover = -1;
                     }
                 } else {
+                    tree_point = Some((ux, uy));
                     let (zid, lx, ly) = tree.locate(ux, uy);
                     hover = zid as i32;
                     hover_local = (lx, ly);
@@ -418,6 +434,40 @@ pub(crate) fn eval_menu_node(
     ns.aux_f32[13] = if next_raw { 1.0 } else { 0.0 };
     ns.aux_f32[14] = if prev_raw { 1.0 } else { 0.0 };
     ns.aux_f32[15] = if cycle_held { 1.0 } else { 0.0 };
+
+    // A zone's border-cross haptic, as the Area Mapper's cells and a Touch Zones pad's
+    // zones keep them: the pointer stepping into a neighbouring zone plays that zone's
+    // haptic, on the actuator of the source steering it - a touchpad pointer clicks its
+    // own trackpad, a stick pointer that side's grip motor, and neither falls to a plain
+    // rumble on a pad that has the motors. A path is what crosses borders, so a
+    // Next/Previous cycle, a resting pointer and a closed menu play nothing.
+    let zone_haptics = zone_haptics(snap.params.get(MENU_ZONE_HAPTICS_KEY));
+    if !zone_haptics.is_empty() {
+        let pads = haptic_pads(snap);
+        let input: &str = if touch_active_now {
+            if touch_which == "touch2" { "touch2" } else { "touch1" }
+        } else if ls_active {
+            "left_stick"
+        } else if rs_active {
+            "right_stick"
+        } else {
+            "left_stick"
+        };
+        let pad = area_haptic_pad(&pads, input, dev_sigs).map_or(0.0, |i| i as f32 + 1.0);
+        let mut bumps: Vec<[f32; HAPTIC_BUMP]> = Vec::new();
+        let (head, rest) = ns.aux_f32.split_at_mut(PULSE_AT);
+        let locate = |x: f32, y: f32| Some(tree.locate(x, y).0 as u32);
+        for (from, to) in area_border_crossings(tree_point.map(|(x, y)| Vec2::new(x, y)), locate, &mut head[CROSS_AT..]) {
+            if let Some(h) = zone_haptics.get(&to).or_else(|| zone_haptics.get(&from)) {
+                let [hz, ms, soft] = h.tone.map_or([0.0; 3], |t| [t.hz, t.ms, t.soft]);
+                bumps.push([h.strength.clamp(0.0, 1.0), pad, hz, ms, soft]);
+            }
+        }
+        let pulse = &mut rest[..HAPTIC_PULSE_SLOTS];
+        if let Some(bump) = area_haptic_pulses(&bumps, pulse, haptic_min_secs(), dt) {
+            play_haptic_bump(collector_sigs, &pads, &dev_id, input, bump);
+        }
+    }
 
     // ── Mapping-mode cards (shared Remapper card schema; trigger tokens
     // "menu_sel" = the select pulse of this card's zone, "menu_hover" = held

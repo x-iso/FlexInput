@@ -33,6 +33,9 @@ fn reg<M: Module + Default + 'static>() -> ModuleRegistration {
 //   zone_mode: "ports" | "mapping"
 //   menu_maps: [..]                       — mapping cards (Remapper card schema)
 //   zone_meta: [{id, label, icon}]        — per-zone display metadata
+//   menu_zone_haptics: {"<zone id>":      — a zone's border-cross haptic, as the Area
+//                       {"s","hz","ms","soft"}}   Mapper's cells keep theirs: a strength,
+//                                           and a tone of its own. No entry, no sound.
 //   activation_mode: "hold" | "toggle" | "touch" | "never"
 //   pointer_source: "left_stick" | "right_stick" | "touch1" | "touch2"
 //   select_on: "release" | "press" | "click"
