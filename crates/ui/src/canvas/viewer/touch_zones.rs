@@ -3,6 +3,8 @@
 //! body (menu_body.rs) which drives the same card/field renderers.
 
 use super::*;
+// A zone's border-cross haptic, the same shape the Area Mapper's cells keep.
+use flexinput_engine::eval::{CellHaptic, CellTone};
 
 // ── Touch Zones body ──────────────────────────────────────────────────────────
 
@@ -398,6 +400,10 @@ pub(crate) fn tz_apply_pick(snarl: &mut Snarl<NodeData>, node_id: NodeId, dest_f
                 // this merge never touched.
                 let to = if dest_field == field && !removed.contains(&(dest as u32)) { dest as u32 } else { kept };
                 tz_move_cards(snarl, node_id, field, &removed, field, to);
+                // The deleted border's haptic goes to the survivor with its mappings.
+                if let Some(k) = zone_haptics_param(snarl, node_id, field) {
+                    tz_carry_zone_haptics(snarl, node_id, k, &removed, kept);
+                }
                 (field, to)
             } else {
                 (field, dest as u32)
@@ -747,6 +753,74 @@ pub(crate) fn tz_zone_tick_soft(snarl: &Snarl<NodeData>, node_id: NodeId, field:
 pub(crate) fn tz_set_zone_tick_soft(snarl: &mut Snarl<NodeData>, node_id: NodeId, field: usize, zone: usize, soft: f32) {
     let soft = (soft.clamp(0.0, 1.0) * 100.0).round() / 100.0;
     tz_set_zone_num(snarl, node_id, field, zone, flexinput_engine::eval::TZ_TICK_SOFT_KEY, soft);
+}
+
+/// The zone border haptic's hover text, shared by both modules' bodies.
+pub(crate) const TZ_ZONE_HAPTIC_TIP: &str = "Play a haptic as the finger or pointer crosses this zone's border, on the way in or out: on the trackpad for a touchpad, on that side's grip motor for a stick. A pad without those gets a short rumble. Landing or lifting a finger doesn't count.";
+
+/// Zone `(field, zone)`'s border-cross haptic, as an Area Mapper cell's: a step into the
+/// zone, and a step out of a zone with nothing set on it. It lives on the zone, in a
+/// table per pad keyed by zone id — a zone's ids start again in each pad of a split pad,
+/// and a zone with no mapping card has a haptic too, which the card keys could not do.
+pub(crate) fn tz_zone_haptic(snarl: &Snarl<NodeData>, node_id: NodeId, field: usize, zone: usize) -> Option<CellHaptic> {
+    let Some(key) = zone_haptics_param(snarl, node_id, field) else { return None };
+    snarl.get_node(node_id).and_then(|n| n.params.get(key))
+        .and_then(|v| v.as_object())
+        .and_then(|m| m.get(&zone.to_string()))
+        .and_then(CellHaptic::from_value)
+}
+
+/// Set zone `(field, zone)`'s border-cross haptic on its pad's table; `None` takes it off.
+pub(crate) fn tz_set_zone_haptic(snarl: &mut Snarl<NodeData>, node_id: NodeId,
+    field: usize, zone: usize, haptic: Option<CellHaptic>)
+{
+    let Some(key) = zone_haptics_param(snarl, node_id, field) else { return };
+    let Some(node) = snarl.get_node_mut(node_id) else { return };
+    let mut table = node.params.get(key).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    match haptic {
+        Some(h) => { table.insert(zone.to_string(), h.to_value()); }
+        None => { table.remove(&zone.to_string()); }
+    }
+    if table.is_empty() {
+        node.params.remove(key);
+    } else {
+        node.params.insert(key.into(), Value::Object(table));
+    }
+}
+
+/// The table a node keeps its zone haptics in: the Menu's single field has one table,
+/// Touch Zones one per pad. `None` for a module with no such table — the Area Mapper's
+/// haptics ride inside its layers, keyed by cell.
+pub(crate) fn zone_haptics_param(snarl: &Snarl<NodeData>, node_id: NodeId, field: usize) -> Option<&'static str> {
+    use flexinput_engine::eval::{MENU_ZONE_HAPTICS_KEY, TZ_ZONE_HAPTICS1_KEY, TZ_ZONE_HAPTICS_KEY};
+    let Some(node) = snarl.get_node(node_id) else { return None };
+    if node.module_id == "module.area_mapper" { return None; }
+    Some(if node.module_id == "module.menu" { MENU_ZONE_HAPTICS_KEY }
+        else if field == 0 { TZ_ZONE_HAPTICS_KEY }
+        else { TZ_ZONE_HAPTICS1_KEY })
+}
+
+/// A merged-away zone's haptic moves onto the survivor, which keeps its own if it has
+/// one: the border the user deleted should not take the setting with it, as a cut Area
+/// Mapper cell's haptic comes along on the surviving cell.
+pub(crate) fn tz_carry_zone_haptics(snarl: &mut Snarl<NodeData>, node_id: NodeId,
+    key: &str, removed: &[u32], kept: u32)
+{
+    let Some(node) = snarl.get_node_mut(node_id) else { return };
+    let mut table = match node.params.get(key).and_then(|v| v.as_object().cloned()) {
+        Some(t) => t,
+        None => return,
+    };
+    for z in removed {
+        if let Some(h) = table.remove(&z.to_string()) {
+            table.entry(kept.to_string()).or_insert(h);
+        }
+    }
+    if table.is_empty() {
+        node.params.remove(key);
+    } else {
+        node.params.insert(key.into(), Value::Object(table));
+    }
 }
 
 /// The ticks control's hover text, shared by both modules' bodies.
@@ -3495,6 +3569,67 @@ pub(crate) fn render_touch_zone_cards(
                 tz_set_zone_tick(snarl, node_id, sel_f, sel_z, tick as f32 / 100.0);
             }
         });
+    }
+    // Row 4, for a zone of Touch Zones or the Menu (the Area Mapper sets its cells'
+    // haptics on its own row): the haptic this zone's borders play, and its tone. The
+    // bands keep their room, greyed while the zone has no haptic — a row that grows when
+    // a switch turns on moves a pinned module's shape, which is what a pill of it then
+    // runs off.
+    if !area_mode {
+        use crate::canvas::viewer::kit::GAP;
+        use super::curve_rows::{pill_bands, real_pill, word_toggle, word_w};
+        let current = tz_zone_haptic(snarl, node_id, sel_f, sel_z);
+        let mut on = current.is_some();
+        let mut pct = current.map_or(1.0, |h| h.strength) * 100.0;
+        let tone = current.and_then(|h| h.tone);
+        let mut tone_on = tone.is_some();
+        let (default_hz, default_ms) = (flexinput_core::automap::PAD_CLICK_HZ, flexinput_core::automap::PAD_CLICK_MS);
+        let mut t = tone.unwrap_or(CellTone { hz: default_hz, ms: default_ms, soft: 0.0 });
+        let mut hchanged = false;
+        let all;
+        let cells = pill_bands(ui, TZ_CARD_W, &[word_w(ui, "haptic") + GAP + 110.0, word_w(ui, "all zones")]);
+        {
+            let r = cells[0];
+            let tog = egui::Rect::from_min_size(r.min, egui::vec2(word_w(ui, "haptic"), r.height()));
+            hchanged |= word_toggle(ui, tog, &mut on, "haptic", TZ_ZONE_HAPTIC_TIP, ("tz_haptic", node_id.0));
+            let pill = egui::Rect::from_min_max(egui::pos2(tog.right() + GAP, r.top()), r.max);
+            let shown = format!("{pct:.0}%");
+            hchanged |= real_pill(ui, node_id, "tz_haptic_pct", pill, "strength", &mut pct, &shown, 5.0..=100.0, 0.5,
+                "How strong the haptic is.", 100.0);
+            all = ui.put(cells[1], egui::Button::new("all zones"))
+                .on_hover_text("Give every zone on this pad this zone's haptic setting.").clicked();
+        }
+        {
+            let cells = pill_bands(ui, TZ_CARD_W, &[word_w(ui, "tone"), 100.0, 90.0, 90.0]);
+            hchanged |= ui.add_enabled_ui(on, |ui| word_toggle(ui, cells[0], &mut tone_on, "tone",
+                "Give this zone's click its own pitch, length and softness. Off, it plays the pad's plain click. A pad without these actuators gets its short rumble either way.",
+                ("tz_tone", node_id.0))).inner;
+            ui.add_enabled_ui(on && tone_on, |ui| {
+                let shown = format!("{:.0} Hz", t.hz);
+                hchanged |= real_pill(ui, node_id, "tz_tone_hz", cells[1], "pitch", &mut t.hz, &shown, 60.0..=600.0, 1.0,
+                    "The click's pitch. Lower feels like a thud, higher like a tick.", default_hz);
+                let shown = format!("{:.0} ms", t.ms);
+                hchanged |= real_pill(ui, node_id, "tz_tone_ms", cells[2], "length", &mut t.ms, &shown, 4.0..=80.0, 0.2,
+                    "The click's length: short feels crisp, long feels more like a pulse.", default_ms);
+                let mut soft = t.soft * 100.0;
+                let shown = format!("{soft:.0}%");
+                if real_pill(ui, node_id, "tz_tone_soft", cells[3], "soft|softness", &mut soft, &shown, 0.0..=100.0, 0.5,
+                    "Sharp to soft. At 0 the click starts and stops dead; higher, more of it fades in and out, until at 100% it swells and dies away.", 0.0)
+                {
+                    t.soft = soft / 100.0;
+                    hchanged = true;
+                }
+            });
+        }
+        let haptic = on.then_some(CellHaptic { strength: pct / 100.0, tone: tone_on.then_some(t) });
+        if hchanged {
+            tz_set_zone_haptic(snarl, node_id, sel_f, sel_z, haptic);
+        }
+        if all {
+            for z in tz_field_tree(snarl, node_id, sel_f).ids() {
+                tz_set_zone_haptic(snarl, node_id, sel_f, z as usize, haptic);
+            }
+        }
     }
     // Order MUST match nav_tz_action_items: mode, mouse_speed, tick, tick_density,
     // tick_soft, friction, hold.

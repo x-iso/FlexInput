@@ -6055,6 +6055,66 @@ fn a_moved_mapping_comes_home_when_the_pads_are_unsplit() {
     assert_eq!(cards, vec![(0, 1), (0, 3)], "both mappings are on the one pad, zones kept");
 }
 
+/// A Touch Zones zone's border haptic, as the Area Mapper's cells have theirs: the
+/// switch turns it on, the tone band already had its room so the row does not jump, and
+/// it lands on the ZONE - in the pad's own table - not on the zone's mapping cards, so a
+/// zone with no mapping has one too.
+#[test]
+fn a_zone_haptic_lands_on_the_zone_and_keeps_its_row() {
+    let (mut rig, ids) = Rig::real("module.touch_zones", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    rig.screen = egui::vec2(3200.0, 2800.0);
+    if let Some(node) = rig.canvas.snarl.get_node_mut(n) {
+        node.params.insert("zone_mode".into(), serde_json::json!("mapping"));
+        node.params.insert("sel_field".into(), serde_json::json!(0));
+        node.params.insert("sel_zone".into(), serde_json::json!(1));
+        node.params.insert("zone_maps".into(), serde_json::json!([
+            { "f": 0, "z": 1, "in": ["tz_click"], "out": ["key_w"] },
+        ]));
+    }
+    rig.idle(6);
+    let table = |rig: &Rig| rig.canvas.snarl.get_node(n).and_then(|d| d.params.get("tz_zone_haptics").cloned());
+    let tone_before = rig.painted_text("tone").expect("the tone row keeps its room from the start").1.center();
+    let word = rig.painted_text("haptic").expect("the haptic switch").1;
+    rig.click(word.center());
+    assert_eq!(table(&rig), Some(serde_json::json!({ "1": { "s": 1.0 } })), "the zone has the haptic, not its card");
+    let tone_after = rig.painted_text("tone").expect("the tone row is still there").1.center();
+    assert!((tone_after - tone_before).length() < 0.6, "the row jumped as the haptic came on: {tone_before:?} -> {tone_after:?}");
+    // Its tone, on the band that was already there.
+    let tone = rig.painted_text("tone").expect("the tone switch").1;
+    rig.click(tone.center());
+    assert_eq!(table(&rig), Some(serde_json::json!({ "1": { "s": 1.0, "hz": 200.0, "ms": 12.0, "soft": 0.0 } })),
+        "with the pad's plain click tone to start from");
+    assert!(rig.painted_text("pitch").is_some(), "and its pills to set it from");
+    // Off again, and the table forgets the zone.
+    let word = rig.painted_text("haptic").expect("the haptic switch").1;
+    rig.click(word.center());
+    assert!(table(&rig).is_none(), "the zone is silent again");
+}
+
+/// The Menu's zones carry the same haptic row as a Touch Zones pad's: the pointer
+/// crossing into a neighbour plays that zone's click, and the setting lands in the Menu's
+/// own table, keyed by zone.
+#[test]
+fn a_menu_zone_haptic_lands_on_the_zone() {
+    let (mut rig, ids) = Rig::real("module.menu", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    rig.screen = egui::vec2(3200.0, 2800.0);
+    if let Some(node) = rig.canvas.snarl.get_node_mut(n) {
+        node.params.insert("zone_mode".into(), serde_json::json!("mapping"));
+        node.params.insert("sel_field".into(), serde_json::json!(0));
+        node.params.insert("sel_zone".into(), serde_json::json!(1));
+        node.params.insert("zone_maps".into(), serde_json::json!([
+            { "f": 0, "z": 1, "in": ["menu_sel"], "out": ["key_w"] },
+        ]));
+    }
+    rig.idle(6);
+    let word = rig.painted_text("haptic").expect("the haptic switch, in the Menu's zone row").1;
+    rig.click(word.center());
+    let table = |rig: &Rig| rig.canvas.snarl.get_node(n).and_then(|d| d.params.get("menu_zone_haptics").cloned());
+    assert_eq!(table(&rig), Some(serde_json::json!({ "1": { "s": 1.0 } })), "the Menu's own table, keyed by zone");
+}
+
 /// With a transition time, every module settles at the size it has without one and stays
 /// there. Laid out inside a frame easing to its size, a body sized to its room measured a
 /// new size every frame of the glide and started another: modules strobed between two

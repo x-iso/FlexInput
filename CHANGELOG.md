@@ -5,6 +5,20 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ## [0.18.3] - 2026-11-29
 
+### Added
+
+- **Touch Zones and Virtual Menu: zones get the Area Mapper's border haptics.** A zone now
+  keeps the same click as an Area Mapper cell: its strength, and a tone of its own — pitch,
+  length, softness — played as the finger or the pointer crosses its border, on the way in
+  and on the way out, on the trackpad the finger is on or the grip motor of the stick
+  steering the pointer. The setting lives on the zone, not on a mapping, so a zone with no
+  mapping card clicks too, and on a split pad each pad keeps its own table, as the zone
+  trees do. Thin zones are no problem: the path between two touch reports is walked, so a
+  swipe over three borders gives three bumps. Landing and lifting a finger cross nothing,
+  and a Menu highlight moved with Next or Previous has no path to play. Removing a divider
+  hands the deleted border's haptic to the zone that survives, as a cut cell's does, and
+  the row's `all zones` gives the whole pad the same setting at once.
+
 ### Fixed
 
 - **Area Mapper: turning the ticks up from off, and the one press mode on.** A row that grows

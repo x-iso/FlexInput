@@ -27,6 +27,11 @@ fn reg<M: Module + Default + 'static>() -> ModuleRegistration {
 //   zone_mode:  "ports" | "automap"
 //   col_edges:  [f32]   interior vertical divider positions, sorted, (0,1)
 //   row_edges:  [f32]   interior horizontal divider positions, sorted, (0,1)
+//   tz_zone_haptics, tz_zone_haptics1:    — one table per pad (as the zone trees),
+//       { "<zone id>": {"s","hz","ms","soft"} }   keyed by zone id: the haptic a finger
+//                                          plays crossing into the zone, and out of a
+//                                          zone with nothing set on it. Zone ids start
+//                                          again in each pad, so the tables are per pad.
 //   output_pin_ids: ["automap_pass", "z0_x", "z0_y", "z0_act", "z1_x", ...]
 //
 // process() returns empty — per-zone values are produced in eval.rs
