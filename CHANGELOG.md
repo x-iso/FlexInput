@@ -39,6 +39,13 @@ All notable changes to FlexInput are documented here. This project adheres to
   a card edit opens and stays open until the user finishes it, as a Remapper card's always
   has.
 
+- **Touch Zones: split pads exchange their mappings.** A pad split in two keeps a zone
+  tree per touchpad, and each tree numbers its zones from the start, so zone 3 of the left
+  pad and zone 3 of the right pad are different places. Migrating a mapping — "Tap a zone
+  to MOVE the mappings there" — rewrote the zone and never the field, so the mapping moved
+  to a zone of the pad it was already on and the two pads never exchanged anything. The
+  move carries the field with it now, onto whichever pad's zone you tap.
+
 ## [0.18.2] - 2026-11-25
 
 ### Added

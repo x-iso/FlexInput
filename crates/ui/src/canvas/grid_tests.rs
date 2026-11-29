@@ -5977,6 +5977,45 @@ fn the_area_press_lock_opens_its_row() {
     assert!(rig.painted_text("turbo").is_some(), "its row is there to rule the cards from");
 }
 
+/// A pad split in two keeps a zone tree per touchpad, and the ids run again from the
+/// start in each one: zone 3 of the left pad and zone 3 of the right pad are different
+/// places. Migrating a mapping onto the other pad's zone has to carry the field with it
+/// — the move only rewrote the zone, so a mapping "moved" to a zone of the pad it
+/// started on and the two pads never exchanged anything.
+#[test]
+fn a_migrated_mapping_follows_to_the_other_pad() {
+    let (mut rig, ids) = Rig::real("module.touch_zones", &[egui::pos2(40.0, 40.0)]);
+    let n = ids[0];
+    if let Some(node) = rig.canvas.snarl.get_node_mut(n) {
+        node.params.insert("zone_mode".into(), serde_json::json!("mapping"));
+        node.params.insert("field_mode".into(), serde_json::json!("split"));
+        node.params.insert("sel_field".into(), serde_json::json!(0));
+        node.params.insert("sel_zone".into(), serde_json::json!(1));
+        node.params.insert("zone_maps".into(), serde_json::json!([
+            { "f": 0, "z": 1, "in": ["tz_touch"], "out": ["key_w"] },
+            { "f": 1, "z": 1, "in": ["tz_touch"], "out": ["key_a"] },
+        ]));
+    }
+    crate::canvas::viewer::tz_start_migrate(&mut rig.canvas.snarl, n);
+    // The destination is zone 4 of the OTHER pad (field 1).
+    crate::canvas::viewer::tz_apply_pick(&mut rig.canvas.snarl, n, 1, 4);
+    let cards: Vec<(u64, u64)> = rig
+        .canvas
+        .snarl
+        .get_node(n)
+        .and_then(|d| d.params.get("zone_maps").and_then(|v| v.as_array()).cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|c| (
+            c.get("f").and_then(|v| v.as_u64()).unwrap_or(9),
+            c.get("z").and_then(|v| v.as_u64()).unwrap_or(9),
+        ))
+        .collect();
+    assert_eq!(cards[0], (1, 4), "the migrated card sits on pad 2, zone 4");
+    assert_eq!(cards[1], (1, 1), "the pad 2 card it never touched stays put");
+    assert!(crate::canvas::viewer::tz_pick_kind(&rig.canvas.snarl, n).is_none(), "the pick is over");
+}
+
 /// With a transition time, every module settles at the size it has without one and stays
 /// there. Laid out inside a frame easing to its size, a body sized to its room measured a
 /// new size every frame of the glide and started another: modules strobed between two

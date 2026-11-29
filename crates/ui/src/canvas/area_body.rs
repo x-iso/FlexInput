@@ -2094,7 +2094,10 @@ fn area_field(
         }
     }
     if let Some(dest) = pick_dest {
-        tz_apply_pick(snarl, node_id, dest as usize);
+        // The shared pick machinery names a card's layer as its "field", and the field
+        // here draws the layer being edited: the destination zone is in that layer.
+        let layer = snarl.get_node(node_id).map_or(0, |n| loaded_layer(n));
+        tz_apply_pick(snarl, node_id, layer, dest as usize);
         if let Some(node) = snarl.get_node_mut(node_id) {
             node.params.insert("sel_zone".into(), json!(dest));
         }

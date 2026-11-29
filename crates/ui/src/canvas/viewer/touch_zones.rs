@@ -346,9 +346,14 @@ pub(crate) fn tz_start_migrate(snarl: &mut Snarl<NodeData>, node_id: NodeId) {
     }
 }
 
-/// Re-home every card in `from_zones` (this field) onto `dest`.
+/// Re-home every card in `from_zones` of `field` onto zone `dest` of `dest_field`.
+///
+/// Split pads have a zone tree each, and their zone ids run in each tree from the
+/// start, so a zone 3 on pad 1 and a zone 3 on pad 2 are different places: a card
+/// moving between the pads carries its field with it, or it lands on the pad it
+/// started on.
 pub(crate) fn tz_move_cards(snarl: &mut Snarl<NodeData>, node_id: NodeId, field: usize,
-    from_zones: &[u32], dest: u32)
+    from_zones: &[u32], dest_field: usize, dest: u32)
 {
     if let Some(node) = snarl.get_node_mut(node_id) {
         if let Some(cards) = node.params.get_mut("zone_maps").and_then(|v| v.as_array_mut()) {
@@ -356,22 +361,28 @@ pub(crate) fn tz_move_cards(snarl: &mut Snarl<NodeData>, node_id: NodeId, field:
                 let f = c.get("f").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 let z = c.get("z").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                 if f == field && from_zones.contains(&z) {
-                    if let Some(o) = c.as_object_mut() { o.insert("z".into(), Value::from(dest as u64)); }
+                    if let Some(o) = c.as_object_mut() {
+                        o.insert("z".into(), Value::from(dest as u64));
+                        o.insert("f".into(), Value::from(dest_field as u64));
+                    }
                 }
             }
         }
     }
 }
 
-/// Apply the pending pick to destination zone id `dest`, then clear the mode.
-pub(crate) fn tz_apply_pick(snarl: &mut Snarl<NodeData>, node_id: NodeId, dest: usize) {
+/// Apply the pending pick to destination zone `dest` of pad `dest_field`, then clear
+/// the mode.
+pub(crate) fn tz_apply_pick(snarl: &mut Snarl<NodeData>, node_id: NodeId, dest_field: usize, dest: usize) {
     let Some(pick) = snarl.get_node(node_id).and_then(|n| n.params.get("_tz_pick").cloned()) else { return; };
     let kind = pick.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let field = pick.get("field").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     match kind {
         "migrate" => {
             let src = pick.get("src").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-            if dest as u32 != src { tz_move_cards(snarl, node_id, field, &[src], dest as u32); }
+            if (dest_field, dest as u32) != (field, src) {
+                tz_move_cards(snarl, node_id, field, &[src], dest_field, dest as u32);
+            }
         }
         "merge" => {
             let path: Vec<u8> = pick.get("path").and_then(|v| v.as_array())
@@ -381,7 +392,7 @@ pub(crate) fn tz_apply_pick(snarl: &mut Snarl<NodeData>, node_id: NodeId, dest: 
                 tz_set_field_tree(snarl, node_id, field, &tree);
                 // Tapping one of the merged-away zones means "the survivor".
                 let dest = if removed.contains(&(dest as u32)) { kept } else { dest as u32 };
-                tz_move_cards(snarl, node_id, field, &removed, dest);
+                tz_move_cards(snarl, node_id, field, &removed, field, dest);
             }
         }
         _ => {}
@@ -2121,7 +2132,9 @@ pub(crate) fn render_touch_zones_pinned(
         if mapping && resp.clicked() && !suppress {
             if let Some(z) = picked {
                 if tz_pick_kind(inner_snarl, inner_id).is_some() {
-                    tz_apply_pick(inner_snarl, inner_id, z);
+                    // A radial ring is one field, and selecting a zone here writes
+                    // `sel_field` 0 — the pick's destination is on it too.
+                    tz_apply_pick(inner_snarl, inner_id, 0, z);
                 } else if let Some(node) = inner_snarl.get_node_mut(inner_id) {
                     node.params.insert("sel_field".to_string(), Value::from(0u64));
                     node.params.insert("sel_zone".to_string(), Value::from(z as u64));
@@ -2164,8 +2177,8 @@ pub(crate) fn render_touch_zones_pinned(
             let cur_pass = ui.ctx().cumulative_pass_nr();
             if tz_pick_kind(inner_snarl, inner_id).is_some() {
                 // Pick mode: a FRESH finger tap applies the pick to the touched zone.
-                if let Some((p, _, z)) = last {
-                    if cur_pass.saturating_sub(p) <= 1 { tz_apply_pick(inner_snarl, inner_id, z); }
+                if let Some((p, f, z)) = last {
+                    if cur_pass.saturating_sub(p) <= 1 { tz_apply_pick(inner_snarl, inner_id, f, z); }
                 }
             } else {
                 // Select the LAST touched-down zone. A FRESH touchdown wins outright
@@ -2222,7 +2235,7 @@ pub(crate) fn render_touch_zones_pinned(
             }
             if let Some(idx) = clicked {
                 if tz_pick_kind(snarl, inner_id).is_some() {
-                    tz_apply_pick(snarl, inner_id, idx);
+                    tz_apply_pick(snarl, inner_id, field, idx);
                 } else if let Some(node) = snarl.get_node_mut(inner_id) {
                     node.params.insert("sel_field".to_string(), Value::from(field as u64));
                     node.params.insert("sel_zone".to_string(), Value::from(idx as u64));
@@ -2539,8 +2552,8 @@ fn touch_zones_body(
             .data(|d| d.get_temp(egui::Id::new(("tz_last_origin", node_id.0))));
         let cur_pass = ui.ctx().cumulative_pass_nr();
         if tz_pick_kind(snarl, node_id).is_some() {
-            if let Some((p, _, z)) = last {
-                if cur_pass.saturating_sub(p) <= 1 { tz_apply_pick(snarl, node_id, z); }
+            if let Some((p, f, z)) = last {
+                if cur_pass.saturating_sub(p) <= 1 { tz_apply_pick(snarl, node_id, f, z); }
             }
         } else {
             // Select the LAST touched-down zone. A FRESH touchdown wins outright —
@@ -3870,7 +3883,7 @@ pub(crate) fn render_touch_field(
         }
         if let Some(idx) = clicked {
             if tz_pick_kind(snarl, node_id).is_some() {
-                tz_apply_pick(snarl, node_id, idx);
+                tz_apply_pick(snarl, node_id, field, idx);
             } else if let Some(node) = snarl.get_node_mut(node_id) {
                 node.params.insert("sel_field".to_string(), Value::from(field as u64));
                 node.params.insert("sel_zone".to_string(), Value::from(idx as u64));
