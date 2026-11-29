@@ -3373,8 +3373,15 @@ pub(crate) fn render_touch_zone_cards(
     // A card's chips are its outputs (and implicit triggers): drawn as the
     // device they go to.
     let skin = remapper_out_skin(snarl, node_id, automap_parent);
-    publish_picker_skins(ui.ctx(), automap_parent, node_id, (skin, skin));
     let dev = remapper_upstream_device_id(snarl, node_id, 0, automap_parent);
+    // A zone's gestures happen on the pad the zone is cut from, so its trigger chip and
+    // the picker's input board wear that pad's dialect — a Steam Controller's square
+    // pads, not a DualSense's wide bar — while its outputs wear the device they go to,
+    // as on the Remapper.
+    let in_skin = dev.as_deref()
+        .map(crate::canvas::remapper_icons::skin_from_device_id)
+        .unwrap_or(skin);
+    publish_picker_skins(ui.ctx(), automap_parent, node_id, (in_skin, skin));
     // Every device behind the input (all of a Combiner's ports), for the
     // gamepad-learn of an output; the touch gesture itself reads `dev`, the pad.
     let devs = remapper_upstream_device_ids(snarl, node_id, 0, automap_parent);
@@ -3599,7 +3606,7 @@ pub(crate) fn render_touch_zone_cards(
                     // where the output goes instead of a trigger chip.
                     ui.label(egui::RichText::new("on select →").weak());
                 } else {
-                    remapper_render_chip(ui, &trigger, skin);
+                    remapper_render_chip(ui, &trigger, in_skin);
                     ui.label(egui::RichText::new("→").weak());
                 }
                 if draft_out.is_empty() {
@@ -4017,7 +4024,7 @@ pub(crate) fn render_touch_zone_cards(
                 let row_edit = if implicit_trig { RowEdit::out_only(editing) } else { RowEdit::in_and_out(editing) };
                 let result = remapper_mapping_card_pixel(
                     ui, node_id, i, &mut working,
-                    &in_pins, Some(&out_pins), skin, skin,
+                    &in_pins, Some(&out_pins), in_skin, skin,
                     true, false, reorder_enabled, drag_off, "zone_maps", card_analog || is_swipe || press_card,
                     card_conf.as_ref(), Some(row_edit),
                 );

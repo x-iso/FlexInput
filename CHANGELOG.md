@@ -102,6 +102,15 @@ All notable changes to FlexInput are documented here. This project adheres to
   pad home to the first, where a finger can actually reach it — left alone, it would have
   waited for a touch that never comes.
 
+- **Touch Zones: a Steam Controller's zone gestures wear its own pads.** The gestures a
+  zone answers to — a touch, a click, a swipe four ways — drew the DualSense's wide
+  touchpad bar on every pad, so a Steam Controller's board showed a shape it has nowhere:
+  its two pads are rounded squares, the shape its own touch, click and swipe cells already
+  wear. Those gestures wear that shape now, and a DualSense keeps its bar. A zone's
+  gesture chip and the picker's input board follow the pad the zone is cut from, rather
+  than the device the mapping ends up on, so a zone on a Steam Controller mapped to a
+  keyboard still shows its own pads.
+
 ## [0.18.2] - 2026-11-25
 
 ### Added

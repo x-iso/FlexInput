@@ -317,6 +317,16 @@ fn steam_pin_svg(pin_id: &str) -> Option<&'static [u8]> {
         "touch_left" | "touchpad_left" => PS4_TP_LEFT,
         "touch_center" | "touchpad_center" => PS4_TP_CENTER,
         "touch_right" | "touchpad_right" => PS4_TP_RIGHT,
+        // A zone's gestures too: the zone is the where and the gesture the what, so
+        // they wear this pad's square surface, as its own touch, click and swipe
+        // cells do — PS5's wide bar is nothing like it. The click keeps the
+        // swipe-down art, as the DualSense set does: it reads as a tap.
+        "tz_touch" => PS4_TP_CENTER,
+        "tz_click" => PS4_SWIPE_DOWN,
+        "tz_swipe_up" => PS4_SWIPE_UP,
+        "tz_swipe_down" => PS4_SWIPE_DOWN,
+        "tz_swipe_left" => PS4_SWIPE_LEFT,
+        "tz_swipe_right" => PS4_SWIPE_RIGHT,
         _ => return None,
     })
 }
@@ -1165,6 +1175,16 @@ mod tests {
         assert_eq!(pin_svg(Skin::Steam, "touch2_swipe_y"), Some(PS4_SWIPE_V));
         assert_eq!(pin_svg(Skin::Steam, "touch_swipe_x"), Some(PS4_SWIPE_H), "its swipe OUT wears it too");
         assert_ne!(pin_svg(Skin::Steam, "touch1_swipe_up"), Some(PS_TP_SWIPE_UP), "no PS5 bar on this pad");
+        // A zone's gestures, picked from Touch Zones' board, are these same gestures
+        // on these same pads: they wear the square surface too, and every other pad
+        // keeps the neutral touchpad art.
+        assert_eq!(pin_svg(Skin::Steam, "tz_touch"), Some(PS4_TP_CENTER));
+        assert_eq!(pin_svg(Skin::Steam, "tz_swipe_left"), Some(PS4_SWIPE_LEFT));
+        assert_eq!(pin_svg(Skin::Steam, "tz_click"), pin_svg(Skin::Steam, "tz_swipe_down"),
+            "its click is the tap, as the DualSense set's is");
+        assert_ne!(pin_svg(Skin::Steam, "tz_touch"), Some(PS_TP_CENTER), "no PS5 bar on this pad");
+        assert_eq!(pin_svg(Skin::Playstation, "tz_touch"), Some(PS_TP_CENTER), "a DualSense keeps its bar");
+        assert_eq!(pin_svg(Skin::Xbox, "tz_swipe_up"), Some(PS_TP_SWIPE_UP), "a pad with neither shape, the neutral one");
         assert_eq!(pin_pad_side(Skin::Steam, "touch1_swipe_up"), Some("L"));
         assert_eq!(pin_pad_side(Skin::Steam, "touch2_swipe_x"), Some("R"));
         assert_eq!(pin_pad_side(Skin::Xbox, "touch1_swipe_up"), None, "no other pad has these pins");
