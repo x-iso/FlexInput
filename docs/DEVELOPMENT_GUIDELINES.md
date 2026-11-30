@@ -638,8 +638,17 @@ is how divergence bugs start.
 
 `WS_EX_TRANSPARENT` + `WS_EX_LAYERED` alone is NOT enough on this stack: without
 `WS_EX_NOREDIRECTIONBITMAP` the DWM composites an opaque white sheet UNDER the
-transparent window (observed on Win11). The extended style is applied via the vendored
-`egui-winit` patch — if you touch overlay viewport creation, preserve it.
+transparent window (observed on Win11), and only a surface rebuild — a resize, a DPI change
+from dragging the window onto another monitor — flushes it. The extended style is applied via
+the vendored `egui-winit` patch — if you touch overlay viewport creation, preserve it.
+
+The patch keys on **`transparent` alone**. Don't narrow it back to
+`transparent + skip-taskbar`: the white sheet comes from transparency, not from the taskbar,
+and FlexInput's two transparent windows that stay in the taskbar — the main window (own
+chrome) and the info overlay's window (Settings → Pin & overlays → Transparent background) —
+both fill white without it. winit skips its blur-behind hack when the style is set, which is
+what you want: the window composites from its own DirectComposition visual, and that visual's
+per-pixel alpha is what a capture (OBS's Windows 10 window capture) reads.
 
 ---
 

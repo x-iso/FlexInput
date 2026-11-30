@@ -54,6 +54,19 @@ All notable changes to FlexInput are documented here. This project adheres to
   `soft` tone instead of the sharp click, and `stronger deeper`, a curve of their strength
   over the press. Gamepad nav reaches them all.
 
+- **The info overlay's window can be transparent, so a capture takes its alpha.** Settings →
+  Pin & overlays → Info overlay, in a window, gains `Window background`: `Colour to key out`,
+  as it always was, or `Transparent` — the window filled with nothing, its widgets keeping
+  their own alpha and the letterbox around the scaled screen with them. In OBS: a Window
+  Capture of “FlexInput Info Overlay” with the **Windows 10** capture method takes it
+  straight, with no Color Key filter to tune and no colour to dodge inside the widgets; the
+  Win32 method drops the alpha and fills those parts black, so that one stays on the colour.
+  The window on the desktop is see-through too, which is how the shot reads. Transparency is
+  set as the window is made and can't be changed after, so switching it closes the window and
+  opens it afresh, in the same place at the same size. A GPU backend that can't give a
+  transparent surface says so on the setting and beside the ▣ toggle, as it does for the
+  overlay over the screen.
+
 ### Changed
 
 - **A trackpad's press runs over the sensor's whole range.** Pad press L / R read 1 at the
@@ -78,6 +91,16 @@ All notable changes to FlexInput are documented here. This project adheres to
   their own under the buttons.
 
 ### Fixed
+
+- **A transparent window stops filling white until something flushes it.** The info overlay's
+  window (Settings → Pin & overlays → Window background → Transparent) came up an opaque white
+  sheet: the vendored `WS_EX_NOREDIRECTIONBITMAP` patch keyed on transparent **+ skip-taskbar**,
+  so a window that stays in the taskbar kept its legacy GDI redirection surface, which Win11
+  composites UNDER the DirectComposition swapchain as white, frozen at an early creation-time
+  size. Only a surface rebuild flushed it — resizing the window, or dragging it onto a monitor
+  of another DPI. The patch keys on transparency alone now, so there is no surface to
+  composite: the overlay window is see-through from its first frame, and FlexInput's own
+  window in See-through mode — the same sheet, from the same rule — is too.
 
 - **A Steam Controller on its puck no longer appears and disappears all session.** FlexInput
   replugs a controller in software the first time it hides it, so that Steam — which opens a

@@ -658,9 +658,16 @@ pub struct AppSettings {
     /// the one over the screen, scaled to fit the window.
     #[serde(default)]
     pub overlay_in_window: bool,
-    /// The overlay window's background: the colour a capture keys out.
+    /// The overlay window's background: the colour a capture keys out. Unused while
+    /// `overlay_window_transparent`.
     #[serde(default = "default_overlay_window_bg")]
     pub overlay_window_bg: [u8; 3],
+    /// Fill the overlay window with nothing instead of `overlay_window_bg`: the window
+    /// itself is see-through, so a capture (OBS's Windows 10 window capture) takes its
+    /// widgets with their own alpha and there is no colour to key out. Costs a new OS
+    /// window when it changes — transparency is a creation-time style.
+    #[serde(default)]
+    pub overlay_window_transparent: bool,
     /// Where the overlay window was and how big inside: `[x, y, w, h]` in 100% points
     /// (as `window_pos` / `window_size`). `None` until it has been opened.
     #[serde(default)]
@@ -1140,6 +1147,7 @@ impl Default for AppSettings {
             overlay_fps: OVERLAY_FPS_DEFAULT,
             overlay_in_window: false,
             overlay_window_bg: OVERLAY_WINDOW_BG_DEFAULT,
+            overlay_window_transparent: false,
             overlay_window_rect: None,
             overlay_monitor: None,
             config_overlay_visible: false,

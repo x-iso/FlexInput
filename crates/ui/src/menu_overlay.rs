@@ -14,9 +14,9 @@
 //!   backdrop, drag-to-move + corner drag-to-resize, and a Done chip.
 //!   Esc or Done exits; `menu_rect` writes back through the node path.
 //!
-//! Same transparency machinery as the info overlay (unique title +
-//! transparent + skip-taskbar triggers the vendored NOREDIRECTIONBITMAP
-//! patch; passthrough commands latched per state change).
+//! Same transparency machinery as the info overlay (transparent triggers the
+//! vendored NOREDIRECTIONBITMAP patch — not the title, not the taskbar;
+//! passthrough commands latched per state change).
 
 use std::time::Duration;
 

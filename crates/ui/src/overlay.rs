@@ -22,22 +22,26 @@
 //!   the new pin selected. Esc (in any FlexInput window) cancels.
 //!
 //! Transparency notes (hard-won, see the machine-quirks memory):
-//! * The window title + transparent + skip-taskbar combo triggers the
-//!   vendored egui-winit patch that sets `WS_EX_NOREDIRECTIONBITMAP` at
-//!   creation — without it the never-painted GDI redirection surface
-//!   composites as an opaque white sheet under the DirectComposition
-//!   swapchain on Win11 26H1 + AMD.
+//! * Any transparent viewport triggers the vendored egui-winit patch that sets
+//!   `WS_EX_NOREDIRECTIONBITMAP` at creation — without it the never-painted GDI
+//!   redirection surface composites as an opaque white sheet under the
+//!   DirectComposition swapchain on Win11 26H1 + AMD, and only a surface
+//!   rebuild (a resize, a DPI change from dragging onto another monitor)
+//!   flushes it. Keyed on transparency alone, not on skip-taskbar: this window
+//!   and the overlay's own window (Settings → Pin & overlays) both sit in the
+//!   taskbar, and both fill white without it.
 //! * eframe hardcodes a fully transparent clear for immediate viewports
 //!   (`wgpu_integration::render_immediate_viewport`), so the app's opaque
 //!   `clear_color` never paints over the overlay.
 //!
 //! **In a window** (Settings → Pin & overlays): the same overlay in an ordinary
 //! window of its own - in the taskbar, under whatever is in front, never
-//! click-through - filled with a background colour, for a stream's capture (OBS)
-//! to take and key out instead of the overlay covering the game. It shows the
-//! layout made for the screen, scaled to fit the window (`fit_screen`), so the
-//! layout is the one edited either way and lines up with the game when the
-//! capture is stretched over it.
+//! click-through - for a stream's capture (OBS) to take instead of the overlay
+//! covering the game. Its background is either a colour to key out, or nothing at
+//! all: a transparent window, whose own alpha the Windows 10 capture method hands
+//! over, so there is nothing to key. It shows the layout made for the screen,
+//! scaled to fit the window (`fit_screen`), so the layout is the one edited either
+//! way and lines up with the game when the capture is stretched over it.
 //!
 //! Visible/edit state lives in ctx temp-data slots (same pattern as the
 //! see-through eye toggle) so the title-bar buttons can flip them without
@@ -54,8 +58,8 @@ pub const OVERLAY_EDIT_KEY: &str = "fxi_overlay_edit";
 
 /// Window title of the overlay viewport. Keep in sync with the vendored
 /// egui-winit expectations documented above (the NOREDIRECTIONBITMAP patch
-/// keys on transparent + skip-taskbar, not the title — the title is only
-/// cosmetic, but stays unique for debuggability).
+/// keys on transparency, not the title — the title is only cosmetic, but
+/// stays unique for debuggability).
 const OVERLAY_WINDOW_TITLE: &str = "FlexInput Overlay";
 
 /// Title of the overlay shown in a window of its own: what a capture (OBS) finds it by.
@@ -66,10 +70,21 @@ const OVERLAY_OWN_WINDOW_TITLE: &str = "FlexInput Info Overlay";
 /// overlays): what it takes from the settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OverlayWindow {
-    /// Its background: the colour a capture keys out.
+    /// Its background when it has one: the colour a capture keys out.
     pub bg: egui::Color32,
+    /// Fill it with nothing instead, so the window is see-through and a capture takes its
+    /// alpha: a creation-time window style, so changing it takes a new window.
+    pub transparent: bool,
     /// Where it was last and how big inside: `[x, y, w, h]` in 100% points.
     pub rect: Option<[f32; 4]>,
+}
+
+impl OverlayWindow {
+    /// What fills the window's inside around its widgets: `None` for nothing at all, the
+    /// transparent window.
+    pub(crate) fn background(&self) -> Option<egui::Color32> {
+        (!self.transparent).then_some(self.bg)
+    }
 }
 
 /// How the overlay window shows the screen, for Settings to say: the share of the screen's
@@ -90,6 +105,10 @@ fn passthrough_applied_id() -> egui::Id { egui::Id::new("fxi_overlay_passthrough
 fn window_opened_id() -> egui::Id { egui::Id::new("fxi_overlay_window_opened") }
 fn window_fit_id() -> egui::Id { egui::Id::new("fxi_overlay_window_fit") }
 fn window_actual_size_id() -> egui::Id { egui::Id::new("fxi_overlay_window_actual_size") }
+/// The transparency the open overlay window's OS window was created with, so a change to
+/// it can be noticed and the window opened afresh ([`own_window_builder`]'s transparent is
+/// a creation-time style). `None` while no window is open.
+fn window_transparent_id() -> egui::Id { egui::Id::new("fxi_overlay_window_transparent") }
 
 /// How the open overlay window shows the screen; `None` while it isn't open.
 pub(crate) fn overlay_window_fit(ctx: &egui::Context) -> Option<WindowFit> {
@@ -107,6 +126,13 @@ pub(crate) fn fit_screen(win: egui::Rect, screen: egui::Vec2) -> egui::emath::TS
     let scale = (win.width() / screen.x.max(1.0)).min(win.height() / screen.y.max(1.0)).max(0.01);
     let at = win.min + (win.size() - screen * scale) * 0.5;
     egui::emath::TSTransform::new(at.to_vec2(), scale)
+}
+
+/// Whether the open overlay window shows the screen, for the title bar to warn over: an
+/// opaque GPU backend leaves a transparent window an opaque sheet, as it does the overlay
+/// over the screen.
+pub(crate) fn overlay_window_transparent(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(window_transparent_id())).unwrap_or(false)
 }
 
 /// The overlay window's builder: titled for a capture to find, opening where it was last
@@ -127,6 +153,12 @@ fn own_window_builder(ctx: &egui::Context, w: OverlayWindow, screen: egui::Vec2)
         .with_title(OVERLAY_OWN_WINDOW_TITLE)
         .with_inner_size(egui::vec2(size[0], size[1]) / zoom)
         .with_min_inner_size([160.0, 90.0])
+        // The transparent window's alpha comes from its own surface: the vendored
+        // egui-winit patch gives any transparent viewport `WS_EX_NOREDIRECTIONBITMAP`, so
+        // there is no GDI redirection surface left to composite as a white sheet and
+        // winit skips its blur-behind hack; eframe clears an immediate viewport's surface
+        // to nothing, so what egui leaves unpainted stays transparent for a capture to take.
+        .with_transparent(w.transparent)
         .with_active(false);
     match pos {
         Some([x, y]) => builder.with_position(egui::pos2(x, y) / zoom),
@@ -330,16 +362,23 @@ pub fn render_overlay_toggle(ui: &mut egui::Ui, bar_h: f32) {
         // The active GPU backend couldn't give any window a transparent
         // surface (latched by the vendored egui-wgpu when surface creation
         // falls back to an opaque alpha mode) — the overlay composites as an
-        // opaque sheet. Warn right next to the toggle.
-        if !in_window && eframe::egui_wgpu::winit::TRANSPARENCY_UNSUPPORTED
+        // opaque sheet. Warn right next to the toggle: for the overlay over
+        // the screen always, for its window only while it asks to be
+        // transparent.
+        let see_through = !in_window || overlay_window_transparent(ui.ctx());
+        if see_through && eframe::egui_wgpu::winit::TRANSPARENCY_UNSUPPORTED
             .load(std::sync::atomic::Ordering::Relaxed)
         {
+            let where_ = if in_window {
+                "so the overlay window shows an opaque sheet where you asked\nfor its alpha, and a capture takes that."
+            } else {
+                "so the overlay renders as an opaque sheet instead of floating\nover your game."
+            };
             ui.label(egui::RichText::new("⚠").size(crate::settings::ui_size(14.0)).color(egui::Color32::from_rgb(240, 180, 60)))
                 .on_hover_text(
-                    "The active GPU backend doesn't support transparent windows,\n\
-                     so the overlay renders as an opaque sheet instead of floating\n\
-                     over your game. Try switching the Renderer in Settings\n\
-                     (DirectX 12 on AMD) and restarting FlexInput.",
+                    format!("The active GPU backend doesn't support transparent windows,\n\
+                      {where_} Try switching the Renderer in Settings\n\
+                      (DirectX 12 on AMD) and restarting FlexInput."),
                 );
         }
     }
@@ -360,6 +399,7 @@ pub fn show_overlay(app: &mut FlexInputApp, ctx: &egui::Context) {
             d.remove::<WindowOpened>(window_opened_id());
             d.remove::<WindowFit>(window_fit_id());
             d.remove::<bool>(window_actual_size_id());
+            d.remove::<bool>(window_transparent_id());
         }
         // A screen overlay opens click-through (its builder's), whatever was applied to
         // the last one.
@@ -452,6 +492,19 @@ pub fn show_overlay(app: &mut FlexInputApp, ctx: &egui::Context) {
     let mut exit_edit = false;
 
     if let Some(w) = window {
+        // Transparency is a creation-time window style: winit takes its blur-behind region
+        // as the window is made, and egui's later `Transparent` command sets a winit flag
+        // nothing reads. So a change to it takes a new OS window - leave this frame without
+        // the viewport, which closes the window that is open, and the next frame opens it
+        // afresh with the new builder, where it was and the size it had.
+        let opened = ctx.data(|d| d.get_temp::<bool>(window_transparent_id()));
+        if opened.is_some_and(|was| was != w.transparent) {
+            ctx.data_mut(|d| d.remove::<bool>(window_transparent_id()));
+            crate::monitors::overlay_closed(ctx, which);
+            ctx.request_repaint();
+            return;
+        }
+        ctx.data_mut(|d| d.insert_temp(window_transparent_id(), w.transparent));
         let mut close = false;
         let mut rect = None;
         let builder = own_window_builder(ctx, w, screen);
@@ -467,7 +520,7 @@ pub fn show_overlay(app: &mut FlexInputApp, ctx: &egui::Context) {
                 exit_edit = true;
             }
             show_window_contents(
-                vctx, w.bg, screen, screen_px, edit, pick, tab_snarl, overlay_layout, live_signals, &panic_shortcut, &mut exit_edit,
+                vctx, w.background(), screen, screen_px, edit, pick, tab_snarl, overlay_layout, live_signals, &panic_shortcut, &mut exit_edit,
             );
         }));
         if close {
@@ -618,13 +671,14 @@ pub fn show_overlay(app: &mut FlexInputApp, ctx: &egui::Context) {
     ctx.request_repaint_after(frame_interval);
 }
 
-/// The overlay window's inside: its background, and on it the screen's layout (`screen`, its
+/// The overlay window's inside: its background - `None` for none at all, the window left
+/// see-through for a capture to take its alpha - and on it the screen's layout (`screen`, its
 /// points; `screen_px` its pixels, where known) scaled to fit - or, picking, the pick frame -
 /// with the edit toolbar over it.
 #[allow(clippy::too_many_arguments)]
 fn show_window_contents(
     vctx: &egui::Context,
-    bg: egui::Color32,
+    bg: Option<egui::Color32>,
     screen: egui::Vec2,
     screen_px: Option<egui::Vec2>,
     edit: bool,
@@ -636,7 +690,9 @@ fn show_window_contents(
     exit_edit: &mut bool,
 ) {
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(bg))
+        // Nothing painted for `None`: an immediate viewport's surface is cleared to
+        // transparent, so the window's inside keeps the alpha of what is drawn on it.
+        .frame(bg.map_or(egui::Frame::NONE, |c| egui::Frame::NONE.fill(c)))
         .show(vctx, |ui| {
             let win = ui.max_rect();
             let to_window = fit_screen(win, screen);
@@ -1020,10 +1076,12 @@ mod window_tests {
         layout
     }
 
-    /// Run the overlay window's inside - 960 × 600, showing a 1920 × 1080 screen - over
-    /// `frames`, each frame's events in turn; the last frame's shapes.
+    /// Run the overlay window's inside - 960 × 600, showing a 1920 × 1080 screen, filled with
+    /// `bg` (none for the transparent window) - over `frames`, each frame's events in turn;
+    /// the last frame's shapes.
     fn run(
         ctx: &egui::Context,
+        bg: Option<egui::Color32>,
         layout: &mut crate::canvas::OverlayLayout,
         edit: bool,
         frames: Vec<Vec<egui::Event>>,
@@ -1037,7 +1095,7 @@ mod window_tests {
             let out = ctx.run(raw, |ctx| {
                 let mut exit = false;
                 super::show_window_contents(
-                    ctx, BG, egui::vec2(1920.0, 1080.0), None, edit, false,
+                    ctx, bg, egui::vec2(1920.0, 1080.0), None, edit, false,
                     &mut snarl, layout, &Default::default(), &panic, &mut exit,
                 );
             });
@@ -1087,7 +1145,7 @@ mod window_tests {
         let ctx = egui::Context::default();
         crate::app::fonts::setup_fonts(&ctx);
         let mut layout = layout();
-        let shapes = run(&ctx, &mut layout, false, vec![vec![]; 3]);
+        let shapes = run(&ctx, Some(BG), &mut layout, false, vec![vec![]; 3]);
         let bg = filled(&shapes, |c| c == BG).expect("the background");
         assert!(close(bg, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960.0, 600.0))), "{bg:?}");
         // (Its colour as a live overlay draws it, a little see-through.)
@@ -1096,6 +1154,20 @@ mod window_tests {
         assert!(close(item, want), "drawn at {item:?}, want {want:?}");
         let fit = super::overlay_window_fit(&ctx).expect("published");
         assert!((fit.shown - 0.5).abs() < 1e-3 && fit.screen_px == egui::vec2(1920.0, 1080.0), "{fit:?}");
+    }
+
+    // Asked for a transparent background, the window fills nothing: the screen's layout lands
+    // in it where the screen's scaled down puts it, and every pixel the widgets leave is the
+    // window's own alpha - what a capture (OBS) takes.
+    #[test]
+    fn a_transparent_overlay_window_fills_nothing() {
+        let ctx = egui::Context::default();
+        crate::app::fonts::setup_fonts(&ctx);
+        let mut layout = layout();
+        let shapes = run(&ctx, None, &mut layout, false, vec![vec![]; 3]);
+        let painted = filled(&shapes, |c| c.a() > 0 && c != BG).expect("the rectangle");
+        let want = egui::Rect::from_min_size(egui::pos2(300.0, 280.0), egui::vec2(150.0, 80.0));
+        assert!(close(painted, want), "only the layout painted, at {painted:?}, want {want:?}");
     }
 
     // Edited in the window, the pointer is brought into the screen's layout: a click on the
@@ -1107,7 +1179,7 @@ mod window_tests {
         crate::app::fonts::setup_fonts(&ctx);
         let mut layout = layout();
         let on = egui::pos2(375.0, 320.0);
-        run(&ctx, &mut layout, true, vec![
+        run(&ctx, Some(BG), &mut layout, true, vec![
             vec![], vec![egui::Event::PointerMoved(on)], vec![press(on, true)], vec![press(on, false)], vec![],
         ]);
         assert_eq!(layout.selected_items, vec![0], "a click on it in the window");
@@ -1117,7 +1189,7 @@ mod window_tests {
         let mut layout = self::layout();
         let (from, to) = (egui::pos2(150.0, 180.0), egui::pos2(305.0, 285.0));
         let mid = from + (to - from) * 0.5;
-        run(&ctx, &mut layout, true, vec![
+        run(&ctx, Some(BG), &mut layout, true, vec![
             vec![], vec![egui::Event::PointerMoved(from)], vec![press(from, true)],
             vec![egui::Event::PointerMoved(mid)], vec![egui::Event::PointerMoved(to)],
             vec![press(to, false)], vec![],

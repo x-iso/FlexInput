@@ -240,6 +240,26 @@ Transparent always-on-top viewport showing:
 - Click-through input handling
 - Independent repaint rate (10-60 Hz configurable)
 
+**In a window** (`overlay_in_window`, Settings → Pin & overlays): the same layout in an
+ordinary window of its own — titled "FlexInput Info Overlay" for a capture (OBS) to find, in
+the taskbar, never click-through — showing the screen's layout scaled to fit (`fit_screen`).
+Its background takes one of two forms (`overlay_window_transparent`):
+
+- *A colour to key out* (default) — the panel is filled with `overlay_window_bg` and OBS's
+  Color Key filter removes it.
+- *Transparent* — the viewport builder is `with_transparent(true)` and the panel is left
+  unpainted, so eframe's transparent clear of an immediate viewport (`[0,0,0,0]`) leaves the
+  widgets' own alpha; OBS's Window Capture with the **Windows 10** method takes it directly,
+  no filter (the Win32 method drops the alpha and fills those parts black).
+
+Transparency is a creation-time window style (winit applies it as the window is made; egui's
+later `ViewportCommand::Transparent` sets a winit flag nothing reads), so changing the setting
+closes the window for one frame and opens it afresh where it stood — see
+`window_transparent_id` in `overlay.rs`. A transparent window needs
+`WS_EX_NOREDIRECTIONBITMAP` from the same creation (the vendored patch now keys on
+transparency alone), otherwise its never-painted GDI redirection surface composites as an
+opaque white sheet that only a resize or DPI change flushes.
+
 ### Virtual Menu Overlay (`menu_overlay.rs`)
 
 Second transparent viewport for gamepad navigation:

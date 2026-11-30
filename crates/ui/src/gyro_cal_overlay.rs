@@ -31,8 +31,8 @@
 //! spends on the table here is enough for that too.
 //!
 //! Same transparent click-through viewport recipe as the menu overlay
-//! (transparent + skip-taskbar triggers the vendored NOREDIRECTIONBITMAP
-//! patch; passthrough latched once per window).
+//! (transparent triggers the vendored NOREDIRECTIONBITMAP patch — not the
+//! title, not the taskbar; passthrough latched once per window).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};

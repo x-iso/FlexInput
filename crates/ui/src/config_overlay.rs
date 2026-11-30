@@ -15,9 +15,9 @@
 //! + edit-mode arrange reuse [`show_overlay_body`] and the shared layout tools
 //! verbatim, driving the per-tab `config` [`OverlayLayout`] instead of `overlay`.
 //!
-//! Same transparency machinery as the info + menu overlays (unique title +
-//! transparent + skip-taskbar triggers the vendored NOREDIRECTIONBITMAP patch;
-//! passthrough commands latched per state change).
+//! Same transparency machinery as the info + menu overlays (transparent
+//! triggers the vendored NOREDIRECTIONBITMAP patch — not the title, not the
+//! taskbar; passthrough commands latched per state change).
 
 use std::time::Duration;
 

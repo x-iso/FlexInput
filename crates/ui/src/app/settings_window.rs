@@ -1250,21 +1250,36 @@ impl FlexInputApp {
             }
         });
         if !self.settings.overlay_in_window {
-            form_note(ui, "In a window, the overlay stays off the game: capture the window in OBS and key out its background instead.");
+            form_note(ui, "In a window, the overlay stays off the game: capture the window in OBS and key out its background, or take its transparency, instead.");
             return;
         }
-        form_row(ui, "Window background", "The colour filling the overlay window around its widgets: the one to key out in the capture.", |ui| {
-            let [r, g, b] = self.settings.overlay_window_bg;
-            let mut c = egui::Color32::from_rgb(r, g, b);
-            if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
-                self.settings.overlay_window_bg = [c.r(), c.g(), c.b()];
-                *dirty = true;
-            }
-            if ui.add_enabled(self.settings.overlay_window_bg != settings::OVERLAY_WINDOW_BG_DEFAULT, egui::Button::new("Reset")).clicked() {
-                self.settings.overlay_window_bg = settings::OVERLAY_WINDOW_BG_DEFAULT;
+        form_row(ui, "Window background", "What fills the overlay window around its widgets. A colour: the window stays solid and the capture keys that out. Transparent: the window itself is see-through, so a capture takes its widgets with their own alpha and there is nothing to key out. Changing it opens the window afresh, where it stands.", |ui| {
+            let mut transparent = self.settings.overlay_window_transparent;
+            ui.selectable_value(&mut transparent, false, "Colour to key out");
+            ui.selectable_value(&mut transparent, true, "Transparent");
+            if transparent != self.settings.overlay_window_transparent {
+                self.settings.overlay_window_transparent = transparent;
                 *dirty = true;
             }
         });
+        if self.settings.overlay_window_transparent {
+            if eframe::egui_wgpu::winit::TRANSPARENCY_UNSUPPORTED.load(std::sync::atomic::Ordering::Relaxed) {
+                form_status(ui, "The active GPU backend doesn't support transparent windows: the overlay window comes out an opaque sheet. Try switching the Renderer in Settings → Appearance (DirectX 12 on AMD) and restarting FlexInput.", FORM_WARN);
+            }
+        } else {
+            form_row(ui, "Colour", "The colour filling the overlay window around its widgets: the one to key out in the capture.", |ui| {
+                let [r, g, b] = self.settings.overlay_window_bg;
+                let mut c = egui::Color32::from_rgb(r, g, b);
+                if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
+                    self.settings.overlay_window_bg = [c.r(), c.g(), c.b()];
+                    *dirty = true;
+                }
+                if ui.add_enabled(self.settings.overlay_window_bg != settings::OVERLAY_WINDOW_BG_DEFAULT, egui::Button::new("Reset")).clicked() {
+                    self.settings.overlay_window_bg = settings::OVERLAY_WINDOW_BG_DEFAULT;
+                    *dirty = true;
+                }
+            });
+        }
         match crate::overlay::overlay_window_fit(ui.ctx()) {
             Some(fit) => {
                 let pct = fit.shown * 100.0;
@@ -1287,7 +1302,12 @@ impl FlexInputApp {
                 form_status(ui, "The window opens with the info overlay: ▣ in the title bar, or its shortcut.", crate::settings::tinted_gray(170));
             }
         }
-        form_note(ui, "It holds the overlay laid out for the whole screen, scaled to fit, so stretched over the game in the capture it lines up. In OBS: a Window Capture of “FlexInput Info Overlay” (Windows 10 capture method, which takes it behind the game too) with a Color Key filter on this colour.");
+        let obs = if self.settings.overlay_window_transparent {
+            "In OBS: a Window Capture of “FlexInput Info Overlay” with the Windows 10 capture method (which takes it behind the game too) and Client Area ticked, so its title bar stays out of the shot. The capture carries the window's own alpha, so there is no filter to set; the Win32 method drops that alpha and fills the empty parts black."
+        } else {
+            "In OBS: a Window Capture of “FlexInput Info Overlay” (Windows 10 capture method, which takes it behind the game too) with a Color Key filter on this colour."
+        };
+        form_note(ui, &format!("It holds the overlay laid out for the whole screen, scaled to fit, so stretched over the game in the capture it lines up. {obs}"));
     }
 
     fn settings_controllers(&mut self, ui: &mut egui::Ui, dirty: &mut bool) {

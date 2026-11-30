@@ -1877,19 +1877,24 @@ pub fn create_winit_window_attributes(
         if let Some(show) = _taskbar {
             window_attributes = window_attributes.with_skip_taskbar(!show);
         }
-        // FLEXINPUT PATCH: transparent taskbar-less viewports (FlexInput's
-        // screen overlay) get WS_EX_NOREDIRECTIONBITMAP — the window then has
-        // NO legacy GDI redirection surface and is composited purely from its
+        // FLEXINPUT PATCH: every transparent viewport gets
+        // WS_EX_NOREDIRECTIONBITMAP — the window then has NO legacy GDI
+        // redirection surface and is composited purely from its
         // DirectComposition swapchain visual. Without this, the never-painted
         // redirection surface itself gets composited on Win11 26H1 (+ AMD) as
-        // an opaque white sheet frozen at an early creation-time size, UNDER
-        // the swapchain content — unfixable post-hoc since this extended
-        // style is creation-time-only (which is why the vendored copy exists;
-        // egui's ViewportBuilder can't express it). Keyed on
-        // transparent+skip-taskbar so normal windows are untouched. This is
-        // how every healthy transparent window does it (Chromium, XAML
-        // islands); winit also skips its blur-behind hack when set.
-        if transparent.unwrap_or(false) && !_taskbar.unwrap_or(true) {
+        // an opaque white sheet UNDER the swapchain content, frozen at an
+        // early creation-time size, and only a surface rebuild (a resize, a
+        // DPI change from dragging onto another monitor) flushes it.
+        // Unfixable post-hoc since this extended style is creation-time-only
+        // (which is why the vendored copy exists; egui's ViewportBuilder can't
+        // express it). Keyed on `transparent` ALONE: the white sheet is a
+        // property of transparency, not of the taskbar — FlexInput's main
+        // window (own chrome, in the taskbar) and its info-overlay window
+        // (a real title bar, in the taskbar, so OBS can find it) both
+        // transparent, both taskbar-shown, both filled white without it.
+        // This is how every healthy transparent window does it (Chromium,
+        // XAML islands); winit also skips its blur-behind hack when set.
+        if transparent.unwrap_or(false) {
             window_attributes = window_attributes.with_no_redirection_bitmap(true);
         }
     }

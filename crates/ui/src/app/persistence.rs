@@ -174,6 +174,7 @@ impl FlexInputApp {
         let [r, g, b] = self.settings.overlay_window_bg;
         self.settings.overlay_in_window.then(|| crate::overlay::OverlayWindow {
             bg: egui::Color32::from_rgb(r, g, b),
+            transparent: self.settings.overlay_window_transparent,
             rect: self.settings.overlay_window_rect,
         })
     }
