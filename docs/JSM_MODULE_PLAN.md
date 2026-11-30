@@ -156,10 +156,13 @@ Flick stick reuses the RWS flick math (`compute_rws`,
 `crates/engine/src/eval/modules/rws.rs`); `FLICK_STICK_OUTPUT` can send it to a
 stick instead.
 
-**Touchpad and motion stick.** `TOUCHPAD_MODE` grid-and-stick or mouse,
-`GRID_SIZE` up to 25 cells, touch sticks with their own radius and deadzone,
-`TOUCHPAD_DUAL_STAGE_MODE` (touch and click as a two-stage trigger), motion
-stick modes and deadzones in degrees, `LEAN_THRESHOLD`,
+**Touchpad and motion stick.** `TOUCHPAD_MODE` grid-and-stick, mouse,
+`TRACKBALL [friction]`, MIDI or a pass-through to a virtual pad, and
+`LEFT_/RIGHT_TOUCHPAD_MODE` set a Steam Controller's two trackpads apart;
+`LEFT_/RIGHT_TOUCHPAD_HAPTICS_PRESS` and `..._TRACK` tick a pad's own actuator through
+a press and as the finger travels. `GRID_SIZE` up to 25 cells, touch sticks with their
+own radius and deadzone, `TOUCHPAD_DUAL_STAGE_MODE` (touch and click as a two-stage
+trigger), motion stick modes and deadzones in degrees, `LEAN_THRESHOLD`,
 `SET_MOTION_STICK_NEUTRAL`.
 
 **Feedback.** `RUMBLE` (default on) passes the game's rumble; off silences it.
@@ -446,8 +449,9 @@ difference between a motion stick that rests and one that runs to an edge.
 
 ### The touchpad
 
-`TOUCHPAD_MODE` is a grid of buttons plus a relative stick per finger, a mouse, or
-a pass-through to a virtual pad.
+`TOUCHPAD_MODE` is a grid of buttons plus a relative stick per finger, a mouse, a
+trackball, a MIDI XY pad, or a pass-through to a virtual pad — and on a pad with two
+of them, `LEFT_TOUCHPAD_MODE` / `RIGHT_TOUCHPAD_MODE` set each apart.
 
 - **Units.** `TOUCH_STICK_RADIUS` (300) and `TOUCHPAD_SENS` are in touchpad
   *points*, and JSM's defaults were chosen against a DS4 / DualSense pad reporting
@@ -470,6 +474,33 @@ a pass-through to a virtual pad.
   `TOUCHPAD_DUAL_STAGE_MODE`. JSM feeds it 0.99 for a finger and 1.0 for a click,
   and that 0.99 is load-bearing: it is what lets a skip mode tell a tap from a
   press, and what stops a resting finger from ever reading as a click.
+
+- **Two pads, set apart.** A Steam Controller's trackpads are `touch1` (left) and
+  `touch2` (right) on the bus, and `LEFT_TOUCHPAD_MODE` / `RIGHT_TOUCHPAD_MODE` give
+  each its own mode — a mouse on one and a ball on the other, each claimed from the
+  bus on its own so a `PS_TOUCHPAD` side really is handed downstream. An unprefixed
+  `TOUCHPAD_MODE` sets both, as it always did. JSM's "the first finger down is the
+  pointer" rule is a rule about the two fingers of *one* pad: with `__touch_pads` on
+  the bus saying there are two pads, each pointer-moving pad drives the pointer.
+- **`TRACKBALL [friction]`** is the Area Mapper's and Touch Zones' ball: the pad
+  drags the pointer while the finger is down, and a flick — lifting while the finger
+  is still moving — lets a ball go that carries the pointer on, slowed by the friction
+  named after the mode word (0.5 to 20, 3 by default). A finger that had stopped
+  before it lifted lets nothing go, so aiming never sets a roll going. The
+  primitives are the modules' own (`modules/trackball.rs`), reused rather than
+  re-derived, and the pointer moves by as many pad widths as a finger travelling that
+  fast moves: one number, so the ball leaves off where the finger did.
+- **A pad's own haptics.** `TOUCHPAD_HAPTICS_PRESS` ticks the pad once per step of a
+  press, pressing in and easing off; `TOUCHPAD_HAPTICS_TRACK` ticks as the finger
+  travels, from where it landed to a pad width away, and a flicked ball keeps ticking
+  as it rolls. Each takes four numbers with names of their own — strength, tick
+  density, smoothness, and a signed curve, negative running the low-to-high ramp in
+  reverse — from one table that also fills the Tune panel's faders and the template a
+  short line starts from, exactly as `LEFT/RIGHT_TRIGGER_EFFECT`'s effect table does
+  (`touch::pad_haptics_params`). They play on the pad their name says (`tp_l_*` /
+  `tp_r_*`) on the inject layer, so the game's own trackpad feedback keeps playing
+  beside them, and a pad with no trackpad actuator gets the short rumble the other
+  modules fall back to.
 
 One shared consequence: lifting a finger and releasing the click in the same tick
 releases the full stage first and the soft one a tick later, because

@@ -7,6 +7,24 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Added
 
+- **JSM on a Steam Controller: each trackpad its own, and both of them ticking.**
+  `TOUCHPAD_MODE` takes `TRACKBALL [friction]` — the Area Mapper's and Touch Zones'
+  ball: the pad drags the pointer while the finger is down, and a flick lets it roll
+  on, slowed by the friction named after the word (0.5 to 20, 3 by default); a finger
+  that had stopped before lifting lets nothing go, so aiming never sets a roll.
+  `LEFT_TOUCHPAD_MODE` / `RIGHT_TOUCHPAD_MODE` set the two pads apart — a mouse on one
+  and a ball on the other — each read from the bus on its own, so a `PS_TOUCHPAD` side
+  really is handed downstream; the unprefixed line sets both, as it always did.
+  `LEFT_/RIGHT_TOUCHPAD_HAPTICS_PRESS` tick a pad once per step of its press, pressing
+  in and easing off, and `LEFT_/RIGHT_TOUCHPAD_HAPTICS_TRACK` tick as the finger
+  travels, from where it landed to a pad width away, a flicked ball keeping on ticking
+  as it rolls. Each takes four named numbers — strength, tick density, smoothness and
+  a signed curve, where a negative one runs the low-to-high ramp in reverse — and the
+  template values a short line starts from; the Tune panel shows a fader per number,
+  labelled `curve (L PRESS)` and the like, as the adaptive trigger's effects do. The
+  ticks play on the pad their name says (`tp_l_*` / `tp_r_*`) on the additive layer, so
+  the game's own trackpad feedback keeps playing beside them.
+
 - **Touch Zones and Virtual Menu: zones get the Area Mapper's border haptics.** A zone now
   keeps the same click as an Area Mapper cell: its strength, and a tone of its own — pitch,
   length, softness — played as the finger or the pointer crosses its border, on the way in

@@ -43,6 +43,35 @@ fn is_trigger_effect(upper: &str) -> bool {
     matches!(upper, "LEFT_TRIGGER_EFFECT" | "RIGHT_TRIGGER_EFFECT")
 }
 
+/// A setting whose numbers have names of their own, from a table rather than from
+/// the setting's name: a trigger effect's, after its mode word; a touchpad mode's
+/// friction, after its ball; and a touchpad haptics setting's four.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Named {
+    /// `LEFT_TRIGGER_EFFECT = BOW 1 4 3 7`: the numbers follow the mode word.
+    Effect,
+    /// `LEFT_TOUCHPAD_HAPTICS_PRESS = 60 8 0 0`: strength, ticks, smoothness, curve.
+    PadHaptics(super::touch::HapticsKind),
+    /// `LEFT_TOUCHPAD_MODE = TRACKBALL 4`: the ball's friction, after the mode word.
+    TouchpadMode,
+}
+
+/// The table a line's numbers come from, if it has one.
+fn named(upper: &str) -> Option<Named> {
+    use super::touch::HapticsKind as K;
+    if is_trigger_effect(upper) {
+        return Some(Named::Effect);
+    }
+    match upper {
+        "TOUCHPAD_MODE" | "LEFT_TOUCHPAD_MODE" | "RIGHT_TOUCHPAD_MODE" => Some(Named::TouchpadMode),
+        "TOUCHPAD_HAPTICS_PRESS" | "LEFT_TOUCHPAD_HAPTICS_PRESS" | "RIGHT_TOUCHPAD_HAPTICS_PRESS" =>
+            Some(Named::PadHaptics(K::Press)),
+        "TOUCHPAD_HAPTICS_TRACK" | "LEFT_TOUCHPAD_HAPTICS_TRACK" | "RIGHT_TOUCHPAD_HAPTICS_TRACK" =>
+            Some(Named::PadHaptics(K::Track)),
+        _ => None,
+    }
+}
+
 /// Settings that take one number for both axes, or one each (`FloatXY` in JSM).
 pub fn pairable(name: &str) -> bool {
     matches!(
@@ -139,8 +168,8 @@ pub fn knobs(text: &str) -> Vec<Knob> {
             Some(Support::Pending(_)) | Some(Support::Ignored(_)) | None => continue,
             Some(_) => {}
         }
-        if is_trigger_effect(&upper) {
-            out.extend(trigger_effect_knobs(line, name, &upper, rhs));
+        if let Some(n) = named(&upper) {
+            out.extend(named_knobs(line, name, &upper, rhs, n));
             continue;
         }
         let Some((lo, hi, integral)) = range(&upper) else { continue };
@@ -198,6 +227,63 @@ fn trigger_effect_knobs(line: usize, name: &str, upper: &str, rhs: &str) -> Vec<
                 // Word 0 is the mode; its numbers are words 1…
                 part: Some(i as u8 + 1),
                 caption: Some(format!("{} ({side} {mode})", prm.name)),
+            })
+        })
+        .collect()
+}
+
+/// A fader per number of a setting whose numbers a table names. A trigger effect's
+/// are the words after its mode, and a number the line hasn't got gets no fader —
+/// picking the mode fills them in. A touchpad haptics setting's are the whole value,
+/// so all four faders show: a number the line left out reads as the setting's
+/// template value, and dragging that fader writes it into the line.
+fn named_knobs(line: usize, name: &str, upper: &str, rhs: &str, which: Named) -> Vec<Knob> {
+    let words: Vec<&str> = rhs.split_whitespace().collect();
+    if which == Named::Effect {
+        return trigger_effect_knobs(line, name, upper, rhs);
+    }
+    // A pad haptics line's numbers are the whole value; a trackball's friction is the
+    // word after its mode, and shows only when the line names the ball — as an
+    // effect's numbers need the mode word that asks for them.
+    let (params, tag) = match which {
+        Named::PadHaptics(kind) => (
+            super::touch::pad_haptics_params(kind),
+            if kind == super::touch::HapticsKind::Press { "PRESS" } else { "TRACK" },
+        ),
+        Named::TouchpadMode => {
+            if words.first().map(|w| w.to_ascii_uppercase()).as_deref() != Some("TRACKBALL") {
+                return Vec::new();
+            }
+            (super::touch::touchpad_mode_params(), "BALL")
+        }
+        Named::Effect => return trigger_effect_knobs(line, name, upper, rhs),
+    };
+    let side = if upper.starts_with("LEFT") {
+        "L"
+    } else if upper.starts_with("RIGHT") {
+        "R"
+    } else {
+        "LR"
+    };
+    // The friction is word 1, after the mode word; the haptics numbers start at 0.
+    let off = usize::from(which == Named::TouchpadMode);
+    params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, prm)| {
+            let value = match words.get(i + off) {
+                Some(w) => w.parse::<f32>().ok()?,
+                None => prm.default,
+            };
+            Some(Knob {
+                line,
+                name: name.to_string(),
+                value,
+                lo: prm.lo,
+                hi: prm.hi,
+                integral: prm.integral,
+                part: Some((i + off) as u8),
+                caption: Some(format!("{} ({side} {tag})", prm.name)),
             })
         })
         .collect()
@@ -332,12 +418,42 @@ fn word_spans(s: &str) -> Vec<(usize, usize)> {
 /// Rewrite the number a fader drives — the line's first number, or for a pair's
 /// second fader its second — and nothing else about the line.
 pub fn set_knob_part(text: &str, line: usize, part: Option<u8>, value: f32, integral: bool) -> String {
-    let shown = shown(value, integral);
+    let txt = shown(value, integral);
     let which = part.unwrap_or(0) as usize;
+    // A setting whose numbers a table names is written in full: dragging a fader for
+    // a number the line hasn't got adds it, with the numbers before it taken from the
+    // template, rather than doing nothing.
+    let fill = template(text, line);
     rewrite_rhs(text, line, |rhs| match word_spans(rhs).get(which) {
-        Some(&(a, b)) => format!("{}{shown}{}", &rhs[..a], &rhs[b..]),
-        None => rhs.to_string(),
+        Some(&(a, b)) => format!("{}{txt}{}", &rhs[..a], &rhs[b..]),
+        None => {
+            let mut parts: Vec<String> =
+                word_spans(rhs).iter().map(|&(a, b)| rhs[a..b].to_string()).collect();
+            while parts.len() < which {
+                let d = fill.get(parts.len()).copied().unwrap_or(0.0);
+                parts.push(shown(d, integral));
+            }
+            parts.push(txt);
+            let lead: String = rhs.chars().take_while(|c| c.is_whitespace()).collect();
+            format!("{lead}{}", parts.join(" "))
+        }
     })
+}
+
+/// The template values a named-numbers line fills its missing numbers from, in order.
+/// Any other line has none.
+fn template(text: &str, line: usize) -> Vec<f32> {
+    let Some(raw) = text.lines().nth(line) else { return Vec::new() };
+    let body = raw.split('#').next().unwrap_or("");
+    let Some((lhs, _)) = body.split_once('=') else { return Vec::new() };
+    match named(&lhs.trim().to_ascii_uppercase()) {
+        Some(Named::PadHaptics(kind)) => {
+            super::touch::pad_haptics_params(kind).iter().map(|p| p.default).collect()
+        }
+        // The friction is word 1, after the mode word, so the list is word-indexed.
+        Some(Named::TouchpadMode) => vec![0.0, super::touch::touchpad_mode_params()[0].default],
+        _ => Vec::new(),
+    }
 }
 
 /// Give a one-number pair setting its second number, equal to the first:

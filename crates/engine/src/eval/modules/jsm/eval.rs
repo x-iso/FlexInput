@@ -27,6 +27,12 @@ use super::bind::Runtime;
 use super::pad::Pad as PadOut;
 use super::names::{Btn, BtnSource, Out, StickId};
 use super::parse::Compiled;
+// The pad haptics the other modules already share: the tick queue, which pad of a
+// Combiner owns a bump, and the one call that publishes a click and its tone.
+use super::super::area_mapper::{
+    area_haptic_pad, area_haptic_pulses, haptic_min_secs, haptic_pads, play_haptic_bump,
+    HAPTIC_BUMP, HAPTIC_PULSE_SLOTS,
+};
 
 /// The bus carries a rotation rate as a fraction of this many degrees per second
 /// (`flexinput_devices::gyro::GYRO_REF_DPS`, as the RWS module also mirrors it).
@@ -101,6 +107,9 @@ pub struct JsmState {
     ever_claimed: HashSet<String>,
     /// The touchpad's last MIDI position, kept while no finger is down.
     midi_touch: (f32, f32),
+    /// Each pad's haptic ticks going out, as `area_haptic_pulses` keeps them: one
+    /// block per pad, grown to `HAPTIC_PULSE_SLOTS` the first time that pad ticks.
+    haptic_pulses: [Vec<f32>; 2],
 }
 
 /// A layer switched away from, finishing the presses it had under way.
@@ -225,6 +234,7 @@ pub(crate) fn jsm_publish(
             ever_claimed: HashSet::new(),
             sticky: Vec::new(),
             midi_touch: (0.0, 0.0),
+            haptic_pulses: [Vec::new(), Vec::new()],
             cfg: super::parse::compile_full(&text, &tabs, &ports),
             rt: Runtime::default(),
             retired: Vec::new(),
@@ -282,7 +292,12 @@ pub(crate) fn jsm_publish(
     // finger from how far it has been dragged.
     let gyro_dps = ["gyro_x", "gyro_y", "gyro_z"].map(|p| upstream.get(p).map_or(0.0, |s| s.as_float()) * GYRO_REF_DPS);
     let gravity = st.motion.tick(read_accel(&upstream), glam::Vec3::from(gyro_dps), dt);
-    let touch_out = st.touch.tick(&res.touch, touch_fingers(&upstream), res.settings.touch);
+    let fingers = touch_fingers(&upstream);
+    // A Steam Controller has two trackpads, which the bus names `touch1` and `touch2`;
+    // a pad with one has two fingers on it, and JSM's pointer rule is written against
+    // that. The touchpad's own state — its sticks, its ball, its ticks — is per pad.
+    let two_pads = upstream.get(flexinput_core::automap::TOUCH_PADS_PIN).is_some();
+    let touch_out = st.touch.tick(&res.touch, fingers, res.settings.touch, two_pads, dt);
     let motion_stick = super::motion::motion_stick(gravity, res.settings.motion);
 
     // Triggers and sticks: they turn into buttons the bindings can use.
@@ -632,7 +647,7 @@ pub(crate) fn jsm_publish(
     // are left alone so a sink wired to both doesn't move twice. It is published
     // every tick the config aims, zero included — a latched displacement would
     // otherwise keep nudging the cursor for ever.
-    if aims_anything(&st.cfg, &res) || res.touch.mode == super::touch::Mode::Mouse {
+    if aims_anything(&st.cfg, &res) || res.touch.any_mode(super::touch::Mode::moves_pointer) {
         let m = if typing { Vec2::ZERO } else { mouse + touch_out.mouse };
         collector_sigs.set_pin(&key, "mouse_move", Signal::Vec2(m));
     }
@@ -657,10 +672,10 @@ pub(crate) fn jsm_publish(
                 send.push((y, o.y));
             }
         }
-        if res.touch.mode == super::touch::Mode::Midi {
-            // Where the first finger is, 0..1 across and 0..1 up. Lifting it
-            // leaves the value where it was, as an XY pad does.
-            let f = touch_fingers(&upstream)[0];
+        if let Some(side) = res.touch.side_in(|m| m == super::touch::Mode::Midi) {
+            // Where the finger is on the pad set to MIDI, 0..1 across and 0..1 up.
+            // Lifting it leaves the value where it was, as an XY pad does.
+            let f = fingers[side];
             if f.active {
                 st.midi_touch = (
                     ((f.x + 1.0) / 2.0).clamp(0.0, 1.0),
@@ -771,6 +786,46 @@ pub(crate) fn jsm_publish(
         let fb_key = format!("{}{dest_dev}", crate::eval::feedback::FEEDBACK_OVERRIDE);
         for (pin, v) in super::feedback::pins(&res.fb, outputs.rumble) {
             collector_sigs.set_pin(&fb_key, &pin, Signal::Float(v));
+        }
+    }
+
+    // A pad's own haptics: `TOUCHPAD_HAPTICS_PRESS` ticks the press, one tick per
+    // step of it in both directions, and `TOUCHPAD_HAPTICS_TRACK` ticks as the finger
+    // travels. They are the Area Mapper's and Touch Zones' ticks, on the inject layer
+    // those use, so the game's own trackpad feedback keeps playing beside them; a pad
+    // without trackpad actuators gets a short rumble, as it gets one there. Each goes
+    // to the pad its name says — the left pad of a Steam Controller is `touch1`.
+    let haptics_on = [res.touch.press_haptics, res.touch.track_haptics]
+        .iter().any(|a| a.iter().any(|h| h.on()));
+    if haptics_on {
+        let pads = haptic_pads(snap);
+        // The pad the ticks land on: the pad behind the node that has a finger on
+        // that touchpad, else the pad the config sends back to, else its own.
+        let fallback = if dest_dev.is_empty() { dev_id } else { dest_dev };
+        for side in 0..2 {
+            let input = ["touch1", "touch2"][side];
+            let pad = area_haptic_pad(&pads, input, dev_sigs).map_or(0.0, |i| i as f32 + 1.0);
+            let mut new: Vec<[f32; HAPTIC_BUMP]> = touch_out.ticks[side].iter()
+                .map(|(s, soft)| [*s, pad, 0.0, 0.0, *soft])
+                .collect();
+            let depth = upstream
+                .get(automap::TOUCH_PRESSURE_PINS[side])
+                .map_or(0.0, |s| s.as_float());
+            if let Some((s, soft)) =
+                st.touch.press_tick(&res.touch, side, depth, fingers[side].active)
+            {
+                new.push([s, pad, 0.0, 0.0, soft]);
+            }
+            if new.is_empty() {
+                continue;
+            }
+            let block = &mut st.haptic_pulses[side];
+            if block.len() < HAPTIC_PULSE_SLOTS {
+                block.resize(HAPTIC_PULSE_SLOTS, 0.0);
+            }
+            if let Some(bump) = area_haptic_pulses(&new, block, haptic_min_secs(), dt) {
+                play_haptic_bump(collector_sigs, &pads, fallback, input, bump);
+            }
         }
     }
 
@@ -1317,14 +1372,28 @@ fn claimed_pins(
     // and its mouse mode all consume the finger positions, so a Touch Zones module
     // downstream shouldn't see them as well. `PS_TOUCHPAD` is the exception —
     // that mode exists precisely to pass them on.
-    if res.touch.mode != super::touch::Mode::PsTouchpad
-        && (cfg.mentioned.iter().any(|b| {
-            matches!(b.source(), BtnSource::Touch | BtnSource::TouchZone { .. })
-        }) || res.touch.mode == super::touch::Mode::Mouse
-            || res.touch.mode == super::touch::Mode::Midi
-            || res.settings.touch.mode.runs_here())
-    {
-        for pin in ["touch1_x", "touch1_y", "touch1_active", "touch2_x", "touch2_y", "touch2_active"] {
+    // A touchpad this config reads is the config's: its grid buttons, its sticks
+    // and its pointer modes all consume the finger positions, so a Touch Zones module
+    // downstream shouldn't see them as well. `PS_TOUCHPAD` is the exception —
+    // that mode exists precisely to pass them on — and with the two pads set apart
+    // each is claimed on its own, so a Steam Controller's left pad read as a mouse
+    // while its right passes on to a virtual pad is the split it looks like.
+    const PINS: [[&str; 3]; 2] = [
+        ["touch1_x", "touch1_y", "touch1_active"],
+        ["touch2_x", "touch2_y", "touch2_active"],
+    ];
+    let mentions_touch = cfg.mentioned.iter().any(|b| {
+        matches!(b.source(), BtnSource::Touch | BtnSource::TouchZone { .. })
+    }) || res.settings.touch.mode.runs_here();
+    for side in 0..2 {
+        let m = res.touch.mode(side);
+        if m == super::touch::Mode::PsTouchpad {
+            continue;
+        }
+        if !(mentions_touch || m.moves_pointer() || m == super::touch::Mode::Midi) {
+            continue;
+        }
+        for pin in PINS[side] {
             analog.insert(pin.to_string());
         }
     }

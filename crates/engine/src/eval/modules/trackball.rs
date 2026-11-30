@@ -31,8 +31,10 @@ pub const TRACKBALL_TICK_DENSITY_MAX: f32 = 50.0;
 /// How long the motion takes to fall back by `1/e` (s): 0.82 a tick at 500 Hz,
 /// the rate Touchpad mode was tuned at.
 const MOTION_SECS: f32 = 0.010_078;
-/// The steady motion of a finger moving one pad width a second.
-const MOTION_PER_WIDTH_S: f32 = 0.035_556;
+/// The steady motion of a finger moving one pad width a second. Public inside the
+/// crate so a consumer can turn a motion (or a ball's roll) back into widths
+/// travelled per second, which is what moving a pointer needs.
+pub(crate) const MOTION_PER_WIDTH_S: f32 = 0.035_556;
 /// The flick is the finger's move from where it was between this long and twice
 /// this long (s) before it last moved, to where it lifted.
 const FLICK_SECS: f32 = 0.02;

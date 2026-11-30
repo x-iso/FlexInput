@@ -142,6 +142,12 @@ pub(crate) const HELP: &[(&str, &str)] = &[
      "When outputting as a virtual controller, account for this power curve being applied in the target game."),
     ("LEFT_STICK_VIRTUAL_SCALE",
      "When outputting as a virtual controller, use this to adjust the scale of the left stick output. This does not affect the gyro->stick conversion."),
+    ("LEFT_TOUCHPAD_HAPTICS_PRESS",
+     "FlexInput's own setting, not JoyShockMapper's. The same as TOUCHPAD_HAPTICS_PRESS for the left touchpad alone — the pad the bus names touch1, which on a Steam Controller is its left trackpad. Its ticks go to that pad's own actuator, and the other pad keeps its settings."),
+    ("LEFT_TOUCHPAD_HAPTICS_TRACK",
+     "FlexInput's own setting, not JoyShockMapper's. The same as TOUCHPAD_HAPTICS_TRACK for the left touchpad alone — the pad the bus names touch1."),
+    ("LEFT_TOUCHPAD_MODE",
+     "The same as TOUCHPAD_MODE for the left touchpad alone — the pad the bus names touch1, which on a Steam Controller is its left trackpad. The two pads can be set apart: a mouse on one and a trackball on the other."),
     ("LEFT_TRIGGER_EFFECT",
      "Sets the adaptive trigger effect on the left trigger:\n\
       OFF: No effect\n\
@@ -212,6 +218,12 @@ pub(crate) const HELP: &[(&str, &str)] = &[
      "When outputting as a virtual controller, account for this power curve being applied in the target game."),
     ("RIGHT_STICK_VIRTUAL_SCALE",
      "When outputting as a virtual controller, use this to adjust the scale of the right stick output. This does not affect the gyro->stick conversion."),
+    ("RIGHT_TOUCHPAD_HAPTICS_PRESS",
+     "FlexInput's own setting, not JoyShockMapper's. The same as TOUCHPAD_HAPTICS_PRESS for the right touchpad alone — the pad the bus names touch2, which on a Steam Controller is its right trackpad."),
+    ("RIGHT_TOUCHPAD_HAPTICS_TRACK",
+     "FlexInput's own setting, not JoyShockMapper's. The same as TOUCHPAD_HAPTICS_TRACK for the right touchpad alone — the pad the bus names touch2."),
+    ("RIGHT_TOUCHPAD_MODE",
+     "The same as TOUCHPAD_MODE for the right touchpad alone — the pad the bus names touch2, which on a Steam Controller is its right trackpad."),
     ("RIGHT_TRIGGER_EFFECT",
      "Sets the adaptive trigger effect on the right trigger:\n\
       OFF: No effect\n\
@@ -252,8 +264,22 @@ pub(crate) const HELP: &[(&str, &str)] = &[
      "Sets the time in milliseconds that JoyShockMaper waits before reading from each controller again."),
     ("TOUCHPAD_DUAL_STAGE_MODE",
      "Dual stage mode for the touchpad TOUCH and CAPTURE (i.e. click) bindings."),
+    ("TOUCHPAD_HAPTICS_PRESS",
+     "FlexInput's own setting, not JoyShockMapper's. Ticks the touchpad's own actuator as the pad is pressed harder, one tick per step, pressing in and easing off — the ticks a mapping card's press already plays, on a pad of your own. Four numbers, the last three optional:\n\
+       strength[0 100]: how loud a tick is; 0 turns it off\n\
+       tick density[2 32]: how many ticks across the whole press\n\
+       smoothness[0 100]: how much of each tick fades in and out\n\
+       curve[-100 100]: 0 leaves every tick as strong as the last, positive makes a deeper press tick louder, negative flips the ramp so the light end of the press is the loud one\n\
+       LEFT_TOUCHPAD_HAPTICS_PRESS and RIGHT_TOUCHPAD_HAPTICS_PRESS do one pad each — the Steam Controller's left and right trackpad."),
+    ("TOUCHPAD_HAPTICS_TRACK",
+     "FlexInput's own setting, not JoyShockMapper's. Ticks the touchpad's own actuator as the finger travels, from where it landed to a pad width away — the ticks a trackball's travel already plays, and a ball flicked into a roll keeps ticking as it rolls. Four numbers, the last three optional:\n\
+       strength[0 100]: how loud a tick is; 0 turns it off\n\
+       tick density[4 50]: ticks per pad width travelled\n\
+       smoothness[0 100]: how much of each tick fades in and out\n\
+       curve[-100 100]: 0 leaves every tick as strong as the last, positive makes the far end of the travel louder, negative flips the ramp so the start is the loud one\n\
+       LEFT_TOUCHPAD_HAPTICS_TRACK and RIGHT_TOUCHPAD_HAPTICS_TRACK do one pad each."),
     ("TOUCHPAD_MODE",
-     "Assign a mode to the touchpad. Valid values are GRID_AND_STICK or MOUSE."),
+     "Assign a mode to the touchpad. Valid values are GRID_AND_STICK or MOUSE. FlexInput also takes PS_TOUCHPAD, MIDI, and TRACKBALL — a mouse whose flick keeps the pointer rolling, slowed by the friction named after it (0.5 to 20, 3 by default). LEFT_TOUCHPAD_MODE and RIGHT_TOUCHPAD_MODE set one pad each, so a Steam Controller's two trackpads can be set apart."),
     ("TOUCHPAD_SENS",
      "Changes the sensitivity of the touchpad when set as a mouse. Enter a second value for a different vertical sensitivity."),
     ("TOUCH_DEADZONE_INNER",

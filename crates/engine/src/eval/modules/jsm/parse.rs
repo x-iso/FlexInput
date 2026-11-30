@@ -2858,8 +2858,11 @@ pub(crate) enum MotionId {
     MotionRing,
     MotionDeadzone(bool),
     MotionAxis,
-    /// The touchpad itself.
-    TouchpadMode,
+    /// The touchpad itself. `None` sets both pads, as the unprefixed line always did;
+    /// `Some(0)` is the left pad (`touch1`), `Some(1)` the right (`touch2`).
+    TouchpadMode(Option<usize>),
+    /// A pad's haptics: which setting, and which pad (`None` = both).
+    PadHaptics(super::touch::HapticsKind, Option<usize>),
     Grid,
     TouchpadSens,
     TouchpadDualStage,
@@ -2880,6 +2883,7 @@ fn motion_setting(
     t: &mut super::touch::Settings,
 ) -> LineInfo {
     use super::motion::Space;
+    use crate::eval::{TRACKBALL_FRICTION_MAX, TRACKBALL_FRICTION_MIN};
     let wants = |what: &str| LineInfo::of(LineStatus::Error(format!("`{name}` wants {what}")));
     let value = rhs.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
     let num = || rhs.split_whitespace().next().and_then(|v| v.parse::<f32>().ok());
@@ -3018,23 +3022,115 @@ fn motion_setting(
             cfg.invert_y = y;
             ok
         }
-        MotionId::TouchpadMode => {
+        MotionId::TouchpadMode(side) => {
             use super::touch::Mode;
-            t.mode = match value.as_str() {
+            let mode = match value.as_str() {
                 "GRID_AND_STICK" => Mode::GridAndStick,
                 "MOUSE" => Mode::Mouse,
                 "PS_TOUCHPAD" => Mode::PsTouchpad,
                 "MIDI" => Mode::Midi,
-                _ => return wants("GRID_AND_STICK, MOUSE, PS_TOUCHPAD or MIDI"),
+                "TRACKBALL" => Mode::Trackball,
+                _ => return wants("GRID_AND_STICK, MOUSE, PS_TOUCHPAD, MIDI or TRACKBALL [friction]"),
             };
+            // `TRACKBALL 4`: the friction the ball a flick lets go slows by, riding
+            // with the mode word so a pad's ball and its friction are one line. Left
+            // out, the ball slows as the Area Mapper's and Touch Zones' do.
+            let mut friction = None;
+            if rhs.split_whitespace().nth(1).is_some() && mode != Mode::Trackball {
+                return wants("no number after the mode word: only `TRACKBALL` takes a friction");
+            }
+            if let Some(v) = rhs.split_whitespace().nth(1) {
+                let Some(f) = v.parse::<f32>().ok() else {
+                    return wants(&format!(
+                        "a friction of {} to {} after `TRACKBALL`",
+                        TRACKBALL_FRICTION_MIN, TRACKBALL_FRICTION_MAX
+                    ));
+                };
+                if !(TRACKBALL_FRICTION_MIN..=TRACKBALL_FRICTION_MAX).contains(&f) {
+                    return wants(&format!(
+                        "a friction of {} to {} after `TRACKBALL`",
+                        TRACKBALL_FRICTION_MIN, TRACKBALL_FRICTION_MAX
+                    ));
+                }
+                friction = Some(f);
+            }
+            let sides = match side { Some(s) => [s, s], None => [0, 1] };
+            for s in sides {
+                t.modes[s] = mode;
+                if let Some(f) = friction { t.friction[s] = f; }
+            }
             let mut info = LineInfo::of(LineStatus::Ok);
-            if t.mode == Mode::PsTouchpad {
+            if mode == Mode::PsTouchpad {
                 info.notes.push(
                     "the pad's own touchpad already passes through to whatever is wired \
                      downstream, so a DualSense or DS4 sink receives it — as in JSM, nothing \
                      here reads it"
                         .to_string(),
                 );
+            }
+            if mode == Mode::Trackball && side.is_some() {
+                info.notes.push(
+                    "the ball is this pad's own: the other pad keeps its mode, and each \
+                     slows by its own friction"
+                        .to_string(),
+                );
+            }
+            info
+        }
+        MotionId::PadHaptics(kind, side) => {
+            use super::touch::{HapticsKind, PadHaptics};
+            let prm = super::touch::pad_haptics_params(kind);
+            let what = match kind { HapticsKind::Press => "PRESS", HapticsKind::Track => "TRACK" };
+            let words: Vec<&str> = rhs.split_whitespace().collect();
+            // One number is all a line has to start with; the rest take the setting's
+            // template values, so a line reads as the Tune panel will fill it in.
+            if words.is_empty() {
+                return wants(&format!("{} numbers after `TOUCHPAD_HAPTICS_{what}`", prm.len()));
+            }
+            let mut v = [0.0f32; 4];
+            for (i, p) in prm.iter().enumerate() {
+                match words.get(i) {
+                    None => { v[i] = p.default; continue; }
+                    Some(w) => {
+                        let Some(n) = w.parse::<f32>().ok() else {
+                            return wants(&format!(
+                                "a {} of {} to {} as number {} of `TOUCHPAD_HAPTICS_{what}`",
+                                p.name, p.lo, p.hi, i + 1
+                            ));
+                        };
+                        if n < p.lo || n > p.hi {
+                            return wants(&format!(
+                                "a {} of {} to {}, not {n}, as number {} of `TOUCHPAD_HAPTICS_{what}`",
+                                p.name, p.lo, p.hi, i + 1
+                            ));
+                        }
+                        v[i] = n;
+                    }
+                }
+            }
+            let h = PadHaptics {
+                strength: v[0] / 100.0,
+                density: v[1],
+                soft: v[2] / 100.0,
+                curve: v[3] / 100.0,
+            };
+            let sides = match side { Some(s) => [s, s], None => [0, 1] };
+            for s in sides {
+                match kind {
+                    HapticsKind::Press => t.press_haptics[s] = h,
+                    HapticsKind::Track => t.track_haptics[s] = h,
+                }
+            }
+            let mut info = LineInfo::of(LineStatus::Ok);
+            if h.on() {
+                info.notes.push(match kind {
+                    HapticsKind::Press =>
+                        "a tick per step of the press, in both directions: pressing in \
+                         and easing off",
+                    HapticsKind::Track =>
+                        "a tick every so often as the finger travels, from where it \
+                         landed to a pad width away",
+                }.to_string());
             }
             info
         }
@@ -3474,6 +3570,7 @@ pub(crate) enum Support {
 /// names in step with `SettingID` in JSM's `include/JoyShockMapper.h`.
 pub(crate) fn setting_support(name: &str) -> Option<Support> {
     use Support::*;
+    use super::touch::HapticsKind;
     Some(match name.to_ascii_uppercase().as_str() {
         // Live now.
         "HOLD_PRESS_TIME" => Timing(TimingId::Hold),
@@ -3575,7 +3672,18 @@ pub(crate) fn setting_support(name: &str) -> Option<Support> {
         "GYRO_STICK_ROTATION_OUTER" => Pad(PadId::RotationOuter),
 
         // Touchpad and motion stick.
-        "TOUCHPAD_MODE" => Motion(MotionId::TouchpadMode),
+        "TOUCHPAD_MODE" => Motion(MotionId::TouchpadMode(None)),
+        // The two pads apart: 0 is `touch1`, the Steam Controller's left trackpad.
+        "LEFT_TOUCHPAD_MODE" => Motion(MotionId::TouchpadMode(Some(0))),
+        "RIGHT_TOUCHPAD_MODE" => Motion(MotionId::TouchpadMode(Some(1))),
+        // A pad's own haptics: the ticks its press plays, and the ticks its tracking
+        // plays. FlexInput's own, on the Steam Controller's trackpad actuators.
+        "TOUCHPAD_HAPTICS_PRESS" => Motion(MotionId::PadHaptics(HapticsKind::Press, None)),
+        "LEFT_TOUCHPAD_HAPTICS_PRESS" => Motion(MotionId::PadHaptics(HapticsKind::Press, Some(0))),
+        "RIGHT_TOUCHPAD_HAPTICS_PRESS" => Motion(MotionId::PadHaptics(HapticsKind::Press, Some(1))),
+        "TOUCHPAD_HAPTICS_TRACK" => Motion(MotionId::PadHaptics(HapticsKind::Track, None)),
+        "LEFT_TOUCHPAD_HAPTICS_TRACK" => Motion(MotionId::PadHaptics(HapticsKind::Track, Some(0))),
+        "RIGHT_TOUCHPAD_HAPTICS_TRACK" => Motion(MotionId::PadHaptics(HapticsKind::Track, Some(1))),
         "GRID_SIZE" => Motion(MotionId::Grid),
         "TOUCHPAD_SENS" => Motion(MotionId::TouchpadSens),
         "TOUCHPAD_DUAL_STAGE_MODE" => Motion(MotionId::TouchpadDualStage),

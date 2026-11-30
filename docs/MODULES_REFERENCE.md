@@ -1375,7 +1375,11 @@ pub struct ModuleDescriptor {
   passing a trigger straight through, and the undeadzone / unpower / scale settings
   that shape them. JSM's own shipped `Xbox.txt` runs end to end.
   And phase 6: the touchpad (`TOUCHPAD_MODE`'s grid, relative touch sticks and
-  mouse mode, the grid buttons `T1`-`T25`, and the touchpad as a dual-stage trigger
+  mouse mode, `TRACKBALL [friction]` and the per-pad `LEFT_/RIGHT_TOUCHPAD_MODE` for a
+  Steam Controller's two trackpads — whose own actuators the
+  `*_TOUCHPAD_HAPTICS_PRESS` / `*_TOUCHPAD_HAPTICS_TRACK` settings tick, on the inject
+  layer the Area Mapper's and Touch Zones' ticks use — the grid buttons `T1`-`T25`,
+  and the touchpad as a dual-stage trigger
   where a finger is the soft pull and a click the full one), the motion stick
   (`MOTION_STICK_MODE` including `LEFT_STEER_X`, plus `SET_MOTION_STICK_NEUTRAL`),
   the lean buttons, and the gravity-referenced gyro spaces (`PLAYER_TURN`,

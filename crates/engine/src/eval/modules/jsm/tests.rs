@@ -3887,23 +3887,23 @@ fn the_touchpad_grid_names_the_cell_a_finger_is_in() {
 
     // Top-left quarter is cell 1, then across, then down: 1 2 / 3 4. The bus's
     // y counts up, so the top is +y.
-    let out = t.tick(&s, [at(-0.5, 0.5), off], cfg);
+    let out = t.tick(&s, [at(-0.5, 0.5), off], cfg, false, DT);
     assert_eq!(out.cells[0], Some(1), "top left is T1");
-    let out = t.tick(&s, [at(0.5, 0.5), off], cfg);
+    let out = t.tick(&s, [at(0.5, 0.5), off], cfg, false, DT);
     assert_eq!(out.cells[0], Some(2), "top right is T2");
-    let out = t.tick(&s, [at(-0.5, -0.5), off], cfg);
+    let out = t.tick(&s, [at(-0.5, -0.5), off], cfg, false, DT);
     assert_eq!(out.cells[0], Some(3), "bottom left is T3");
-    let out = t.tick(&s, [at(0.5, -0.5), off], cfg);
+    let out = t.tick(&s, [at(0.5, -0.5), off], cfg, false, DT);
     assert_eq!(out.cells[0], Some(4), "bottom right is T4");
 
     // A finger lifted is in no cell at all.
-    let out = t.tick(&s, [off, off], cfg);
+    let out = t.tick(&s, [off, off], cfg, false, DT);
     assert_eq!(out.cells[0], None);
 
     // The far corners stay in range rather than falling off the end of T1..T25.
-    let out = t.tick(&s, [at(1.0, -1.0), off], cfg);
+    let out = t.tick(&s, [at(1.0, -1.0), off], cfg, false, DT);
     assert_eq!(out.cells[0], Some(4), "the very corner is still the last cell");
-    let out = t.tick(&s, [at(-1.0, 1.0), off], cfg);
+    let out = t.tick(&s, [at(-1.0, 1.0), off], cfg, false, DT);
     assert_eq!(out.cells[0], Some(1), "and the first corner the first");
 }
 
@@ -3920,17 +3920,17 @@ fn a_touch_stick_measures_the_drag_not_the_place() {
 
     // Landing far to the right is not a push: the stick starts where the finger
     // lands.
-    let out = t.tick(&s, [at(0.8, 0.0), super::touch::Finger::default()], cfg);
+    let out = t.tick(&s, [at(0.8, 0.0), super::touch::Finger::default()], cfg, false, DT);
     assert_eq!(out.sticks[0], (0.0, 0.0), "the tick a finger lands is not a drag");
 
     // Dragging a fifth of the way right is a full push at this radius.
-    let out = t.tick(&s, [at(1.0, 0.0), super::touch::Finger::default()], cfg);
+    let out = t.tick(&s, [at(1.0, 0.0), super::touch::Finger::default()], cfg, false, DT);
     assert!(out.sticks[0].0 > 0.9, "dragging right pushes right: {:?}", out.sticks[0]);
 
     // Lifting re-centres it, so the next touch starts fresh.
-    let out = t.tick(&s, [super::touch::Finger::default(); 2], cfg);
+    let out = t.tick(&s, [super::touch::Finger::default(); 2], cfg, false, DT);
     let _ = out;
-    let out = t.tick(&s, [at(-0.9, 0.0), super::touch::Finger::default()], cfg);
+    let out = t.tick(&s, [at(-0.9, 0.0), super::touch::Finger::default()], cfg, false, DT);
     assert_eq!(out.sticks[0], (0.0, 0.0), "a new touch starts from centre");
 }
 
@@ -3943,9 +3943,9 @@ fn a_touch_stick_agrees_with_a_stick_about_which_way_is_up() {
     let at = |y: f32| super::touch::Finger { active: true, x: 0.0, y };
     let off = super::touch::Finger::default();
 
-    t.tick(&s, [at(0.0), off], cfg);
+    t.tick(&s, [at(0.0), off], cfg, false, DT);
     // Towards the top of the touchpad is a larger y on the bus.
-    let out = t.tick(&s, [at(0.5), off], cfg);
+    let out = t.tick(&s, [at(0.5), off], cfg, false, DT);
     assert!(out.sticks[0].1 > 0.9, "dragging up pushes the stick up: {:?}", out.sticks[0]);
 }
 
@@ -3955,7 +3955,7 @@ fn a_touch_stick_agrees_with_a_stick_about_which_way_is_up() {
 fn the_touchpad_can_drag_the_mouse() {
     let mut t = super::touch::Touch::default();
     let s = super::touch::Settings {
-        mode: super::touch::Mode::Mouse,
+        modes: [super::touch::Mode::Mouse; 2],
         sens: (1.0, 1.0),
         ..Default::default()
     };
@@ -3963,20 +3963,352 @@ fn the_touchpad_can_drag_the_mouse() {
     let at = |x: f32, y: f32| super::touch::Finger { active: true, x, y };
     let off = super::touch::Finger::default();
 
-    t.tick(&s, [at(0.0, 0.0), off], cfg);
-    let out = t.tick(&s, [at(0.1, 0.0), off], cfg);
+    t.tick(&s, [at(0.0, 0.0), off], cfg, false, DT);
+    let out = t.tick(&s, [at(0.1, 0.0), off], cfg, false, DT);
     assert!(out.mouse.x > 1.0, "dragging right moves the pointer right: {:?}", out.mouse);
     // The bus counts both the touchpad's y and the mouse's up.
-    t.tick(&s, [at(0.1, 0.0), off], cfg);
-    let out = t.tick(&s, [at(0.1, -0.2), off], cfg);
+    t.tick(&s, [at(0.1, 0.0), off], cfg, false, DT);
+    let out = t.tick(&s, [at(0.1, -0.2), off], cfg, false, DT);
     assert!(out.mouse.y < -1.0, "dragging down moves the pointer down: {:?}", out.mouse);
 
     // In grid mode the pointer stays put.
     let mut t = super::touch::Touch::default();
     let grid = super::touch::Settings::default();
-    t.tick(&grid, [at(0.0, 0.0), off], cfg);
-    let out = t.tick(&grid, [at(0.5, 0.0), off], cfg);
+    t.tick(&grid, [at(0.0, 0.0), off], cfg, false, DT);
+    let out = t.tick(&grid, [at(0.5, 0.0), off], cfg, false, DT);
     assert_eq!(out.mouse, glam::Vec2::ZERO, "grid mode is not a mouse");
+}
+
+/// `LEFT_TOUCHPAD_MODE` / `RIGHT_TOUCHPAD_MODE` set the two pads of a Steam
+/// Controller apart, and `TRACKBALL` takes the friction its ball slows by after the
+/// mode word.
+#[test]
+fn the_two_touchpads_can_be_set_apart() {
+    let c = compile(
+        "LEFT_TOUCHPAD_MODE = MOUSE\n\
+         RIGHT_TOUCHPAD_MODE = TRACKBALL 4",
+    );
+    assert!(errors(&c).is_empty(), "{:?}", errors(&c));
+    assert_eq!(
+        c.touch.modes,
+        [super::touch::Mode::Mouse, super::touch::Mode::Trackball],
+        "a mouse on the left pad and a ball on the right"
+    );
+    assert_eq!(c.touch.friction, [3.0, 4.0], "the friction rides with the pad that asked for it");
+
+    let c = compile("TOUCHPAD_MODE = TRACKBALL");
+    assert!(errors(&c).is_empty(), "{:?}", errors(&c));
+    assert_eq!(c.touch.modes, [super::touch::Mode::Trackball; 2], "an unprefixed line sets both");
+    assert_eq!(c.touch.friction, [3.0, 3.0], "and the ball slows as the modules' do");
+
+    for bad in [
+        "LEFT_TOUCHPAD_MODE = WOBBLE",
+        "RIGHT_TOUCHPAD_MODE = TRACKBALL 99",
+        "TOUCHPAD_MODE = TRACKBALL -1",
+        "TOUCHPAD_MODE = MOUSE 4",
+    ] {
+        let c = compile(bad);
+        assert!(!errors(&c).is_empty(), "{bad} should be refused");
+    }
+}
+
+/// A pad's haptics settings are four numbers with names of their own, the last three
+/// optional: a line with one starts from the template, and a number out of its range
+/// is refused.
+#[test]
+fn a_pads_haptics_line_names_its_numbers() {
+    let c = compile(
+        "LEFT_TOUCHPAD_HAPTICS_PRESS = 80 12 30 -40\n\
+         RIGHT_TOUCHPAD_HAPTICS_TRACK = 50",
+    );
+    assert!(errors(&c).is_empty(), "{:?}", errors(&c));
+    let p = c.touch.press_haptics[0];
+    assert!(
+        (p.strength - 0.8).abs() < 1e-6
+            && (p.density - 12.0).abs() < 1e-6
+            && (p.soft - 0.3).abs() < 1e-6
+            && (p.curve + 0.4).abs() < 1e-6,
+        "strength, ticks, smoothness, curve: {p:?}"
+    );
+    let t = c.touch.track_haptics[1];
+    assert!((t.strength - 0.5).abs() < 1e-6, "{t:?}");
+    assert_eq!(t.density, 20.0, "the rest take the template values");
+    assert_eq!(t.curve, 0.0);
+    assert_eq!(
+        c.touch.track_haptics[0].strength, 0.0,
+        "the pad no line named is off, and a pad's ticks go to that pad"
+    );
+
+    for bad in [
+        "LEFT_TOUCHPAD_HAPTICS_PRESS = 150",
+        "RIGHT_TOUCHPAD_HAPTICS_TRACK = 60 3",
+        "TOUCHPAD_HAPTICS_PRESS = 60 8 0 200",
+    ] {
+        let c = compile(bad);
+        assert!(!errors(&c).is_empty(), "{bad} should be refused");
+    }
+}
+
+/// `TOUCHPAD_MODE = TRACKBALL` drags the pointer as a mouse does and a flick keeps
+/// it rolling after the finger lifts, slowed by the friction the line names: the
+/// Area Mapper's ball, on a pad of one's own.
+#[test]
+fn a_trackball_keeps_rolling_after_the_finger_lifts() {
+    let cfg = super::analog::StickCfg::default();
+    let at = |x: f32| super::touch::Finger { active: true, x, y: 0.0 };
+    let off = super::touch::Finger::default();
+
+    // The whole gesture at one friction: a sweep across the pad and the lift, then
+    // how far the pointer goes on its own.
+    let roll_after_lift = |friction: f32| -> f32 {
+        let mut t = super::touch::Touch::default();
+        let s = super::touch::Settings {
+            modes: [super::touch::Mode::Trackball; 2],
+            friction: [friction, friction],
+            ..Default::default()
+        };
+        t.tick(&s, [at(-0.6), off], cfg, false, DT);
+        for k in 0..20 {
+            // 0.02 of the pad's span a tick is 2 pad widths a second: a flick.
+            t.tick(&s, [at(-0.6 + 0.02 * (k + 1) as f32), off], cfg, false, DT);
+        }
+        (0..400).map(|_| t.tick(&s, [off, off], cfg, false, DT).mouse.x).sum()
+    };
+    let sweeps = {
+        let mut t = super::touch::Touch::default();
+        let s = super::touch::Settings {
+            modes: [super::touch::Mode::Trackball; 2],
+            ..Default::default()
+        };
+        t.tick(&s, [at(-0.6), off], cfg, false, DT);
+        t.tick(&s, [at(-0.4), off], cfg, false, DT).mouse.x
+    };
+    assert!(sweeps > 1.0, "a trackball drags the pointer while the finger is down: {sweeps}");
+
+    let loose = roll_after_lift(0.5);
+    let tight = roll_after_lift(20.0);
+    assert!(loose > 0.0, "the flick lets a ball go: {loose}");
+    assert!(tight < loose, "more friction stops it sooner: {tight} vs {loose}");
+
+    // A finger that had stopped before lifting lets nothing go: aiming, not flicking.
+    let mut t = super::touch::Touch::default();
+    let s = super::touch::Settings {
+        modes: [super::touch::Mode::Trackball; 2],
+        ..Default::default()
+    };
+    t.tick(&s, [at(0.0), off], cfg, false, DT);
+    for _ in 0..10 {
+        t.tick(&s, [at(0.0), off], cfg, false, DT);
+    }
+    for _ in 0..50 {
+        assert_eq!(
+            t.tick(&s, [off, off], cfg, false, DT).mouse,
+            glam::Vec2::ZERO,
+            "a stopped finger rolls nothing"
+        );
+    }
+}
+
+/// `TOUCHPAD_HAPTICS_PRESS` ticks the pad once per step of its press, in both
+/// directions, and the curve decides which end of the press is the loud one.
+#[test]
+fn a_press_ticks_the_pad_once_per_step() {
+    let setting = |strength: f32, steps: f32, curve: f32| super::touch::Settings {
+        press_haptics: [
+            super::touch::PadHaptics { strength, density: steps, soft: 0.0, curve },
+            Default::default(),
+        ],
+        ..Default::default()
+    };
+    let s = setting(1.0, 4.0, 0.0);
+    let mut t = super::touch::Touch::default();
+
+    // Pressing in: the step it landed in is not one the user made, and every step
+    // past it ticks once.
+    let mut up = Vec::new();
+    for k in 0..=8 {
+        let d = k as f32 / 8.0;
+        if t.press_tick(&s, 0, d, true).is_some() {
+            up.push(d);
+        }
+    }
+    assert_eq!(up, vec![0.25, 0.5, 0.75], "four steps across the press, one tick each: {up:?}");
+    // Easing off ticks too, on the way back down, and once per step at most.
+    assert!(t.press_tick(&s, 0, 0.5, true).is_some(), "a step down is a tick");
+    assert!(t.press_tick(&s, 0, 0.6, true).is_none(), "the step it came back to ticks once");
+    assert!(t.press_tick(&s, 0, 0.25, true).is_some(), "and the next step down ticks again");
+    // A touch that starts with the pad clicked: its first step is not a press.
+    t.press_tick(&s, 0, 0.0, false);
+    assert!(t.press_tick(&s, 0, 0.1, true).is_none(), "the step it lands in is not a tick");
+
+    // The curve: positive the deeper press is louder, negative the ramp in reverse.
+    let mut t = super::touch::Touch::default();
+    let s = setting(1.0, 4.0, 0.6);
+    t.press_tick(&s, 0, 0.05, true);
+    let early = t.press_tick(&s, 0, 0.3, true).map(|(v, _)| v).unwrap_or(0.0);
+    let late = t.press_tick(&s, 0, 0.95, true).map(|(v, _)| v).unwrap_or(0.0);
+    assert!(late > early, "positive lifts the far end: {early} then {late}");
+    let mut t = super::touch::Touch::default();
+    let s = setting(1.0, 4.0, -0.6);
+    t.press_tick(&s, 0, 0.05, true);
+    let early = t.press_tick(&s, 0, 0.3, true).map(|(v, _)| v).unwrap_or(0.0);
+    let late = t.press_tick(&s, 0, 0.95, true).map(|(v, _)| v).unwrap_or(0.0);
+    assert!(early > late, "a negative curve runs the ramp in reverse: {early} then {late}");
+
+    // Off is off: strength 0 plays nothing at all.
+    let s = setting(0.0, 4.0, 0.0);
+    let mut t = super::touch::Touch::default();
+    assert!(t.press_tick(&s, 0, 0.5, true).is_none(), "strength 0 turns it off");
+}
+
+/// `TOUCHPAD_HAPTICS_TRACK` ticks the pad as the finger travels — a slice of a pad
+/// width per tick, counted from where the finger landed, on that pad's actuator and
+/// nobody else's.
+#[test]
+fn a_travelling_finger_ticks_the_pad_it_travels_on() {
+    let cfg = super::analog::StickCfg::default();
+    let at = |x: f32| super::touch::Finger { active: true, x, y: 0.0 };
+    let off = super::touch::Finger::default();
+    let s = super::touch::Settings {
+        modes: [super::touch::Mode::GridAndStick; 2],
+        track_haptics: [
+            super::touch::PadHaptics { strength: 1.0, density: 4.0, soft: 0.0, curve: 0.0 },
+            Default::default(),
+        ],
+        ..Default::default()
+    };
+    let mut t = super::touch::Touch::default();
+
+    // A finger lands, then crosses half the pad: at 4 ticks a pad width that is two
+    // ticks, none of them for the tick it landed on.
+    let mut ticks = Vec::new();
+    let out = t.tick(&s, [at(-0.5), off], cfg, false, DT);
+    assert!(out.ticks[0].is_empty(), "landing is not travelling");
+    for k in 1..=100 {
+        let out = t.tick(&s, [at(-0.5 + k as f32 * 0.01), off], cfg, false, DT);
+        ticks.extend(out.ticks[0].iter().map(|(v, _)| *v));
+        assert!(out.ticks[1].is_empty(), "the right pad was never asked to tick");
+    }
+    assert_eq!(ticks.len(), 2, "a quarter of the pad per tick, half the pad travelled: {ticks:?}");
+
+    // The curve runs from where the finger landed to a pad width away, and a
+    // negative one runs it in reverse.
+    let s = super::touch::Settings {
+        track_haptics: [
+            super::touch::PadHaptics { strength: 1.0, density: 20.0, soft: 0.0, curve: 0.6 },
+            Default::default(),
+        ],
+        ..Default::default()
+    };
+    let mut t = super::touch::Touch::default();
+    t.tick(&s, [at(-1.0), off], cfg, false, DT);
+    let mut loud = Vec::new();
+    for k in 1..=200 {
+        let out = t.tick(&s, [at(-1.0 + k as f32 * 0.01), off], cfg, false, DT);
+        loud.extend(out.ticks[0].iter().map(|(v, _)| *v));
+    }
+    assert!(loud.len() >= 2, "a pad width at 20 ticks a width: {loud:?}");
+    assert!(
+        loud.last() > loud.first(),
+        "the further it goes, the louder, on a positive curve: {loud:?}"
+    );
+    let s = super::touch::Settings {
+        track_haptics: [
+            super::touch::PadHaptics { strength: 1.0, density: 20.0, soft: 0.0, curve: -0.6 },
+            Default::default(),
+        ],
+        ..Default::default()
+    };
+    let mut t = super::touch::Touch::default();
+    t.tick(&s, [at(-1.0), off], cfg, false, DT);
+    let mut quiet = Vec::new();
+    for k in 1..=200 {
+        let out = t.tick(&s, [at(-1.0 + k as f32 * 0.01), off], cfg, false, DT);
+        quiet.extend(out.ticks[0].iter().map(|(v, _)| *v));
+    }
+    assert!(
+        quiet.last() < quiet.first(),
+        "a negative curve flips which end is loud: {quiet:?}"
+    );
+}
+
+/// A pad's haptics go to that pad's own actuator: what `LEFT_` names plays on the
+/// left trackpad's pin and never on the right's, and the other way round — on the
+/// inject layer the Area Mapper's and Touch Zones' ticks already use, so the game's
+/// own trackpad feedback keeps playing beside them.
+#[test]
+fn a_pads_haptics_play_on_that_pads_own_actuator() {
+    let _guard = alone();
+    let uid = 7302;
+    let mut snap = jsm_snap(
+        uid,
+        "LEFT_TOUCHPAD_MODE = MOUSE\n\
+         RIGHT_TOUCHPAD_MODE = MOUSE\n\
+         LEFT_TOUCHPAD_HAPTICS_TRACK = 100 4\n\
+         LEFT_TOUCHPAD_HAPTICS_PRESS = 100 4\n\
+         RIGHT_TOUCHPAD_HAPTICS_TRACK = 100 4",
+        false,
+    );
+    snap.params.insert("_automap_device_id".into(), serde_json::json!(PAD));
+    snap.params.insert("_upstream_device_ids".into(), serde_json::json!([PAD]));
+    let inj = format!("{}{PAD}", crate::eval::feedback::FEEDBACK_INJECT);
+
+    // A finger sweeping half of one pad's width: at 4 ticks a width, two ticks.
+    let sweep = |side: usize, state: &mut HashMap<usize, NodeState>| -> [usize; 2] {
+        let (l, r) = if side == 0 { ("touch1", "touch2") } else { ("touch2", "touch1") };
+        let mut rises = [0usize; 2];
+        let mut was = [false; 2];
+        for k in 0..50 {
+            let mut dev: BusMap = BusMap::default();
+            dev.insert((PAD.to_string(), format!("{l}_active")), Signal::Bool(true));
+            dev.insert((PAD.to_string(), format!("{l}_x")), Signal::Float(-1.0 + k as f32 * 0.02));
+            dev.insert((PAD.to_string(), format!("{r}_active")), Signal::Bool(false));
+            // A Steam Controller: two pads, each a pointer of its own.
+            dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+            let mut collector: BusMap = BusMap::default();
+            super::eval::jsm_publish(&snap, uid, &dev, &mut collector, state, 0.010);
+            for (i, pin) in ["tp_l_click", "tp_r_click"].iter().enumerate() {
+                let up = collector.contains_key(&(inj.clone(), pin.to_string()));
+                if up && !was[i] {
+                    rises[i] += 1;
+                }
+                was[i] = up;
+            }
+        }
+        rises
+    };
+
+    let mut state: HashMap<usize, NodeState> = HashMap::new();
+    let rises = sweep(0, &mut state);
+    assert!(rises[0] >= 1, "the left pad's ticks play on its own actuator: {rises:?}");
+    assert_eq!(rises[1], 0, "the right pad hears nothing: {rises:?}");
+
+    let rises = sweep(1, &mut state);
+    assert_eq!(rises[0], 0, "and the left keeps quiet while the right travels: {rises:?}");
+    assert!(rises[1] >= 1, "the right pad's ticks play on its own actuator: {rises:?}");
+
+    // Its press on the same pad: the depth going through its steps ticks that pad.
+    let mut state: HashMap<usize, NodeState> = HashMap::new();
+    let mut rises = [0usize; 2];
+    let mut was = [false; 2];
+    for k in 0..50 {
+        let mut dev: BusMap = BusMap::default();
+        dev.insert((PAD.to_string(), "touch1_active".to_string()), Signal::Bool(true));
+        dev.insert((PAD.to_string(), "touch1_x".to_string()), Signal::Float(0.0));
+        dev.insert((PAD.to_string(), "touch1_pressure".to_string()), Signal::Float(k as f32 / 50.0));
+        dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+        let mut collector: BusMap = BusMap::default();
+        super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
+        for (i, pin) in ["tp_l_click", "tp_r_click"].iter().enumerate() {
+            let up = collector.contains_key(&(inj.clone(), pin.to_string()));
+            if up && !was[i] {
+                rises[i] += 1;
+            }
+            was[i] = up;
+        }
+    }
+    assert!(rises[0] >= 2, "the press ticks per step, on the left pad: {rises:?}");
+    assert_eq!(rises[1], 0, "the right pad hears no press of the left: {rises:?}");
 }
 
 /// The touchpad is a dual-stage trigger: a finger is the soft pull, a click the
@@ -4045,7 +4377,7 @@ fn every_motion_and_touch_setting_is_read() {
     assert!((c.settings.motion.inner_dz - 0.1).abs() < 1e-6, "18 of 180 degrees");
     assert!((c.settings.motion.outer_dz - 0.5).abs() < 1e-6, "90 of 180 degrees");
     assert!(c.settings.motion.invert_x && !c.settings.motion.invert_y);
-    assert_eq!(c.touch.mode, super::touch::Mode::Mouse);
+    assert_eq!(c.touch.modes, [super::touch::Mode::Mouse; 2], "the unprefixed line sets both pads");
     assert_eq!(c.touch.grid, (5, 5));
     assert_eq!(c.touch.sens, (2.0, 3.0));
     assert_eq!(c.settings.touchpad_dual_stage, super::analog::TriggerMode::MaySkip);
@@ -4313,7 +4645,7 @@ fn a_finger_on_a_grid_line_belongs_to_the_cell_before_it() {
     let cfg = super::analog::StickCfg::default();
     let at = |x: f32| super::touch::Finger { active: true, x, y: 0.0 };
 
-    let out = t.tick(&s, [at(0.0), super::touch::Finger::default()], cfg);
+    let out = t.tick(&s, [at(0.0), super::touch::Finger::default()], cfg, false, DT);
     assert_eq!(
         out.cells[0],
         Some(1),
@@ -7191,6 +7523,62 @@ fn a_trigger_effect_gets_a_named_fader_per_number() {
     assert!(knobs("LEFT_TRIGGER_EFFECT = OFF").is_empty());
     // A number the line hasn't got yet gets no fader; the ones it has still do.
     assert_eq!(knobs("LEFT_TRIGGER_EFFECT = AUTOMATIC 1 5").len(), 2);
+}
+
+/// A pad haptics setting gets a fader per number too, each named for what it does and
+/// held to its own range — and a line that left a number out fills it from the
+/// setting's template the moment that fader is touched.
+#[test]
+fn a_pads_haptics_setting_gets_a_named_fader_per_number() {
+    use super::knobs::{key_setting, knobs, set_knob_part};
+    let text = "LEFT_TOUCHPAD_HAPTICS_PRESS = 80 12 30 -40 # press ticks";
+    let k = knobs(text);
+    let labels: Vec<String> = k.iter().map(|k| k.label()).collect();
+    assert_eq!(
+        labels,
+        ["strength (L PRESS)", "tick density (L PRESS)", "smoothness (L PRESS)", "curve (L PRESS)"]
+    );
+    assert_eq!(k.iter().map(|k| k.value).collect::<Vec<_>>(), [80.0, 12.0, 30.0, -40.0]);
+    assert_eq!((k[0].lo, k[0].hi), (0.0, 100.0), "strength in per cent");
+    assert_eq!((k[1].lo, k[1].hi), (2.0, 32.0), "a press's ticks are steps across the press");
+    assert_eq!((k[3].lo, k[3].hi), (-100.0, 100.0), "the curve is signed");
+    let keys: Vec<String> = k.iter().map(|k| k.key()).collect();
+    assert_eq!(keys.iter().collect::<std::collections::HashSet<_>>().len(), 4, "{keys:?}");
+    assert!(keys.iter().all(|key| key_setting(key) == "LEFT_TOUCHPAD_HAPTICS_PRESS"), "{keys:?}");
+    assert_eq!(
+        set_knob_part(text, 0, k[2].part, 50.0, true),
+        "LEFT_TOUCHPAD_HAPTICS_PRESS = 80 12 50 -40 # press ticks",
+        "a fader moves its own number, and its only one"
+    );
+
+    // The tracking setting's ticks are the modules' per-width density, and a line
+    // naming no pad says so on its faders.
+    let t = knobs("TOUCHPAD_HAPTICS_TRACK = 60");
+    assert_eq!(t[1].label(), "tick density (LR TRACK)");
+    assert_eq!((t[1].lo, t[1].hi), (4.0, 50.0), "the Area Mapper's tick-density range");
+    assert_eq!(t[1].value, 20.0, "a number the line left out reads as the template");
+    assert_eq!(t.len(), 4, "all four faders show, so every one can be reached");
+    assert_eq!(
+        set_knob_part("TOUCHPAD_HAPTICS_TRACK = 60", 0, t[3].part, -30.0, true),
+        "TOUCHPAD_HAPTICS_TRACK = 60 20 0 -30",
+        "touching one writes the line in full, from the template"
+    );
+    // A mode line, which takes no numbers of its own, gets no faders.
+    assert!(knobs("LEFT_TOUCHPAD_MODE = MOUSE").is_empty());
+    // A ball's friction is a fader too, once the line names the ball.
+    let b = knobs("LEFT_TOUCHPAD_MODE = TRACKBALL 6");
+    assert_eq!(b[0].label(), "friction (L BALL)");
+    assert_eq!((b[0].lo, b[0].hi), (0.5, 20.0), "the modules' own friction range");
+    assert_eq!(b[0].value, 6.0);
+    assert_eq!(
+        knobs("LEFT_TOUCHPAD_MODE = TRACKBALL")[0].value, 3.0,
+        "a friction the line left out reads as the ball's default"
+    );
+    assert_eq!(
+        set_knob_part("LEFT_TOUCHPAD_MODE = TRACKBALL", 0, b[0].part, 1.5, false),
+        "LEFT_TOUCHPAD_MODE = TRACKBALL 1.5",
+        "and the fader writes it after the mode word"
+    );
 }
 
 /// Stepping a trigger effect's mode with Select gives the line exactly the new

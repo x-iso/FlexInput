@@ -84,7 +84,10 @@ pub(crate) const SETTINGS: &[&str] = &[
     "LEFT_STICK_UNPOWER", "RIGHT_STICK_UNPOWER", "LEFT_STICK_VIRTUAL_SCALE",
     "RIGHT_STICK_VIRTUAL_SCALE", "WIND_STICK_RANGE", "WIND_STICK_POWER",
     "UNWIND_RATE", "ANGLE_TO_AXIS_DEADZONE_INNER", "ANGLE_TO_AXIS_DEADZONE_OUTER",
-    "TOUCHPAD_MODE", "GRID_SIZE", "TOUCHPAD_SENS",
+    "TOUCHPAD_MODE", "LEFT_TOUCHPAD_MODE", "RIGHT_TOUCHPAD_MODE",
+    "TOUCHPAD_HAPTICS_PRESS", "LEFT_TOUCHPAD_HAPTICS_PRESS", "RIGHT_TOUCHPAD_HAPTICS_PRESS",
+    "TOUCHPAD_HAPTICS_TRACK", "LEFT_TOUCHPAD_HAPTICS_TRACK", "RIGHT_TOUCHPAD_HAPTICS_TRACK",
+    "GRID_SIZE", "TOUCHPAD_SENS",
     "TOUCHPAD_DUAL_STAGE_MODE", "TOUCH_STICK_MODE", "TOUCH_STICK_RADIUS",
     "TOUCH_DEADZONE_INNER", "TOUCH_RING_MODE", "TOUCH_STICK_AXIS",
     "MOTION_STICK_MODE", "MOTION_RING_MODE", "MOTION_DEADZONE_INNER",
@@ -509,8 +512,8 @@ pub(crate) const VALUE_WORDS: &[&str] = &[
     "FOUR", "EIGHT",
     // How the pad is held.
     "FORWARD", "LEFT", "RIGHT", "BACKWARD", "JOYCON_SIDEWAYS",
-    // The touchpad.
-    "GRID_AND_STICK", "PS_TOUCHPAD",
+    // The touchpad. `TRACKBALL` wants a friction after it, which the cycle fills in.
+    "GRID_AND_STICK", "PS_TOUCHPAD", "TRACKBALL",
     // The custom-curve fork's acceleration curves.
     "LINEAR", "NATURAL", "POWER", "QUADRATIC", "SIGMOID", "JUMP",
     // Adaptive trigger effects.
@@ -891,6 +894,25 @@ mod catalogue_tests {
         // Back from the first wraps to the last; from a slot, back starts there.
         assert_eq!(cycle_value(&one, cur, -1).unwrap(), "GYRO_SPACE = ORIENT");
         assert_eq!(cycle_value(text, cur, -1).unwrap(), "GYRO_SPACE = ORIENT");
+    }
+
+    /// The touchpad's modes cycle in the order the parser names them, and the ball
+    /// is a mode that needs no number to be a line: its friction has a default.
+    #[test]
+    fn the_touchpad_modes_cycle_in_the_parsers_order() {
+        let t = "TOUCHPAD_MODE = ?";
+        let cur = cursor_on_value(t);
+        let want = ["GRID_AND_STICK", "MOUSE", "PS_TOUCHPAD", "MIDI", "TRACKBALL"];
+        assert_eq!(value_options(t, cur), want);
+        assert_eq!(cycle_value(t, cur, 1).unwrap(), "TOUCHPAD_MODE = GRID_AND_STICK");
+        assert_eq!(cycle_value("TOUCHPAD_MODE = MOUSE", cur, 1).unwrap(), "TOUCHPAD_MODE = PS_TOUCHPAD");
+        assert_eq!(cycle_value("TOUCHPAD_MODE = TRACKBALL", cur, 1).unwrap(), "TOUCHPAD_MODE = GRID_AND_STICK");
+        // A pad named on its own cycles the same words.
+        let l = "LEFT_TOUCHPAD_MODE = ?";
+        assert_eq!(value_options(l, cursor_on_value(l)), want);
+        // The haptics settings take numbers, so Select has no words to offer there.
+        let h = "LEFT_TOUCHPAD_HAPTICS_PRESS = ?";
+        assert!(value_options(h, cursor_on_value(h)).is_empty());
     }
 
     #[test]

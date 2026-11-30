@@ -86,7 +86,8 @@ pub use trackball::{
     TRACKBALL_TICK_DENSITY_MAX, TRACKBALL_TICK_DENSITY_MIN,
 };
 pub(crate) use trackball::{
-    flick_follow, motion_travel, pad_motion, trackball_let_go, trackball_roll, trackball_tick, BALL_SLOTS, FLICK_SLOTS,
+    flick_follow, motion_travel, pad_motion, trackball_let_go, trackball_roll, trackball_tick,
+    BALL_SLOTS, FLICK_SLOTS, MOTION_PER_WIDTH_S,
 };
 // `shared` carries `pin_is_analog_input`, which the UI reads through
 // `flexinput_engine::eval::` — so this glob stays public.
