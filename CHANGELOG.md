@@ -18,7 +18,10 @@ All notable changes to FlexInput are documented here. This project adheres to
   `LEFT_/RIGHT_TOUCHPAD_HAPTICS_PRESS` tick a pad once per step of its press, pressing
   in and easing off, and `LEFT_/RIGHT_TOUCHPAD_HAPTICS_TRACK` tick as the finger
   travels, from where it landed to a pad width away, a flicked ball keeping on ticking
-  as it rolls. Each takes four named numbers — strength, tick density, smoothness and
+  as it rolls. The pace is the finger's: a travel tick enters only when the pad has
+  nothing else waiting, so a sweep faster than the pad can thump drops the extra ticks
+  rather than banking them up to gallop out later, as the Area Mapper's do. Each takes
+  four named numbers — strength, tick density, smoothness and
   a signed curve, where a negative one runs the low-to-high ramp in reverse — and the
   template values a short line starts from; the Tune panel shows a fader per number,
   labelled `curve (L PRESS)` and the like, as the adaptive trigger's effects do. The

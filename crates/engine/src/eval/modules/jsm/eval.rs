@@ -30,8 +30,8 @@ use super::parse::Compiled;
 // The pad haptics the other modules already share: the tick queue, which pad of a
 // Combiner owns a bump, and the one call that publishes a click and its tone.
 use super::super::area_mapper::{
-    area_haptic_pad, area_haptic_pulses, haptic_min_secs, haptic_pads, play_haptic_bump,
-    HAPTIC_BUMP, HAPTIC_PULSE_SLOTS,
+    area_haptic_pad, area_haptic_pulses, haptic_min_secs, haptic_pads, haptic_queue_empty,
+    play_haptic_bump, HAPTIC_BUMP, HAPTIC_PULSE_SLOTS,
 };
 
 /// The bus carries a rotation rate as a fraction of this many degrees per second
@@ -803,11 +803,12 @@ pub(crate) fn jsm_publish(
         // that touchpad, else the pad the config sends back to, else its own.
         let fallback = if dest_dev.is_empty() { dev_id } else { dest_dev };
         for side in 0..2 {
+            if !(res.touch.press_haptics[side].on() || res.touch.track_haptics[side].on()) {
+                continue;
+            }
             let input = ["touch1", "touch2"][side];
             let pad = area_haptic_pad(&pads, input, dev_sigs).map_or(0.0, |i| i as f32 + 1.0);
-            let mut new: Vec<[f32; HAPTIC_BUMP]> = touch_out.ticks[side].iter()
-                .map(|(s, soft)| [*s, pad, 0.0, 0.0, *soft])
-                .collect();
+            let mut new: Vec<[f32; HAPTIC_BUMP]> = Vec::new();
             let depth = upstream
                 .get(automap::TOUCH_PRESSURE_PINS[side])
                 .map_or(0.0, |s| s.as_float());
@@ -816,13 +817,23 @@ pub(crate) fn jsm_publish(
             {
                 new.push([s, pad, 0.0, 0.0, soft]);
             }
-            if new.is_empty() {
-                continue;
-            }
             let block = &mut st.haptic_pulses[side];
             if block.len() < HAPTIC_PULSE_SLOTS {
                 block.resize(HAPTIC_PULSE_SLOTS, 0.0);
             }
+            // The travel tick joins only when nothing is waiting, as the Area
+            // Mapper's motion tick does: the pace is the finger's, and a sweep
+            // faster than the pad can thump drops the extra ticks instead of banking
+            // them up to play back as a gallop once the finger slows down.
+            if let Some((s, soft)) = touch_out.ticks[side]
+                .first().copied()
+                .filter(|_| new.is_empty() && haptic_queue_empty(block))
+            {
+                new.push([s, pad, 0.0, 0.0, soft]);
+            }
+            // The pulse machine runs every tick, with nothing new in hand as often as
+            // not: it is what carries a bump up and back down and lets the next one
+            // out, so skipping a tick would freeze the pin where it last stood.
             if let Some(bump) = area_haptic_pulses(&new, block, haptic_min_secs(), dt) {
                 play_haptic_bump(collector_sigs, &pads, fallback, input, bump);
             }

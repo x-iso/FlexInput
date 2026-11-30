@@ -4309,6 +4309,45 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
     }
     assert!(rises[0] >= 2, "the press ticks per step, on the left pad: {rises:?}");
     assert_eq!(rises[1], 0, "the right pad hears no press of the left: {rises:?}");
+
+    // A sweep faster than the pad can thump drops the extra ticks rather than banking
+    // them up: the pace is the finger's, and when the finger stops the pad stops,
+    // instead of playing a galloping tail.
+    let mut state: HashMap<usize, NodeState> = HashMap::new();
+    let mut rises = 0;
+    let mut was = false;
+    for k in 0..20 {
+        let mut dev: BusMap = BusMap::default();
+        dev.insert((PAD.to_string(), "touch1_active".to_string()), Signal::Bool(true));
+        dev.insert((PAD.to_string(), "touch1_x".to_string()), Signal::Float(-1.0 + k as f32));
+        dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+        let mut collector: BusMap = BusMap::default();
+        super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
+        let up = collector.contains_key(&(inj.clone(), "tp_l_click".to_string()));
+        if up && !was {
+            rises += 1;
+        }
+        was = up;
+    }
+    assert!(rises >= 3, "a fast sweep earns ticks as fast as the pad can play them: {rises}");
+    let mut tail = 0;
+    for k in 20..60 {
+        // The finger holds still, then lifts: nothing more is travelled.
+        let mut dev: BusMap = BusMap::default();
+        if k < 50 {
+            dev.insert((PAD.to_string(), "touch1_active".to_string()), Signal::Bool(true));
+            dev.insert((PAD.to_string(), "touch1_x".to_string()), Signal::Float(1.0));
+        }
+        dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+        let mut collector: BusMap = BusMap::default();
+        super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
+        let up = collector.contains_key(&(inj.clone(), "tp_l_click".to_string()));
+        if up && !was {
+            tail += 1;
+        }
+        was = up;
+    }
+    assert!(tail <= 1, "no banked-up ticks play after the finger stops: {tail}");
 }
 
 /// The touchpad is a dual-stage trigger: a finger is the soft pull, a click the
