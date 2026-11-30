@@ -259,10 +259,10 @@ app/bind_window.rs      → Bind-to-process picker window
 app/chrome.rs           → Custom title bar rendering
 app/devices_pool.rs     → SharedDevicePool reconciliation
 app/graph.rs            → build_processing_graph(), apply_display_state()
-app/hidhide_ui.rs       → HidHide configuration window
+app/hidhide_ui.rs       → HidHide configuration window (whitelist editor)
 app/nav/*.rs              → Navigation panel components (config, curves, fields, etc.)
 app/persistence.rs        → Workspace save/load
-app/settings_window.rs    → Settings dialog
+app/settings_window.rs    → Settings dialog; the HidHide reconcile (what to hide, and for how long)
 app/subpatch.rs           → Sub-patch editor window management
 app/threads.rs            → spawn_io_thread(), spawn_processing_thread() wrappers
 canvas/mod.rs         → Canvas struct + operations (~3200 lines)
@@ -275,6 +275,7 @@ overlay.rs            → Info overlay viewport management
 menu_overlay.rs       → Virtual menu overlay viewport
 config_overlay.rs     → Config overlay (M3) viewport
 gamepad_nav.rs        → Game controller UI navigation (~800 lines)
+hidhide_toggle.rs     → Per-device HidHide eye button (the manual hide override)
 guide_watcher.rs      → Guide button monitoring thread
 process_list.rs       → Foreground detection, HWND management
 device_ops.rs         → Background device lifecycle worker
@@ -289,9 +290,13 @@ widgets/mod.rs        → Reusable UI widgets
 lib.rs              → DeviceBackend trait, init_backends()
 gilrs_backend.rs    → gilrs gamepad polling implementation
 sdl_backend.rs      → SDL3 motion sensor access
+steam_controller.rs → Steam Controller (2026) read off its own HID reports, per-slot reader + keeper
+steam_haptics.rs    → Its grip/trackpad motors, lizard mode, IMU setting
+own_thread.rs       → A backend whose calls can block, on a thread of its own
 midi.rs             → MIDI input/output handling
 layouts.rs          → Pin definitions per controller kind (~500 lines)
-hidhide.rs          → HidHide client wrapper
+hidhide.rs          → HidHide client wrapper; which nodes a pad is hidden by
+linux_hide.rs       → The same masking on Linux (pkexec, private nodes)
 identification.rs   → Device identification and matching
 gyro.rs             → Gyroscope data processing
 gamepad.rs          → Gamepad-specific utilities

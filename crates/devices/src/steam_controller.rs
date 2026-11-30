@@ -76,6 +76,17 @@ const STALL_REOPEN: Duration = Duration::from_secs(2);
 /// A slot with no pad on it is opened again this often: a handle opened before
 /// HidHide cloaked the dongle would never see a pad arrive.
 const IDLE_REOPEN: Duration = Duration::from_secs(5);
+/// How long a slot is chased after its handle dies. Hiding a Steam Controller is
+/// a SET of nodes (a puck's pad slots and the pad's own collections) and FlexInput
+/// replugs them in software the first time it hides the pad — a devnode disable and
+/// re-enable (`replug_devnode`) — which closes every handle on it. The node is back
+/// inside a second; giving the slot up on the spot takes the pad out of
+/// FlexInput's list for the whole 2 s discovery poll as well, and a pad missing
+/// from that list is what put it into a hide/unhide/replug cycle in front of the
+/// user. Past this the pad is treated as unplugged, as before.
+const GONE_RETRY: Duration = Duration::from_millis(1500);
+/// And how often the dead node is opened again inside that window.
+const GONE_POLL: Duration = Duration::from_millis(150);
 /// More than any poll gap should see.
 const MAX_SAMPLES: usize = 256;
 
@@ -597,11 +608,25 @@ fn open_path(path: &str) -> Option<HidDevice> {
 }
 
 /// The slot's reader: reads, and nothing else, until the slot is gone.
+///
+/// A handle that dies, or a node that will not open, is chased for [`GONE_RETRY`]
+/// with the pad marked away: the software replug of a pad FlexInput has just hidden
+/// closes every handle on it for a second, and the slot that survives it keeps its
+/// tracking and its threads.
 fn read(slot: Arc<Slot>) {
     let mut buf = [0u8; 64];
     // Opened again for silence since the last report.
     let mut reopened = false;
-    'open: while let Some(dev) = open_path(&slot.path) {
+    // When the handle last died, while the node is being opened again.
+    let mut gone: Option<Instant> = None;
+    'open: while !slot.ended.load(Ordering::Relaxed) {
+        let Some(dev) = open_path(&slot.path) else {
+            if !chase_gone(&slot, &mut gone) {
+                break 'open;
+            }
+            continue 'open;
+        };
+        gone = None;
         slot.opened.fetch_add(1, Ordering::Relaxed);
         let opened = Instant::now();
         let mut last = opened;
@@ -632,12 +657,35 @@ fn read(slot: Arc<Slot>) {
                     reopened = false;
                     slot.take(&buf[..n]);
                 }
-                Err(_) => break 'open,
+                // The handle died: the node is disabled (the software replug's
+                // disable) or gone. The pad goes away now, and the node is opened
+                // again for as long as the slot is chased.
+                Err(_) => {
+                    slot.lock().connected = false;
+                    continue 'open;
+                }
             }
         }
     }
     slot.lock().connected = false;
     slot.ended.store(true, Ordering::Relaxed);
+}
+
+/// A node that will not open: mark the pad away, and keep trying for
+/// [`GONE_RETRY`]; false when that runs out and the slot is given up on, which is
+/// what an unplug looks like.
+fn chase_gone(slot: &Arc<Slot>, gone: &mut Option<Instant>) -> bool {
+    let now = Instant::now();
+    match gone {
+        None => {
+            slot.lock().connected = false;
+            *gone = Some(now);
+        }
+        Some(since) if now.duration_since(*since) >= GONE_RETRY => return false,
+        Some(_) => {}
+    }
+    std::thread::sleep(GONE_POLL);
+    true
 }
 
 /// The slot's keeper: while a pad is on it, lizard mode off every

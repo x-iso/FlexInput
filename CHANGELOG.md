@@ -79,6 +79,25 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Fixed
 
+- **A Steam Controller on its puck no longer appears and disappears all session.** FlexInput
+  replugs a controller in software the first time it hides it, so that Steam — which opens a
+  puck the moment it can see one — lets go of the pad it already had open. The replug takes
+  the pad out of enumeration for a second, and a Steam Controller is the one pad hidden as a
+  SET of nodes, a puck's pad slots and the pad's own collections, one of which is the node
+  FlexInput reads it through. The list of what to hide was rebuilt from the pads connected
+  right now, so in that gap it came out empty and the hide was cleared: the pad open to Steam
+  again, and its return then a hide for the first time again. Replug, gap, unhide, return,
+  replug — the pad cycling every couple of seconds, with nothing to stop it but showing the
+  pad by hand (the eye on its card). Three things close the loop: the mask now rides out a gap
+  of a few seconds, so a pad that comes back was never unhidden in the middle of its own
+  replug; the helper replugs an id once per HIDE and not once per apply, remembering the ids it
+  has already cycled; and a Steam Controller's slot, when the disable kills its handle, is
+  chased with reopens for a second and a half instead of ending, so the pad is off the list for
+  less time. A pad that stays gone past the few seconds is unhidden, as before. This bit the
+  pads of anyone whose settings file still pins "Keep hiding through disconnects" off: it
+  shipped off by default and the file keeps the value you were given, while new installs get
+  it on, and with it on the mask never dropped in the first place.
+
 - **Area Mapper: turning the ticks up from off, and the one press mode on.** A row that grows
   when a switch turns it on took its room from the frame that started it, so the frame that
   turned it on asked for cells the row had never cut. Dragging the touchpad/trackball `ticks`

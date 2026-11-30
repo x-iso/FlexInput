@@ -152,6 +152,51 @@ Joy-Con 2 backend rather than competing for it.
 Reads the controller's own stick calibration out of SPI flash; without it the
 sticks trace a square rather than a circle.
 
+#### 6. Steam Controller (2026, "Triton") Backend (`steam_controller.rs`)
+
+**The Valve pad read straight off its HID reports, not through SDL.** Device id stays
+SDL's `sdl:generic:{USB serial}`, so a patch and calibration saved under SDL carry
+over. SDL is told to leave the pad alone in `sdl_backend::try_init`: its driver turns
+the pad's lizard mode off every 3 s from inside the update that reads every SDL pad,
+with a feature report that waits on the pad **with no timeout** — a puck can hold one
+for seconds, and the whole pad froze for as long.
+
+- **Identity is a USB-id range, hardcoded:** `steam_haptics::is_steam_controller` =
+  `0x28DE:0x1302..=0x1305` (the pad, and the dongles). The same range decides the
+  capacitive/grip pin naming (`automap::capacitive_misc_mask`) and the square-pad
+  glyphs, and `steam_controller::PUCKS = [0x1304, 0x1305]` names the wireless
+  dongles (Proteus, Nereid), whose pad slots are the vendor collections on interfaces
+  **2..5** (`is_slot`).
+- ⚠️ **A new pad or dongle PID has to be added to all three.** A PID outside
+  `1302..=1305` is no Steam Controller to any of them: it falls to the SDL path, whose
+  driver is the one that stalls the pad, and hiding it takes one node (see the
+  pitfall below). A PID inside the range but not in `PUCKS` is read as a **wired**
+  pad: every vendor collection it has becomes a pad slot, a dongle's own interface
+  included, and an empty slot answers nothing, so its reader and keeper open it over
+  and over. When a user reports a pad that will not stay up, read the hardware ids out
+  of a device-list dump before touching the reader.
+- **Per slot, two threads:** a reader that only reads, and a keeper that sends lizard
+  mode off every 3 s and the IMU setting when its timestamps stall (Steam Input
+  resets the IMU as it takes the pad). A slot with no pad on it is opened again every
+  5 s — a handle opened before HidHide cloaked the dongle sees a pad never arrive.
+- **A handle that stops delivering is opened again:** 2 s of silence on a reporting
+  pad reopens it (a handle HidHide cloaks while it is open reads nothing, with no
+  error, from then on), and 2 s more on the fresh handle means the pad is gone. A
+  handle that *dies* — its node disabled, which is what FlexInput's software replug
+  does — is chased for `GONE_RETRY` (1.5 s) before the slot is given up on, so a pad
+  FlexInput has just hidden comes back on its own.
+- Haptics, the lizard-mode and IMU settings, and the pad's link reports live in
+  `steam_haptics.rs`, over a handle of its own. The backend's `poll` only takes what
+  the slot threads have already read, so the I/O loop never waits on a puck; it is
+  SDL's backend that runs on `own_thread.rs` for that reason, and the SC2 keeps SDL's
+  id form so its pads look the same to a saved patch.
+
+**HidHide interaction.** A Steam Controller is the one pad FlexInput hides as a *set*
+of nodes — `instance_ids_to_hide` takes every vendor collection of every interface
+(a puck has one per pad slot, plus its own) and leaves the Mouse/Keyboard collections
+of lizard mode alone. See the pitfall below and
+[UI_ARCHITECTURE.md](./UI_ARCHITECTURE.md)'s HidHide section.
+
 ---
 
 ## Device Layouts (`layouts.rs`)
@@ -595,7 +640,13 @@ Applied in I/O thread after polling, before signals reach processing thread.
 | `crates/devices/src/midi/` | MIDI ports, codec, loop guard | ~2000 |
 | `crates/core/src/midi.rs` | MIDI pin grammar, shared by every crate | ~720 |
 | `crates/devices/src/layouts.rs` | Pin definitions per controller kind | ~500 |
-| `crates/devices/src/hidhide.rs` | HidHide client wrapper | ~150 |
+| `crates/devices/src/steam_controller.rs` | Steam Controller (2026) raw-HID reader, per-slot threads | ~1200 |
+| `crates/devices/src/steam_haptics.rs` | Its grip/trackpad motors, lizard mode, IMU setting | ~1700 |
+| `crates/devices/src/own_thread.rs` | A backend that can block, on a thread of its own | ~350 |
+| `crates/devices/src/hidhide.rs` | HidHide client wrapper, instance ids to mask per pad | ~740 |
+| `crates/devices/src/linux_hide.rs` | The same masking on Linux (pkexec, private nodes) | ~990 |
+| `crates/hidmaestro/src/server.rs` | Elevated apply: masking, first-hide replug, teardown | ~1600 |
+| `crates/ui/src/app/settings_window.rs` | The HidHide reconcile: what to hide, and for how long | ~2700 |
 | `crates/devices/src/joycon2_backend.rs` | Joy-Con 2 backend surface | ~660 |
 | `crates/devices/src/classic_bt.rs` | BT Classic transport and pad state | ~1500 |
 | `crates/btle/src/lib.rs` | HCI host stack over a WinUSB dongle | ~2700 |
@@ -667,11 +718,50 @@ driver desyncs from the new report layout (this once broke LMB/RMB after a mouse
 change). Bumping the PID forces destroy+recreate. See DEVELOPMENT_GUIDELINES.md →
 *"HIDMaestro … requires a PID bump"*.
 
+### 8. Hiding a Steam Controller replugs it, and the replug can loop
+
+Hiding a Steam Controller is a **set** of nodes (`instance_ids_to_hide` →
+`steam_controller_hides_node`): every vendor collection of every interface on the
+puck — one per pad slot, plus the puck's own — and FlexInput's own reader is opened
+on one of them. The first hide of a pad is followed by a software replug of each of
+those nodes (`replug_devnode`: disable, re-enable), so a program that already had the
+pad open — Steam opens a puck the moment it can see it — lets go of it. That is why a
+pad on a puck disappears once, right after it is hidden, and comes back for good.
+
+The loop it can fall into, and the three guards:
+
+1. The replug takes the pad out of enumeration for a second or more (disable,
+   re-enable, re-bind, and FlexInput's reader re-finds the slot on its 2 s poll).
+2. The app rebuilds its targets from the pads it can see, so in that gap the target
+   set is empty and the apply **drops our entries from the blacklist**: the pad is
+   open to Steam again.
+3. The pad's return is then a hide of a *visible* device, which is "the first time",
+   which replugs it again — appear, disappear, appear, for as long as FlexInput runs.
+   Only showing the pad by hand (the eye button on its card) stops it, which is how
+   the reports read.
+
+| Guard | Where |
+|---|---|
+| The mask rides out a gap of a few seconds, so the pad's return is no apply at all | `settings_window::HIDHIDE_BLIP_GRACE` (+ `hidhide_sticky` for longer gaps) |
+| The replug is owed once per **hide**, not once per apply: ids this helper already cycled are not cycled again | `server::HidHideApplied::cycled`, `ids_to_replug` |
+| The slot survives its handle dying (1.5 s of reopens) instead of ending, so the pad is out of the list for less time | `steam_controller::GONE_RETRY` |
+
+Only `HID\…` nodes are ever cycled: HidHide masks those, and a `USB\…` composite
+parent takes every interface under it down with it.
+
+⚠️ The set of nodes is decided by the hardcoded `0x28DE:0x1302..=0x1305` range, so a
+new dongle PID outside it hides ONE node — as likely as not an empty pad slot — leaves
+the pad open to Steam, and gets the pad grabbed and dropped repeatedly. Check the USB
+ids of a report before reading the reader. See *Steam Controller (2026) Backend* above.
+
 ---
 
 ## References
 
 - Device trait: `crates/devices/src/lib.rs`
+- Steam Controller reader and haptics: `crates/devices/src/steam_controller.rs`, `steam_haptics.rs`
+- HidHide client and instance-id resolution: `crates/devices/src/hidhide.rs`
+- Elevated apply (masking, first-hide replug, teardown): `crates/hidmaestro/src/server.rs`
 - Virtual device trait: `crates/virtual/src/lib.rs`
 - HIDMaestro client: `crates/hidmaestro/src/lib.rs`
 - Layout definitions: `crates/devices/src/layouts.rs`, `crates/virtual/src/layouts.rs`

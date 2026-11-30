@@ -3,6 +3,29 @@
 
 use super::*;
 
+/// How long a pad that has left enumeration keeps its HidHide mask with
+/// "Keep hiding through disconnects" OFF. Long enough to cover the gap a software
+/// replug makes — the node is disabled, re-enabled, re-bound, and FlexInput's
+/// reader finds the pad again on its 2 s poll (a Steam Controller's, the first
+/// time FlexInput hides it: see `replug_devnode`) — and short enough that a pad
+/// switched off is unhidden, which is what turning the setting off asks for.
+/// Without this the mask is dropped in the middle of the replug, so the physical
+/// pad is open to a running game again, and its return is a fresh hide: replug,
+/// gap, unhide, return, replug, in front of the user.
+pub(crate) const HIDHIDE_BLIP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a pad that is missing from enumeration right now keeps its mask:
+/// always with sticky masking, and for the first `grace` of the gap without it
+/// (`HIDHIDE_BLIP_GRACE`). `None` is a pad that has never been remembered, so
+/// there is nothing to keep.
+fn mask_holds_through_gap(
+    sticky: bool,
+    gone: Option<std::time::Instant>,
+    grace: std::time::Duration,
+) -> bool {
+    sticky || gone.is_some_and(|since| since.elapsed() < grace)
+}
+
 /// A clickable gamepad shortcut display: the assigned combo rendered as button
 /// icon chips (like the remapper chords), a "(none)" pill when unassigned, or an
 /// amber "capturing" pill while learning. Clicking anywhere on it (re)binds.
@@ -237,7 +260,9 @@ impl FlexInputApp {
         // Refresh the session vid/pid cache from the devices present right now.
         // Entries are never evicted while the app runs — that's the point: a pad
         // that drops out of enumeration must still resolve to a vid/pid so the
-        // sticky path in `remapped_physical_hid_targets` can keep masking it.
+        // gap-covering walk in `hidhide_targets` can keep masking it — for the
+        // first `HIDHIDE_BLIP_GRACE` of the gap, and for as long as it takes with
+        // `hidhide_sticky` on.
         // Only maskable pads go in, so a cache hit needs no further filtering:
         // same exclusions as the live path (Xbox's XUSB face can't be hidden,
         // MIDI has no vid/pid).
@@ -273,6 +298,22 @@ impl FlexInputApp {
             }
             if let (Some(vid), Some(pid)) = (dev.vid, dev.pid) {
                 self.hidhide_vidpid_cache.insert(dev.id.clone(), (vid, pid));
+            }
+        }
+
+        // When did each remembered pad leave enumeration? `hidhide_targets` holds
+        // its mask for `HIDHIDE_BLIP_GRACE` from that moment, and the stamp goes
+        // the moment the pad is back. A pad away longer than the grace is the
+        // disconnected pad the setting's off state asks to unmask;
+        // `hidhide_effective` decides in every case whether it is a target at all,
+        // exactly as it does for a live one.
+        let live: HashSet<&str> = self.devices.iter().map(|d| d.id.as_str()).collect();
+        self.hidhide_gone_since.retain(|id, _| !live.contains(id.as_str()));
+        for id in self.hidhide_vidpid_cache.keys() {
+            if !live.contains(id.as_str()) {
+                self.hidhide_gone_since
+                    .entry(id.clone())
+                    .or_insert_with(std::time::Instant::now);
             }
         }
 
@@ -579,8 +620,10 @@ impl FlexInputApp {
 
     /// (vid, pid, keep-after-exit) of every controller to hide right now: each
     /// live device that can be hidden and is (by override or the auto rule),
-    /// plus — with sticky masking on — remembered devices that are briefly
-    /// absent but still wanted hidden. Sorted and deduped by (vid, pid).
+    /// plus — for a pad that is briefly absent from enumeration — the remembered
+    /// ones the patch still wants hidden (for as long as the grace runs, and for
+    /// as long as it takes with "Keep hiding through disconnects" on). Sorted and
+    /// deduped by (vid, pid).
     #[cfg(any(windows, target_os = "linux"))]
     fn hidhide_targets(&self) -> Vec<(u16, u16, bool)> {
         let own_virtual = self.own_virtual_device_ids();
@@ -617,15 +660,26 @@ impl FlexInputApp {
         // re-hide it. The patch wiring / override is still the source of truth:
         // a device unmapped (or shown) drops out here and is unmasked normally.
         // The cache only ever holds maskable pads (see `reconcile_hidhide`).
-        if self.settings.hidhide_sticky {
-            for (id, &(vid, pid)) in &self.hidhide_vidpid_cache {
-                if live.contains(id.as_str()) {
-                    continue;
-                }
-                let (hidden, manual) = self.hidhide_effective(id);
-                if hidden {
-                    out.push((vid, pid, keep_mode.keeps(manual)));
-                }
+        // With the setting OFF the same walk runs for the first
+        // `HIDHIDE_BLIP_GRACE` of the gap: a pad that comes back inside it (the
+        // moment a software replug takes its node out from under us) never had its
+        // mask dropped at all, so its return is not a fresh hide; a pad gone
+        // longer is the disconnected pad the setting asks to unmask.
+        for (id, &(vid, pid)) in &self.hidhide_vidpid_cache {
+            if live.contains(id.as_str()) {
+                continue;
+            }
+            let held = mask_holds_through_gap(
+                self.settings.hidhide_sticky,
+                self.hidhide_gone_since.get(id).copied(),
+                HIDHIDE_BLIP_GRACE,
+            );
+            if !held {
+                continue;
+            }
+            let (hidden, manual) = self.hidhide_effective(id);
+            if hidden {
+                out.push((vid, pid, keep_mode.keeps(manual)));
             }
         }
         // One entry per (vid, pid); kept if any device behind it is.
@@ -1352,10 +1406,13 @@ impl FlexInputApp {
              and is masked the instant it reconnects. Unmapping it, turning the option above \
              off, or closing FlexInput still unhides it.\n\
              Off: the mask is rebuilt from the controllers connected right now, so a pad that \
-             briefly drops out \u{2014} a Bluetooth gap, or a reconnect that arrives already \
-             hidden \u{2014} is UNHIDDEN for every app until it comes back. With a game running \
-             that hands it the physical pad alongside the virtual one, which shows up as button \
-             glyphs flickering between controller and keyboard.");
+             drops out for more than a few seconds \u{2014} a Bluetooth gap, or a reconnect \
+             that arrives already hidden \u{2014} is UNHIDDEN for every app until it comes \
+             back. With a game running that hands it the physical pad alongside the virtual \
+             one, which shows up as button glyphs flickering between controller and keyboard. \
+             A gap of a few seconds keeps the mask either way: FlexInput replugs a controller \
+             in software the first time it hides it, which takes its node out of enumeration \
+             for about that long, and a pad unhidden in the middle of it gets grabbed again.");
 
         // ── What stays hidden after FlexInput exits ──────────────────
         // Linux's helper gives everything back when FlexInput closes.
@@ -2704,5 +2761,49 @@ mod form_tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/module_shots/settings_form.png");
         shot.save(&ctx, &shapes, egui::Rect::from_min_size(egui::Pos2::ZERO, size), 1.5, &path).expect("the picture saves");
         println!("{}", path.display());
+    }
+}
+
+/// A pad away from enumeration: how long its mask holds. This is the whole rule
+/// behind `hidhide_targets`' walk over the session cache.
+#[cfg(test)]
+mod gap_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Sticky masking ("Keep hiding through disconnects", on by default) keeps a
+    /// pad the patch still wires up hidden for as long as it is away.
+    #[test]
+    fn sticky_masking_holds_as_long_as_the_pad_is_away() {
+        let long_gone = Instant::now().checked_sub(Duration::from_secs(600));
+        assert!(mask_holds_through_gap(true, long_gone, HIDHIDE_BLIP_GRACE));
+        assert!(mask_holds_through_gap(true, None, HIDHIDE_BLIP_GRACE), "the setting does not need a clock");
+        // Off, and a pad never remembered: there is no mask to keep.
+        assert!(!mask_holds_through_gap(false, None, HIDHIDE_BLIP_GRACE));
+    }
+
+    /// Off, the mask still rides out the gap a software replug makes: the node is
+    /// disabled, re-enabled, re-bound, and FlexInput's reader finds the pad again on
+    /// its 2 s poll — a Steam Controller's, the first time FlexInput hides it. Past
+    /// the grace it is the disconnected pad the setting asks to unhide.
+    #[test]
+    fn a_blip_keeps_the_mask_and_a_disconnect_loses_it() {
+        let just_gone = Instant::now();
+        assert!(mask_holds_through_gap(false, Some(just_gone), HIDHIDE_BLIP_GRACE));
+        let inside = Instant::now().checked_sub(HIDHIDE_BLIP_GRACE - Duration::from_millis(50));
+        assert!(mask_holds_through_gap(false, inside, HIDHIDE_BLIP_GRACE), "just inside the grace");
+        let over = Instant::now().checked_sub(HIDHIDE_BLIP_GRACE + Duration::from_millis(50));
+        assert!(!mask_holds_through_gap(false, over, HIDHIDE_BLIP_GRACE), "past it, unhidden");
+    }
+
+    /// The grace is a blip's window: long enough for a replugged node to come back
+    /// and the reader to find it, short enough that a pad switched off stops being
+    /// masked, which is what turning the setting off asks for.
+    #[test]
+    fn the_grace_is_a_blip_and_not_a_disconnect() {
+        // The node is back inside a second, and the Steam Controller's reader
+        // re-finds a slot on its 2 s discovery poll.
+        assert!(HIDHIDE_BLIP_GRACE >= Duration::from_secs(3), "covers a replug and a discovery poll");
+        assert!(HIDHIDE_BLIP_GRACE <= Duration::from_secs(10), "a pad switched off is unhidden soon after");
     }
 }

@@ -418,15 +418,28 @@ pub struct FlexInputApp {
     /// Last time the reconcile walk ran (throttle for patch-wiring edits).
     hidhide_last_reconcile: std::time::Instant,
     /// Session cache of `physical device id → (vid, pid)`, refreshed from the
-    /// live device list on every reconcile. Only read when the `hidhide_sticky`
-    /// setting is on: it lets a pad that's still wired in the patch keep its
-    /// mask while it's momentarily missing from enumeration, instead of being
-    /// unhidden system-wide until it comes back. Cleared on app exit with the
-    /// process; nothing persists it.
+    /// live device list on every reconcile. Read by the two paths that keep a
+    /// mask over a gap in enumeration: `hidhide_sticky`, which keeps it for as
+    /// long as the patch still wires the pad up, and the blip grace below, which
+    /// keeps it for a few seconds. A pad that's still wired in the patch thus
+    /// keeps its mask while it's momentarily missing from enumeration, instead
+    /// of being unhidden system-wide until it comes back. Cleared on app exit
+    /// with the process; nothing persists it.
     hidhide_vidpid_cache: HashMap<String, (u16, u16)>,
+    /// When each remembered pad was last seen missing from enumeration, and for
+    /// how long the mask holds without `hidhide_sticky` (see
+    /// `settings_window::HIDHIDE_BLIP_GRACE`). The gap a software replug makes —
+    /// a Steam Controller's, the first time FlexInput hides it — runs a second
+    /// and more, and the target set rebuilt from the pads present in the middle
+    /// of it is EMPTY: the mask goes away, the pad is open to Steam again, and
+    /// its return is a fresh hide, which replugs it again. The pad then
+    /// appears and disappears in front of the user for as long as FlexInput
+    /// runs. A pad that stays gone past the grace is unhidden as before.
+    hidhide_gone_since: HashMap<String, std::time::Instant>,
     /// Session cache of `(vid, pid) → HID instance ids`, filled by each apply's
     /// worker thread (the SetupAPI lookup is slow, so it runs off the UI
-    /// thread). Also only used by the sticky path: while the pad is away
+    /// thread). Also only used by the paths that ride on the cache above (sticky
+    /// masking, the blip grace): while the pad is away
     /// `instance_ids_to_hide` finds nothing, so without the remembered
     /// instance ids a "sticky" target would still fall out of the blacklist.
     /// Re-listing the id of an absent device is harmless — HidHide just holds
@@ -1334,6 +1347,7 @@ impl FlexInputApp {
             hidhide_last_device_sig: 0,
             hidhide_last_reconcile: std::time::Instant::now(),
             hidhide_vidpid_cache: HashMap::new(),
+            hidhide_gone_since: HashMap::new(),
             hidhide_instance_cache: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
             bottom_panel_height: 220.0,
             // Seeded below from the restored tabs so the first frame doesn't

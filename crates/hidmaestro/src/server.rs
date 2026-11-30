@@ -142,6 +142,18 @@ struct HidHideApplied {
     our_blacklist: Vec<String>,
     we_activated: bool,
     keep: Vec<String>,
+    /// The ids of ours this helper has already replugged (see `replug_devnode`),
+    /// kept while we still hide them. The software replug is for a program that
+    /// had the pad open BEFORE the hide, so it is owed once per hide — not once
+    /// per apply. Without this record the loop closes on itself: a replug takes
+    /// the pad out of enumeration for a second, the app rebuilds its targets
+    /// from what it can see and sends an empty set, which drops our entries
+    /// from the blacklist, and the pad's return is then a "first" hide again —
+    /// replug, gap, unhide, return, replug — the pad cycling in front of the
+    /// user. A Steam Controller is the loudest case: hiding it is a SET of
+    /// nodes (a puck's pad slots, the pad's own collections), and the reader's
+    /// handle is one of them.
+    cycled: Vec<String>,
 }
 
 /// Process-wide helper state shared between the client loop and the
@@ -743,11 +755,11 @@ fn handle_hidhide_apply(
     // entries from other tools. Drop only OUR previous entries, then add our new
     // ones — never clobber third-party entries. (`blacklist` is our desired set,
     // not the whole list.)
-    let prev_ours: Vec<String> = state
+    let (prev_ours, prev_cycled): (Vec<String>, Vec<String>) = state
         .hidhide_applied
         .lock()
         .ok()
-        .and_then(|g| g.as_ref().map(|a| a.our_blacklist.clone()))
+        .and_then(|g| g.as_ref().map(|a| (a.our_blacklist.clone(), a.cycled.clone())))
         .unwrap_or_default();
     // Ids an earlier session kept hidden at exit count as ours too.
     let prev_set: std::collections::HashSet<String> =
@@ -767,36 +779,85 @@ fn handle_hidhide_apply(
     merged.extend(blacklist.iter().cloned());
     hh.set_blacklist(&merged);
     hh.set_active(active);
-    // Record what we applied (sticky `we_activated`: once we switched it on, we own
-    // switching it off at teardown even if a later apply leaves it on).
-    if let Ok(mut g) = state.hidhide_applied.lock() {
-        let prev_activated = g.as_ref().map(|a| a.we_activated).unwrap_or(false);
-        *g = Some(HidHideApplied {
-            our_blacklist: blacklist.clone(),
-            we_activated: prev_activated || (active && !was_active),
-            keep: keep_on_exit,
-        });
-    }
     let hidden = hh.blacklist();
     let active_now = hh.is_active();
     // Replug each device this apply hid for the first time, so a program that already had
     // it open - Steam, with a Steam Controller - lets go of it. Only physical HID nodes
     // (the ids are the HID instances HidHide masks), and only once: a device already
     // hidden is never cycled again, and the replug itself changes nothing in the list.
-    if active_now {
-        for id in blacklist.iter().filter(|id| !hidden_before.contains(&id.to_uppercase())) {
-            if !id.to_uppercase().starts_with("HID\\") {
-                continue;
-            }
-            let cycled = crate::orchestrator::replug_devnode(id);
-            diag_log(&format!("[helper] hidhide: replugged newly hidden {id}: {cycled}"));
-        }
+    // "Once" is measured across applies, not within one: the app may hand us an empty
+    // set while a replugged pad is out of enumeration and then the same set again when
+    // it returns, and that return is not a fresh grab by anyone.
+    let cycled_before: std::collections::HashSet<String> =
+        prev_cycled.iter().map(|s| s.to_uppercase()).collect();
+    let replugged: Vec<String> = if active_now {
+        ids_to_replug(&blacklist, &hidden_before, &cycled_before)
+    } else {
+        Vec::new()
+    };
+    for id in &replugged {
+        let cycled = crate::orchestrator::replug_devnode(id);
+        diag_log(&format!("[helper] hidhide: replugged newly hidden {id}: {cycled}"));
+    }
+    // Record what we applied (sticky `we_activated`: once we switched it on, we own
+    // switching it off at teardown even if a later apply leaves it on). The cycled
+    // list rides along only for ids we are STILL hiding, so a pad the user shows and
+    // hides again is owed a fresh replug.
+    if let Ok(mut g) = state.hidhide_applied.lock() {
+        let prev_activated = g.as_ref().map(|a| a.we_activated).unwrap_or(false);
+        *g = Some(HidHideApplied {
+            our_blacklist: blacklist.clone(),
+            we_activated: prev_activated || (active && !was_active),
+            keep: keep_on_exit,
+            cycled: cycled_record(&cycled_before, &replugged, &new_set),
+        });
     }
     diag_log(&format!(
-        "[helper] hidhide apply: active={active_now} hidden={} (was_active={was_active})",
-        hidden.len()
+        "[helper] hidhide apply: active={active_now} hidden={} (was_active={was_active}, replugged={})",
+        hidden.len(),
+        replugged.len()
     ));
     Response::HidHideState { present: true, active: active_now, hidden }
+}
+
+/// Which of this apply's ids get the software replug: the ones the system was not
+/// already hiding (`hidden_before`, the blacklist as it stood), and among those not
+/// the ones this helper already replugged while they were ours (`cycled_before`).
+/// Non-HID ids are skipped: HidHide masks HID instances, and cycling a USB composite
+/// parent takes every interface under it down with it.
+fn ids_to_replug(
+    blacklist: &[String],
+    hidden_before: &std::collections::HashSet<String>,
+    cycled_before: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    blacklist
+        .iter()
+        .filter(|id| {
+            let up = id.to_uppercase();
+            up.starts_with("HID\\") && !hidden_before.contains(&up) && !cycled_before.contains(&up)
+        })
+        .cloned()
+        .collect()
+}
+
+/// The cycled record to carry into the next apply: what this helper cycled before
+/// and the app is STILL hiding, plus what it cycled this time. An id the app stops
+/// hiding leaves the record, so a pad the user shows and hides again is a fresh hide
+/// and is owed the replug. Upper-cased, like every set here.
+fn cycled_record(
+    cycled_before: &std::collections::HashSet<String>,
+    replugged: &[String],
+    hiding: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let mut cycled: Vec<String> = cycled_before
+        .iter()
+        .filter(|id| hiding.contains(*id))
+        .cloned()
+        .chain(replugged.iter().map(|id| id.to_uppercase()))
+        .collect();
+    cycled.sort();
+    cycled.dedup();
+    cycled
 }
 
 fn handle_create(
@@ -1554,5 +1615,93 @@ impl Drop for NamedPipeServer {
             DisconnectNamedPipe(self.handle);
             CloseHandle(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(ids: &[&str]) -> std::collections::HashSet<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    const PAD: &str = r"HID\VID_28DE&PID_1304&MI_02&COL01\8&66A53BD&0&0000";
+    const SLOT: &str = r"HID\VID_28DE&PID_1304&MI_03&COL01\8&66A53BD&0&0002";
+
+    /// A pad the system was not hiding gets the software replug, so a program that
+    /// already had it open (Steam, with a Steam Controller) lets go of it.
+    #[test]
+    fn a_node_hidden_for_the_first_time_is_replugged() {
+        let got = ids_to_replug(&[PAD.into()], &set(&[]), &set(&[]));
+        assert_eq!(got, vec![PAD]);
+    }
+
+    /// A node HidHide already hides is not cycled again: nothing had the pad open
+    /// that the hide did not already refuse.
+    #[test]
+    fn a_node_already_hidden_is_left_alone() {
+        let got = ids_to_replug(&[PAD.into()], &set(&[PAD]), &set(&[]));
+        assert!(got.is_empty());
+    }
+
+    /// The cycle users reported: FlexInput replugs the pad, the replug takes it out
+    /// of enumeration for a moment, the app's targets go empty and its entries leave
+    /// the blacklist, and the pad's return looks like a hide of a VISIBLE device
+    /// again. The cycled record is what keeps that second hide from replugging, and
+    /// with it the pad stops appearing and disappearing every couple of seconds.
+    #[test]
+    fn a_node_this_session_already_cycled_is_not_cycled_twice() {
+        // Apply 1: fresh hide of a whole puck → both nodes cycled.
+        let first = ids_to_replug(&[PAD.into(), SLOT.into()], &set(&[]), &set(&[]));
+        assert_eq!(first.len(), 2);
+        // The gap: the app sends an empty set, our entries leave the blacklist, so
+        // the record is dropped with them.
+        // Apply 2: the pad is back and the puck is hidden again. The record from
+        // apply 1 says these nodes were cycled a second ago → nobody grabbed them.
+        let again = ids_to_replug(&[PAD.into(), SLOT.into()], &set(&[]), &set(&[PAD, SLOT]));
+        assert!(again.is_empty(), "the pad's return is not a fresh grab: {again:?}");
+    }
+
+    /// A pad the user shows and hides again inside one session is a fresh hide: it
+    /// was open to every program while it was shown, so it is owed the replug. The
+    /// record carrying over keeps only ids the app is still hiding, which is what
+    /// makes that true.
+    #[test]
+    fn showing_a_pad_and_hiding_it_again_owes_a_replug() {
+        let hiding = set(&[PAD, SLOT]);
+        // A first hide of both nodes: both cycled, both carried in the record.
+        let rec = cycled_record(&set(&[]), &[PAD.into(), SLOT.into()], &hiding);
+        assert_eq!(rec.len(), 2, "both still hidden, so both carried");
+        // The user shows the pad: the app's set is empty, and the record goes with it.
+        let rec: std::collections::HashSet<String> =
+            cycled_record(&rec.iter().cloned().collect(), &[], &set(&[])).into_iter().collect();
+        assert!(rec.is_empty(), "nothing is hidden, so nothing is carried");
+        // Hiding it again is a fresh hide: open to Steam the whole time it was shown.
+        let got = ids_to_replug(&[PAD.into()], &set(&[]), &rec);
+        assert_eq!(got, vec![PAD]);
+    }
+
+    /// Only HID nodes are cycled: HidHide masks those, and disabling a USB composite
+    /// parent takes every interface under it — the puck's own, and the pads on it —
+    /// down with it.
+    #[test]
+    fn a_usb_parent_node_is_never_cycled() {
+        let parent = r"USB\VID_28DE&PID_1304\FXB9962502F17";
+        let got = ids_to_replug(&[parent.into(), PAD.into()], &set(&[]), &set(&[]));
+        assert_eq!(got, vec![PAD]);
+    }
+
+    /// SetupAPI writes ids in whatever case it pleads, and every set here is
+    /// upper-cased: the id from the blacklist is compared, not matched verbatim.
+    #[test]
+    fn the_sets_compare_case_insensitively() {
+        let lower = PAD.to_lowercase();
+        let got = ids_to_replug(&[lower.clone()], &set(&[PAD]), &set(&[]));
+        assert!(got.is_empty(), "already hidden, whatever case it arrives in");
+        let got = ids_to_replug(&[lower.clone()], &set(&[]), &set(&[PAD]));
+        assert!(got.is_empty(), "already cycled, whatever case it arrives in");
+        let got = ids_to_replug(&[lower.clone()], &set(&[]), &set(&[]));
+        assert_eq!(got, vec![lower], "a lowercase id is still a HID node");
     }
 }

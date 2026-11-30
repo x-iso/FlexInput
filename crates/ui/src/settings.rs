@@ -477,7 +477,10 @@ pub struct AppSettings {
     /// the gap; the mask is still dropped when the wiring goes away, when
     /// `hide_originals` is turned off, and always on app exit (the helper
     /// clears everything at teardown), so nothing stays hidden after a close.
-    /// On by default.
+    /// On by default. Off covers a gap of a few seconds all the same
+    /// (`settings_window::HIDHIDE_BLIP_GRACE`), which is the window a software
+    /// replug leaves a pad out of enumeration: unhiding it there hands the pad
+    /// straight back to whoever had it, and its return reads as a fresh hide.
     #[serde(default = "default_true")]
     pub hidhide_sticky: bool,
     /// Which hidden controllers stay hidden after FlexInput exits. The helper

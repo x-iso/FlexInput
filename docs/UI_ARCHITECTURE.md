@@ -921,36 +921,107 @@ self.failed_device_ids.retain(|id| needed.iter().any(|n| n == id));
 
 ---
 
-## HIDHide Integration (`hidhide_ui.rs`, `device_ops.rs`)
+## HIDHide Integration (`app/settings_window.rs`, `hidhide_toggle.rs`, `crates/devices/src/hidhide.rs`, `crates/hidmaestro/src/server.rs`)
 
-### Reconcile Flow
+The UI decides *what* to hide; the elevated helper (the app re-execed with
+`--hidmaestro-helper`) writes the driver, so the mask needs the password only while
+it is applied and is undone at teardown. `app/hidhide_ui.rs` is the HidHide window
+(the whitelist editor), `hidhide_toggle.rs` the eye button on a device card.
+
+### Reconcile Flow (`app/settings_window.rs`)
+
+Called every frame; real work only when something changed:
 
 ```rust
-fn reconcile_hidhide(&mut self) {
-    // 1. Compute current remapped-physical device set from canvas
-    let targets = snarl_virtual_device_ids(&snarl)
-        .into_iter()
-        .filter_map(|id| resolve_vid_pid(&id))
-        .collect::<HashSet<_>>();
-    
-    // 2. Skip if unchanged (hash-based detection)
-    let sig = compute_device_sig(&targets);
-    if sig == self.hidhide_last_device_sig && !self.hidhide_dirty {
-        return;
-    }
-    
-    // 3. Open transient HidHideClient handle
-    let hh = HidHideClient::try_open()?;
-    
-    // 4. Apply whitelist (processes allowed to see remapped devices)
-    hh.set_whitelist(&self.hidhide_proc_list);
-    
-    // 5. Hide targets from all processes except whitelist
-    hh.hide_devices(&targets);
+pub(crate) fn reconcile_hidhide(&mut self) {
+    // 1. Due gate: an explicit dirty (eye toggle, startup, settings change), a
+    //    device plug/unplug (order-independent hash of the connected ids), else
+    //    every 750 ms to catch patch-wiring edits.
+    // 2. Refresh the session caches from the live device list:
+    //      hidhide_vidpid_cache: device id → (vid, pid)   (never evicted)
+    //      hidhide_gone_since:   device id → when it left enumeration
+    //    Pads with nothing to mask stay out of them: MIDI, the XInput/XUSB face of
+    //    Xbox pads, and Joy-Con 2 — that one is read through FlexInput's own hidapi
+    //    transport, so masking it hides the pad from FlexInput as well.
+    // 3. Targets: (vid, pid, keep-on-exit) per controller to hide → hidhide_targets().
+    // 4. Bail when (active, targets) match the last apply; never spawn the elevated
+    //    helper (a UAC prompt) to apply or clear an empty set.
+    // 5. Off the UI thread: resolve each (vid, pid) to HID instance ids
+    //    (`hidhide::instance_ids_to_hide`, slow SetupAPI) and send the apply.
 }
 ```
 
-**Key constraint:** HidHideClient handle is transient — persistently holding it blocks the elevated helper from opening the exclusive control device.
+### What gets hidden (`hidhide_targets`)
+
+- **Auto rule:** every physical pad the active tab's patch wires into a `virtual.*`
+  output — `remapped_physical_ids()`, walked from the canvas, not from the device
+  list, so a pad that is momentarily absent is still "wired up".
+- `settings.hide_originals = None` means *on when HidHide is installed*; the eye
+  button on a device card writes `settings.hidhide_overrides[id]` and wins over it.
+- `hidhide_block_reason()` refuses what can't be hidden: XInput pads, Joy-Con 2, a
+  pad with no vid/pid, FlexInput's own virtual pads.
+- A pad absent from enumeration is carried on from the session caches — the two gap
+  rules below.
+- One entry per (vid, pid): a second pad behind the same dongle is one target.
+
+### The two gap rules
+
+HidHide masks a device *node*; the device list is what FlexInput can see, and the two
+go out of step whenever a node is disabled, re-bound, or drops off the bus.
+
+| `hidhide_sticky` | how long a pad away from enumeration keeps its mask |
+|---|---|
+| on (default) | as long as the patch still wires it up |
+| off | the first `HIDHIDE_BLIP_GRACE` (5 s) of the gap |
+
+Both ride on `hidhide_vidpid_cache` and `hidhide_instance_cache`: while the pad is
+away `instance_ids_to_hide` finds no present node, so the remembered instance ids are
+what keep the blacklist entry alive — and the pad comes back masked at once instead of
+~2 s later, when enumeration catches up. Dropping the mask in the middle of a gap is
+not a harmless blip: the physical pad is open to a running game again alongside the
+virtual one, and the pad's return reads as a fresh hide.
+
+### The first hide replugs (`server.rs` → `orchestrator::replug_devnode`)
+
+HidHide stops programs *opening* a device; a program that already has it open keeps
+reading. Steam opens a Steam Controller puck the moment it can see it, so the first
+hide of a pad is followed by a software replug of each node it hides — disable the
+devnode, re-enable it (the reorder watchdog file re-enables it if the helper dies
+mid-cycle), which closes every handle; the hide then admits only FlexInput. That is
+why a Steam Controller on a puck visibly disappears once, right after it is hidden.
+
+The replug takes the pad out of enumeration for a second, so "the first time it hides
+it" is measured per *hide*, not per *apply*:
+
+- `HidHideApplied::cycled` — the ids this helper has already replugged, carried while
+  the app still hides them. A pad the user shows and hides again is a fresh hide and
+  is owed the replug.
+- `ids_to_replug()` — physical `HID\…` nodes only: those are what HidHide masks, and
+  cycling a `USB\…` composite parent takes every interface under it down with it.
+- `HIDHIDE_BLIP_GRACE` — the app keeps the mask over the gap, so the pad's return
+  needs no apply at all.
+
+Without all three the loop closes on itself: replug → pad out of enumeration → the
+target set is empty, so our entries leave the blacklist → Steam has the pad again →
+the pad returns → a "new" hide → replug. A Steam Controller is the loudest case (see
+`DEVICES_REFERENCE.md`): hiding it is a whole set of nodes, and the reader's handle
+sits on one of them.
+
+### Key constraints
+
+- The app's `HidHideClient` handle is transient — persistently holding it blocks the
+  elevated helper from opening the exclusive control device. The app opens it only to
+  probe for the driver and while the HidHide window is open.
+- The blacklist is **merged**: the helper drops only its own previous entries (plus
+  the `keep_on_exit` ids the app hands back as `release`) and never clobbers entries a
+  user set with other tools.
+- FlexInput's own exe is whitelisted, so it keeps reading what it hides. HidHide's
+  per-app whitelist does not retroactively open handles a process opened before it
+  was whitelisted — that is the "reads nothing, with no error" case the Steam
+  Controller reader handles by opening again.
+- Teardown undoes what the helper applied, except `hidhide_keep_on_exit`.
+- Linux runs the same rules through `crates/devices/src/linux_hide.rs` (pkexec; it
+  keeps nothing hidden past exit).
 
 ---
 
