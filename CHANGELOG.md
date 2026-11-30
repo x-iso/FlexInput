@@ -103,13 +103,15 @@ All notable changes to FlexInput are documented here. This project adheres to
   waited for a touch that never comes.
 
 - **Touch Zones: a Steam Controller's zone gestures wear its own pads.** The gestures a
-  zone answers to — a touch, a click, a swipe four ways — drew the DualSense's wide
-  touchpad bar on every pad, so a Steam Controller's board showed a shape it has nowhere:
-  its two pads are rounded squares, the shape its own touch, click and swipe cells already
-  wear. Those gestures wear that shape now, and a DualSense keeps its bar. A zone's
-  gesture chip and the picker's input board follow the pad the zone is cut from, rather
-  than the device the mapping ends up on, so a zone on a Steam Controller mapped to a
-  keyboard still shows its own pads.
+  zone answers to — a touch, a click, a swipe four ways — are picked from a board of their
+  own, and they name the gesture, not a pad's shape, so that board drew them in neutral
+  touchpad art: the DualSense's wide bar, on every pad. A Steam Controller's board showed a
+  shape it has nowhere, since its pads are rounded squares — the very shape its own touch,
+  click and swipe cells wear. The gestures are drawn in the pad's dialect now, so the board,
+  a card's gesture chip and the pick preview all show the pad the zone is cut from: square
+  pads on a Steam Controller, the wide bar on a DualSense, neutral art on a pad with
+  neither. They follow that pad rather than the device the mapping ends at, so a zone on a
+  Steam Controller sent to a keyboard still shows its own pads.
 
 ## [0.18.2] - 2026-11-25
 

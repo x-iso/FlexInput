@@ -396,7 +396,13 @@ pub const STEAM_PAD_LAYOUT: &[KbmCell] = &[
 /// Is this one of the touchpad cluster's cells, on any pad? Drawn in the pad's
 /// dialect, like the gamepad's.
 pub fn is_touchpad_cell(pin: &str) -> bool {
-    TOUCHPAD_LAYOUT.iter().chain(STEAM_TOUCHPADS).any(|c| c.pin == pin) || CLICK_ZONES.contains(&pin)
+    TOUCHPAD_LAYOUT.iter().chain(STEAM_TOUCHPADS).any(|c| c.pin == pin)
+        || CLICK_ZONES.contains(&pin)
+        // A zone's gestures are these same gestures, on these same pads: the board,
+        // a card's gesture chip and the preview bar all draw them in the pad's
+        // dialect, so a Steam Controller shows its square pads and a DualSense its
+        // wide bar — the tokens name the gesture, not a pad's shape.
+        || is_tz_gesture(pin)
 }
 
 /// Every cell drawn in the PAD's dialect rather than the keyboard's: the
@@ -1282,6 +1288,21 @@ mod stage_tests {
         }
         assert!(!is_pad_dialect_cell("key_a"), "the keyboard keeps its own glyphs");
         assert!(!is_pad_dialect_cell("mouse_x"), "and so does the mouse");
+        // A zone's gestures are picked from a board of their own. They name the
+        // gesture, not a pad's shape, so they wear the pad's dialect too: the
+        // board of a Steam Controller shows its square pads, and a DualSense
+        // keeps its wide bar.
+        for c in TZ_GESTURES {
+            assert!(is_touchpad_cell(c.pin), "{} is a touchpad cluster cell", c.pin);
+            assert!(is_pad_dialect_cell(c.pin), "{} wears the pad's dialect", c.pin);
+        }
+        use crate::canvas::remapper_icons::{pin_svg, Skin};
+        assert_eq!(pin_svg(Skin::Steam, "tz_touch"), pin_svg(Skin::Steam, "touch_center"),
+            "the square pad, as the pad's own touch cell");
+        assert_eq!(pin_svg(Skin::Steam, "tz_swipe_left"), pin_svg(Skin::Steam, "touch1_swipe_left"),
+            "and its swipe");
+        assert_ne!(pin_svg(Skin::Playstation, "tz_touch"), pin_svg(Skin::Steam, "tz_touch"),
+            "a DualSense keeps its bar");
     }
 
     /// Every IMU cell wears its glyph.
