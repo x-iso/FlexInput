@@ -19,7 +19,9 @@ use egui::{Color32, Pos2, Sense, Stroke};
 use egui_snarl::NodeId;
 use flexinput_core::automap;
 use flexinput_core::Signal;
-use flexinput_devices::click_gate::{self, ClickGateConfig, ClickGateSettings, ClickPlot, ClickScope, JoltAnalyzer, PlotPoint};
+use flexinput_devices::click_gate::{
+    self, ClickGateConfig, ClickGateSettings, ClickPlot, ClickScope, JoltAnalyzer, PlotPoint,
+};
 use flexinput_devices::gyro::{ACCEL_REF_G, GYRO_REF_DPS};
 use serde_json::Value;
 
@@ -72,7 +74,9 @@ pub struct CalCaps {
 }
 
 impl CalCaps {
-    pub fn any(self) -> bool { self.gyro || self.sticks || self.triggers }
+    pub fn any(self) -> bool {
+        self.gyro || self.sticks || self.triggers
+    }
 }
 
 /// Capabilities for a device, refined by the pins it actually declares.
@@ -105,7 +109,11 @@ fn node_pin_ids(n: &crate::canvas::NodeData) -> Vec<String> {
     n.params
         .get("output_pin_ids")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -118,47 +126,124 @@ pub fn caps_for(dev_id: &str) -> CalCaps {
     if let Some(slug) = crate::canvas::remapper_icons::phys_pad_slug(dev_id) {
         return match slug {
             // XInput: analog sticks + analog triggers, no IMU.
-            "xinput"     => CalCaps { gyro: false, sticks: true,  left_stick: true, right_stick: true, triggers: true,  orientation: false },
+            "xinput" => CalCaps {
+                gyro: false,
+                sticks: true,
+                left_stick: true,
+                right_stick: true,
+                triggers: true,
+                orientation: false,
+            },
             // DS4 / DualSense: sticks + IMU + analog triggers.
-            "ds4"        => CalCaps { gyro: true,  sticks: true,  left_stick: true, right_stick: true, triggers: true,  orientation: false },
-            "dualsense"  => CalCaps { gyro: true,  sticks: true,  left_stick: true, right_stick: true, triggers: true,  orientation: false },
+            "ds4" => CalCaps {
+                gyro: true,
+                sticks: true,
+                left_stick: true,
+                right_stick: true,
+                triggers: true,
+                orientation: false,
+            },
+            "dualsense" => CalCaps {
+                gyro: true,
+                sticks: true,
+                left_stick: true,
+                right_stick: true,
+                triggers: true,
+                orientation: false,
+            },
             // Switch Pro: sticks + IMU, but triggers (ZL/ZR) are pure digital.
-            "switch_pro" => CalCaps { gyro: true,  sticks: true,  left_stick: true, right_stick: true, triggers: false, orientation: false },
+            "switch_pro" => CalCaps {
+                gyro: true,
+                sticks: true,
+                left_stick: true,
+                right_stick: true,
+                triggers: false,
+                orientation: false,
+            },
             // Joy-Con 2: one stick per half, full IMU, digital shoulders. The
             // firmware fuses orientation itself, so it also gets a baseline.
-            "joycon2_l"  => CalCaps { gyro: true,  sticks: true,  left_stick: true, right_stick: false, triggers: false, orientation: true },
-            "joycon2_r"  => CalCaps { gyro: true,  sticks: true,  left_stick: false, right_stick: true, triggers: false, orientation: true },
+            "joycon2_l" => CalCaps {
+                gyro: true,
+                sticks: true,
+                left_stick: true,
+                right_stick: false,
+                triggers: false,
+                orientation: true,
+            },
+            "joycon2_r" => CalCaps {
+                gyro: true,
+                sticks: true,
+                left_stick: false,
+                right_stick: true,
+                triggers: false,
+                orientation: true,
+            },
             // The original Joy-Con, through SDL: the same halves, but no
             // orientation of its own.
-            "joycon_l"   => CalCaps { gyro: true,  sticks: true,  left_stick: true, right_stick: false, triggers: false, orientation: false },
-            "joycon_r"   => CalCaps { gyro: true,  sticks: true,  left_stick: false, right_stick: true, triggers: false, orientation: false },
+            "joycon_l" => CalCaps {
+                gyro: true,
+                sticks: true,
+                left_stick: true,
+                right_stick: false,
+                triggers: false,
+                orientation: false,
+            },
+            "joycon_r" => CalCaps {
+                gyro: true,
+                sticks: true,
+                left_stick: false,
+                right_stick: true,
+                triggers: false,
+                orientation: false,
+            },
             // joycond's pair (Linux): both sticks, but joycond forwards no motion.
-            "joycon_pair" => CalCaps { gyro: false, sticks: true, left_stick: true, right_stick: true, triggers: false, orientation: false },
+            "joycon_pair" => CalCaps {
+                gyro: false,
+                sticks: true,
+                left_stick: true,
+                right_stick: true,
+                triggers: false,
+                orientation: false,
+            },
             // Anything else: conservative sticks-only. A Steam Controller lands
             // here too (`sdl:generic:<serial>`), and only its USB ids say that its
             // triggers are analog.
-            _            => CalCaps { gyro: false, sticks: true,  left_stick: true, right_stick: true, triggers: crate::model::is_steam_controller(dev_id), orientation: false },
+            _ => CalCaps {
+                gyro: false,
+                sticks: true,
+                left_stick: true,
+                right_stick: true,
+                triggers: crate::model::is_steam_controller(dev_id),
+                orientation: false,
+            },
         };
     }
-    CalCaps { gyro: false, sticks: false, left_stick: false, right_stick: false, triggers: false, orientation: false }
+    CalCaps {
+        gyro: false,
+        sticks: false,
+        left_stick: false,
+        right_stick: false,
+        triggers: false,
+        orientation: false,
+    }
 }
 
 /// Layout metrics derived from the current `ui.available_width()`. Used to
 /// keep all section widgets aligned and scale with the user's window resize.
 #[derive(Clone, Copy)]
 struct Layout {
-    left_w:    f32,
-    right_w:   f32,
+    left_w: f32,
+    right_w: f32,
     scope_gap: f32,
     /// Single vectorscope / inner-widget cell width (half of right_w minus gap).
-    cell_w:    f32,
+    cell_w: f32,
     /// Vectorscope height (cell is square).
-    cell_h:    f32,
+    cell_h: f32,
     /// Gyro waterfall height — shorter than the vectorscopes per user spec.
-    gyro_h:    f32,
+    gyro_h: f32,
     /// Trigger arc box — half-size of a vectorscope, centered under it.
-    trig_w:    f32,
-    trig_h:    f32,
+    trig_w: f32,
+    trig_h: f32,
 }
 
 impl Layout {
@@ -182,7 +267,16 @@ impl Layout {
         // box around the inner threshold arc + silhouette.
         let trig_w = cell_w * 0.72;
         let trig_h = trig_w;
-        Self { left_w, right_w, scope_gap, cell_w, cell_h, gyro_h, trig_w, trig_h }
+        Self {
+            left_w,
+            right_w,
+            scope_gap,
+            cell_w,
+            cell_h,
+            gyro_h,
+            trig_w,
+            trig_h,
+        }
     }
 }
 
@@ -193,7 +287,13 @@ type LiveSignals = HashMap<(String, String), Signal>;
 fn read_float(live: &LiveSignals, dev: &str, pin: &str) -> f32 {
     match live.get(&(dev.into(), pin.into())) {
         Some(Signal::Float(v)) => *v,
-        Some(Signal::Bool(b))  => if *b { 1.0 } else { 0.0 },
+        Some(Signal::Bool(b)) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
         _ => 0.0,
     }
 }
@@ -207,35 +307,60 @@ fn read_vec2(live: &LiveSignals, dev: &str, x_pin: &str, y_pin: &str) -> (f32, f
 /// only right when measured on a perfectly level surface — anywhere else it
 /// bakes the tilt in and makes things worse — and most uses never need one.
 fn skip_accel_cal(params: &HashMap<String, Value>) -> bool {
-    params.get("skip_accel_cal").and_then(|v| v.as_bool()).unwrap_or(true)
+    params
+        .get("skip_accel_cal")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
 }
 
 fn read_param_f32(canvas: &Canvas, node: NodeId, key: &str, fallback: f32) -> f32 {
-    canvas.snarl.get_node(node)
+    canvas
+        .snarl
+        .get_node(node)
         .and_then(|n| n.params.get(key).and_then(|v| v.as_f64()))
-        .map(|f| f as f32).unwrap_or(fallback)
+        .map(|f| f as f32)
+        .unwrap_or(fallback)
 }
 
-fn read_param_arr<const N: usize>(canvas: &Canvas, node: NodeId, key: &str, fallback: [f32; N]) -> [f32; N] {
-    let Some(arr) = canvas.snarl.get_node(node)
+fn read_param_arr<const N: usize>(
+    canvas: &Canvas,
+    node: NodeId,
+    key: &str,
+    fallback: [f32; N],
+) -> [f32; N] {
+    let Some(arr) = canvas
+        .snarl
+        .get_node(node)
         .and_then(|n| n.params.get(key).and_then(|v| v.as_array().cloned()))
-    else { return fallback; };
-    if arr.len() < N { return fallback; }
+    else {
+        return fallback;
+    };
+    if arr.len() < N {
+        return fallback;
+    }
     let mut out = fallback;
     for i in 0..N {
-        if let Some(v) = arr[i].as_f64() { out[i] = v as f32; }
+        if let Some(v) = arr[i].as_f64() {
+            out[i] = v as f32;
+        }
     }
     out
 }
 
 /// Read a 3-element bool array (`[x, y, z]` invert flags) from node params.
 fn read_invert3(canvas: &Canvas, node: NodeId, key: &str) -> [bool; 3] {
-    let Some(arr) = canvas.snarl.get_node(node)
+    let Some(arr) = canvas
+        .snarl
+        .get_node(node)
         .and_then(|n| n.params.get(key).and_then(|v| v.as_array().cloned()))
-    else { return [false; 3]; };
+    else {
+        return [false; 3];
+    };
     let mut out = [false; 3];
     for i in 0..3.min(arr.len()) {
-        if let Some(b) = arr[i].as_bool() { out[i] = b; }
+        if let Some(b) = arr[i].as_bool() {
+            out[i] = b;
+        }
     }
     out
 }
@@ -261,7 +386,10 @@ struct ScopeBuffer {
 }
 impl Default for ScopeBuffer {
     fn default() -> Self {
-        Self { samples: VecDeque::new(), last: [0.0; 5] }
+        Self {
+            samples: VecDeque::new(),
+            last: [0.0; 5],
+        }
     }
 }
 impl ScopeBuffer {
@@ -272,8 +400,11 @@ impl ScopeBuffer {
         // pixels' worth of slack but the buffer never grows unbounded.
         let cutoff = std::time::Duration::from_millis((SCOPE_WIN_MS * 1.5) as u64);
         while let Some(&(t, _)) = self.samples.front() {
-            if now.duration_since(t) > cutoff { self.samples.pop_front(); }
-            else { break; }
+            if now.duration_since(t) > cutoff {
+                self.samples.pop_front();
+            } else {
+                break;
+            }
         }
         self.samples.push_back((now, frame));
     }
@@ -288,8 +419,8 @@ struct GyroSession {
     /// so each axis's mean has to divide by its own count.
     na: [u32; 5],
     /// Welford running mean per axis [gx, gy, gz, ax, ay].
-    mean:  [f64; 5],
-    m2:    [f64; 5],
+    mean: [f64; 5],
+    m2: [f64; 5],
     scope: ScopeBuffer,
     /// When the last calibration (manual or auto) finished — drives the
     /// green completion glow on the start button.
@@ -366,7 +497,14 @@ impl SpikeRun {
     fn tick(&mut self, dev_id: &str) -> SpikeTick {
         use crate::gyro_cal_overlay::{steady, STEADY_S};
         match self {
-            SpikeRun::Recording { begun, started, cursor, samples, recent, moved_at } => {
+            SpikeRun::Recording {
+                begun,
+                started,
+                cursor,
+                samples,
+                recent,
+                moved_at,
+            } => {
                 let now = Instant::now();
                 if now.duration_since(*begun).as_secs_f32() > SPIKE_GIVE_UP_S {
                     flexinput_devices::spike::capture_stop(dev_id);
@@ -376,7 +514,9 @@ impl SpikeRun {
                 let (got, total) = flexinput_devices::spike::capture_read(dev_id, *cursor);
                 *cursor = total;
                 if total == 0 {
-                    if now.duration_since(*started).as_secs_f32() > SPIKE_CAPTURE_GRACE_S && moved_at.is_none() {
+                    if now.duration_since(*started).as_secs_f32() > SPIKE_CAPTURE_GRACE_S
+                        && moved_at.is_none()
+                    {
                         flexinput_devices::spike::capture_stop(dev_id);
                         *self = SpikeRun::Unavailable;
                     }
@@ -387,10 +527,14 @@ impl SpikeRun {
                     recent.push_back((t, x));
                 }
                 let keep = std::time::Duration::from_secs_f64(STEADY_S);
-                while recent.front().is_some_and(|(t, _)| now.duration_since(*t) > keep) {
+                while recent
+                    .front()
+                    .is_some_and(|(t, _)| now.duration_since(*t) > keep)
+                {
                     recent.pop_front();
                 }
-                let covered = recent.front()
+                let covered = recent
+                    .front()
                     .is_some_and(|(t, _)| now.duration_since(*t).as_secs_f64() >= STEADY_S * 0.6);
                 if covered {
                     let win: Vec<_> = recent.iter().map(|(_, x)| *x).collect();
@@ -408,9 +552,15 @@ impl SpikeRun {
                     let gyro = crate::gyro_cal_overlay::late_gyro_cal(samples, held);
                     *self = match crate::gyro_cal_overlay::spawn_tune(std::mem::take(samples)) {
                         Some(slot) => SpikeRun::Analysing(slot),
-                        None => SpikeRun::Done { tuning: None, prev: None },
+                        None => SpikeRun::Done {
+                            tuning: None,
+                            prev: None,
+                        },
                     };
-                    return SpikeTick { gyro, setting: None };
+                    return SpikeTick {
+                        gyro,
+                        setting: None,
+                    };
                 }
                 SpikeTick::default()
             }
@@ -418,8 +568,14 @@ impl SpikeRun {
                 let Some(result) = slot.lock().ok().and_then(|mut r| r.take()) else {
                     return SpikeTick::default();
                 };
-                *self = SpikeRun::Done { tuning: result, prev: None };
-                SpikeTick { gyro: None, setting: result.and_then(|t| t.setting) }
+                *self = SpikeRun::Done {
+                    tuning: result,
+                    prev: None,
+                };
+                SpikeTick {
+                    gyro: None,
+                    setting: result.and_then(|t| t.setting),
+                }
             }
             _ => SpikeTick::default(),
         }
@@ -435,17 +591,27 @@ impl SpikeRun {
         let weak = crate::settings::tinted_gray(140);
         Some(match self {
             SpikeRun::Idle => return None,
-            SpikeRun::Recording { started, moved_at, .. } => {
+            SpikeRun::Recording {
+                started, moved_at, ..
+            } => {
                 if moved_at.is_some_and(|m| m.elapsed().as_secs_f32() < 1.5) {
                     ("Spike check: moved — keep the pad still".into(), ORANGE)
                 } else {
                     let pct = (started.elapsed().as_secs_f32() / SPIKE_CHECK_S * 100.0).min(100.0);
-                    (format!("Checking for spikes… {pct:.0}% — keep the pad still"), CYAN)
+                    (
+                        format!("Checking for spikes… {pct:.0}% — keep the pad still"),
+                        CYAN,
+                    )
                 }
             }
             SpikeRun::Analysing(_) => ("Analysing spikes…".into(), CYAN),
-            SpikeRun::Done { tuning: None, .. } => ("Spike check: too little data to judge".into(), weak),
-            SpikeRun::Done { tuning: Some(t), prev } => {
+            SpikeRun::Done { tuning: None, .. } => {
+                ("Spike check: too little data to judge".into(), weak)
+            }
+            SpikeRun::Done {
+                tuning: Some(t),
+                prev,
+            } => {
                 let (mut text, col) = crate::gyro_cal_overlay::tuning_summary(t);
                 if let Some((on, sens, w)) = prev {
                     if *on {
@@ -456,8 +622,14 @@ impl SpikeRun {
                 }
                 (text, col)
             }
-            SpikeRun::Unavailable => ("Spike check: this connection has no spike filter".into(), weak),
-            SpikeRun::GaveUp => ("Spike check stopped: the pad didn't stay still".into(), ORANGE),
+            SpikeRun::Unavailable => (
+                "Spike check: this connection has no spike filter".into(),
+                weak,
+            ),
+            SpikeRun::GaveUp => (
+                "Spike check stopped: the pad didn't stay still".into(),
+                ORANGE,
+            ),
         })
     }
 }
@@ -488,7 +660,7 @@ struct OrientSession {
     /// frame). Averaged together to give a clean gravity reference.
     /// `accel_sum[axis] / accel_n[axis]` = mean accel for that pass.
     accel_sum: [[f64; 3]; 3],
-    accel_n:   [u32; 3],
+    accel_n: [u32; 3],
 }
 
 /// Frames to collect for one orientation-axis sampling pass. ~0.5 s at the
@@ -519,14 +691,16 @@ impl Default for StickSession {
             sampling: false,
             l_edge: [0.0; 72],
             r_edge: [0.0; 72],
-            l_center_sum: [0.0; 2], l_center_n: 0,
-            r_center_sum: [0.0; 2], r_center_n: 0,
+            l_center_sum: [0.0; 2],
+            l_center_n: 0,
+            r_center_sum: [0.0; 2],
+            r_center_n: 0,
         }
     }
 }
 
-const TRIG_QUANTIZE: f32 = 1.0 / 255.0;     // ~8-bit step
-const TRIG_JITTER_MARGIN_STEPS: f32 = 3.0;  // shrink max by ~3 quantization steps
+const TRIG_QUANTIZE: f32 = 1.0 / 255.0; // ~8-bit step
+const TRIG_JITTER_MARGIN_STEPS: f32 = 3.0; // shrink max by ~3 quantization steps
 
 #[derive(Clone, Default)]
 struct TriggerSession {
@@ -538,14 +712,14 @@ struct TriggerSession {
     /// Running mean of the top-1% values seen — used to debias the max from
     /// outlier spikes that happen on full-press impact noise.
     l_max_top_sum: f64,
-    l_max_top_n:   u32,
+    l_max_top_n: u32,
     r_max_top_sum: f64,
-    r_max_top_n:   u32,
+    r_max_top_n: u32,
     /// Symmetrically debias the min using the bottom-1% (release-rest noise).
     l_min_bot_sum: f64,
-    l_min_bot_n:   u32,
+    l_min_bot_n: u32,
     r_min_bot_sum: f64,
-    r_min_bot_n:   u32,
+    r_min_bot_n: u32,
     seen: bool,
 }
 
@@ -558,7 +732,10 @@ struct TrackpadSession {
 
 impl Default for TrackpadSession {
     fn default() -> Self {
-        Self { sampling: false, edges: [[0.0; STICK_BUCKETS]; 2] }
+        Self {
+            sampling: false,
+            edges: [[0.0; STICK_BUCKETS]; 2],
+        }
     }
 }
 
@@ -601,7 +778,9 @@ impl Default for WindowState {
     }
 }
 
-fn state_id(node: NodeId) -> egui::Id { egui::Id::new(("cal_state", node)) }
+fn state_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("cal_state", node))
+}
 
 // ── Physical-unit formatting for the scope ────────────────────────
 //
@@ -642,7 +821,6 @@ fn fmt_g(norm: f32) -> String {
     fmt_unit(norm * ACCEL_REF_G, "G")
 }
 
-
 // ── Public entry: render all open windows ────────────────────────────────────
 
 /// Per-device spike-filter settings: (enabled, sensitivity %, window width).
@@ -663,15 +841,32 @@ pub type GyroDriftSettings = Arc<RwLock<HashMap<String, Option<[f32; 3]>>>>;
 /// A `device.source` node's click-jolt settings as the device thread takes them.
 pub(crate) fn click_gate_params(params: &HashMap<String, Value>) -> ClickGateConfig {
     ClickGateConfig {
-        enabled: params.get("click_gate_on").and_then(|v| v.as_bool()).unwrap_or(false),
-        buttons: params.get("click_gate_buttons").and_then(|v| v.as_object())
-            .map(|o| o.iter()
-                .map(|(pin, ms)| (pin.clone(), ms.as_f64().unwrap_or(click_gate::DEFAULT_HOLD_MS as f64) as f32))
-                .collect())
+        enabled: params
+            .get("click_gate_on")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        buttons: params
+            .get("click_gate_buttons")
+            .and_then(|v| v.as_object())
+            .map(|o| {
+                o.iter()
+                    .map(|(pin, ms)| {
+                        (
+                            pin.clone(),
+                            ms.as_f64().unwrap_or(click_gate::DEFAULT_HOLD_MS as f64) as f32,
+                        )
+                    })
+                    .collect()
+            })
             .unwrap_or_default(),
-        lookahead_ms: (params.get("click_gate_lookahead_ms").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32)
+        lookahead_ms: (params
+            .get("click_gate_lookahead_ms")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0) as f32)
             .clamp(0.0, click_gate::MAX_LOOKAHEAD_MS),
-        release_ms: params.get("click_gate_release_ms").and_then(|v| v.as_f64())
+        release_ms: params
+            .get("click_gate_release_ms")
+            .and_then(|v| v.as_f64())
             .map_or(click_gate::DEFAULT_RELEASE_MS, |v| v as f32),
     }
 }
@@ -680,9 +875,18 @@ pub(crate) fn click_gate_params(params: &HashMap<String, Value>) -> ClickGateCon
 /// them: (enabled, sensitivity %, window), defaulting like the filter itself.
 pub(crate) fn spike_params(params: &HashMap<String, Value>) -> (bool, f32, u8) {
     (
-        params.get("spike_suppress").and_then(|v| v.as_bool()).unwrap_or(false),
-        params.get("spike_sensitivity").and_then(|v| v.as_f64()).unwrap_or(50.0) as f32,
-        params.get("spike_window").and_then(|v| v.as_u64()).unwrap_or(3) as u8,
+        params
+            .get("spike_suppress")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        params
+            .get("spike_sensitivity")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(50.0) as f32,
+        params
+            .get("spike_window")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(3) as u8,
     )
 }
 
@@ -695,37 +899,116 @@ pub(crate) fn spike_params(params: &HashMap<String, Value>) -> (bool, f32, u8) {
 /// Every node param this window sets, which is what a file saves and a load
 /// replaces. A setting added to this window belongs here (a test checks).
 const CAL_FILE_KEYS: &[&str] = &[
-    "gyro_offset", "accel_offset", "gyro_calibrated", "gyro_noise_floor", "accel_noise_floor",
-    "skip_accel_cal", "gyro_auto_cal", "gyro_orient_matrix", "gyro_invert", "accel_invert",
-    "gyro_dz_enabled", "gyro_dz_width", "spike_suppress", "spike_sensitivity", "spike_window",
-    "click_gate_on", "click_gate_buttons", "click_gate_lookahead_ms", "click_gate_release_ms",
-    "click_gate_auto", "orientation_baseline",
-    "lstick_center", "rstick_center", "lstick_radial", "rstick_radial", "lstick_scale",
-    "rstick_scale", "sticks_calibrated", "stick_rebound_enabled", "stick_rebound_ms",
-    "deadzone", "deadzone_r",
-    "ltrig_min", "ltrig_max", "rtrig_min", "rtrig_max", "triggers_calibrated",
-    "ltrig_digital_threshold", "rtrig_digital_threshold",
-    "ltrig_effect_mode", "ltrig_effect_values", "rtrig_effect_mode", "rtrig_effect_values",
-    "trig_click_on", "ltrig_click_gain_db", "rtrig_click_gain_db",
-    "ltrig_click_hz", "rtrig_click_hz", "ltrig_click_ms", "rtrig_click_ms",
-    "ltrig_click_soft", "rtrig_click_soft",
-    "ltrig_click_offset", "rtrig_click_offset", "trig_hysteresis", "trig_debounce_ms",
-    "ltrig_press_on", "rtrig_press_on",
-    "ltrig_release_on", "rtrig_release_on", "ltrig_release_gain_db", "rtrig_release_gain_db",
-    "ltrig_release_hz", "rtrig_release_hz", "ltrig_release_ms", "rtrig_release_ms",
-    "ltrig_release_soft", "rtrig_release_soft",
-    "grip_touch", "grip_release",
-    "pad_click_on", "pad_click_release", "pad_click_strong", "pad_click_gain_db",
-    "pad_click_tone", "pad_click_hz", "pad_click_ms", "pad_click_soft", "pad_click_split",
-    "pad_click_on_l", "pad_click_release_l", "pad_click_strong_l", "pad_click_tone_l",
-    "pad_click_gain_db_l", "pad_click_hz_l", "pad_click_ms_l", "pad_click_soft_l",
-    "pad_click_on_r", "pad_click_release_r", "pad_click_strong_r", "pad_click_tone_r",
-    "pad_click_gain_db_r", "pad_click_hz_r", "pad_click_ms_r", "pad_click_soft_r",
-    "tp_stabilize", "tp_click_force", "tp_click_force_l", "tp_click_force_r", "tp_click_hold",
-    "tpad_l_radial", "tpad_r_radial", "tpads_calibrated",
-    "tpad_l_deadzone", "tpad_r_deadzone", "tpad_l_offset", "tpad_r_offset",
+    "gyro_offset",
+    "accel_offset",
+    "gyro_calibrated",
+    "gyro_noise_floor",
+    "accel_noise_floor",
+    "skip_accel_cal",
+    "gyro_auto_cal",
+    "gyro_orient_matrix",
+    "gyro_invert",
+    "accel_invert",
+    "gyro_dz_enabled",
+    "gyro_dz_width",
+    "spike_suppress",
+    "spike_sensitivity",
+    "spike_window",
+    "click_gate_on",
+    "click_gate_buttons",
+    "click_gate_lookahead_ms",
+    "click_gate_release_ms",
+    "click_gate_auto",
+    "orientation_baseline",
+    "lstick_center",
+    "rstick_center",
+    "lstick_radial",
+    "rstick_radial",
+    "lstick_scale",
+    "rstick_scale",
+    "sticks_calibrated",
+    "stick_rebound_enabled",
+    "stick_rebound_ms",
+    "deadzone",
+    "deadzone_r",
+    "ltrig_min",
+    "ltrig_max",
+    "rtrig_min",
+    "rtrig_max",
+    "triggers_calibrated",
+    "ltrig_digital_threshold",
+    "rtrig_digital_threshold",
+    "ltrig_effect_mode",
+    "ltrig_effect_values",
+    "rtrig_effect_mode",
+    "rtrig_effect_values",
+    "trig_click_on",
+    "ltrig_click_gain_db",
+    "rtrig_click_gain_db",
+    "ltrig_click_hz",
+    "rtrig_click_hz",
+    "ltrig_click_ms",
+    "rtrig_click_ms",
+    "ltrig_click_soft",
+    "rtrig_click_soft",
+    "ltrig_click_offset",
+    "rtrig_click_offset",
+    "trig_hysteresis",
+    "trig_debounce_ms",
+    "ltrig_press_on",
+    "rtrig_press_on",
+    "ltrig_release_on",
+    "rtrig_release_on",
+    "ltrig_release_gain_db",
+    "rtrig_release_gain_db",
+    "ltrig_release_hz",
+    "rtrig_release_hz",
+    "ltrig_release_ms",
+    "rtrig_release_ms",
+    "ltrig_release_soft",
+    "rtrig_release_soft",
+    "grip_touch",
+    "grip_release",
+    "pad_click_on",
+    "pad_click_release",
+    "pad_click_strong",
+    "pad_click_gain_db",
+    "pad_click_tone",
+    "pad_click_hz",
+    "pad_click_ms",
+    "pad_click_soft",
+    "pad_click_split",
+    "pad_click_on_l",
+    "pad_click_release_l",
+    "pad_click_strong_l",
+    "pad_click_tone_l",
+    "pad_click_gain_db_l",
+    "pad_click_hz_l",
+    "pad_click_ms_l",
+    "pad_click_soft_l",
+    "pad_click_on_r",
+    "pad_click_release_r",
+    "pad_click_strong_r",
+    "pad_click_tone_r",
+    "pad_click_gain_db_r",
+    "pad_click_hz_r",
+    "pad_click_ms_r",
+    "pad_click_soft_r",
+    "tp_stabilize",
+    "tp_click_force",
+    "tp_click_force_l",
+    "tp_click_force_r",
+    "tp_click_hold",
+    "tpad_l_radial",
+    "tpad_r_radial",
+    "tpads_calibrated",
+    "tpad_l_deadzone",
+    "tpad_r_deadzone",
+    "tpad_l_offset",
+    "tpad_r_offset",
     // The pad's own options, beside its card and node header.
-    "digital_triggers", "suppress_touch_misc",
+    "digital_triggers",
+    "suppress_touch_misc",
 ];
 /// The format's marker, and its version.
 const CAL_FILE_MARKER: &str = "flexinput_calibration";
@@ -757,8 +1040,12 @@ struct CalFileStatus {
     at: Instant,
 }
 
-fn cal_file_event_id(node: NodeId) -> egui::Id { egui::Id::new(("cal_file_event", node)) }
-fn cal_file_status_id(node: NodeId) -> egui::Id { egui::Id::new(("cal_file_status", node)) }
+fn cal_file_event_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("cal_file_event", node))
+}
+fn cal_file_status_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("cal_file_status", node))
+}
 
 fn cal_file_contents(params: &HashMap<String, Value>, device: &str) -> Value {
     serde_json::json!({ CAL_FILE_MARKER: CAL_FILE_VERSION, "device": device, "settings": calibration_of(params) })
@@ -766,7 +1053,8 @@ fn cal_file_contents(params: &HashMap<String, Value>, device: &str) -> Value {
 
 /// A node's calibration: those of [`CAL_FILE_KEYS`] it has set.
 pub(crate) fn calibration_of(params: &HashMap<String, Value>) -> serde_json::Map<String, Value> {
-    CAL_FILE_KEYS.iter()
+    CAL_FILE_KEYS
+        .iter()
         .filter_map(|k| params.get(*k).map(|v| (k.to_string(), v.clone())))
         .collect()
 }
@@ -781,11 +1069,24 @@ pub(crate) fn calibration_of(params: &HashMap<String, Value>) -> serde_json::Map
 /// its type would hand one unit's offsets and centres to another, so Save as
 /// default leaves these out.
 const CAL_MEASURED_KEYS: &[&str] = &[
-    "gyro_offset", "accel_offset", "gyro_calibrated", "gyro_noise_floor", "accel_noise_floor",
+    "gyro_offset",
+    "accel_offset",
+    "gyro_calibrated",
+    "gyro_noise_floor",
+    "accel_noise_floor",
     "orientation_baseline",
-    "lstick_center", "rstick_center", "lstick_radial", "rstick_radial", "lstick_scale",
-    "rstick_scale", "sticks_calibrated",
-    "ltrig_min", "ltrig_max", "rtrig_min", "rtrig_max", "triggers_calibrated",
+    "lstick_center",
+    "rstick_center",
+    "lstick_radial",
+    "rstick_radial",
+    "lstick_scale",
+    "rstick_scale",
+    "sticks_calibrated",
+    "ltrig_min",
+    "ltrig_max",
+    "rtrig_min",
+    "rtrig_max",
+    "triggers_calibrated",
 ];
 
 /// The name a pad's type goes by, for its default and a tab's memory: its id's
@@ -795,13 +1096,18 @@ pub(crate) fn device_type_for(dev_id: &str, steam_controller: bool) -> String {
     if steam_controller {
         return "steam_controller".into();
     }
-    crate::canvas::remapper_icons::phys_pad_slug(dev_id).unwrap_or("pad").to_string()
+    crate::canvas::remapper_icons::phys_pad_slug(dev_id)
+        .unwrap_or("pad")
+        .to_string()
 }
 
 /// A node's pad type: as noted when the node was made (`device_type`), else from
 /// its id, for a node made before that.
 pub(crate) fn device_type(dev_id: &str, params: &HashMap<String, Value>) -> String {
-    params.get("device_type").and_then(|v| v.as_str()).map(str::to_owned)
+    params
+        .get("device_type")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
         .unwrap_or_else(|| device_type_for(dev_id, crate::model::is_steam_controller(dev_id)))
 }
 
@@ -833,7 +1139,10 @@ fn calibration_default(device_type: &str) -> Option<serde_json::Map<String, Valu
 
 /// Make a node's calibration, past what was measured off it, its type's default,
 /// and write every default to the file.
-fn save_calibration_default(device_type: &str, params: &HashMap<String, Value>) -> Result<(), String> {
+fn save_calibration_default(
+    device_type: &str,
+    params: &HashMap<String, Value>,
+) -> Result<(), String> {
     let mut all = cal_defaults().write().map_err(|e| e.to_string())?;
     all.insert(device_type.to_owned(), default_from(params));
     let doc = serde_json::json!({ "flexinput_calibration_defaults": 1, "types": &*all });
@@ -856,7 +1165,9 @@ pub(crate) fn start_calibration(
     dev_id: &str,
     device_type: &str,
 ) {
-    let settings = memory.by_id.get(dev_id)
+    let settings = memory
+        .by_id
+        .get(dev_id)
         .or_else(|| memory.by_type.get(device_type))
         .cloned()
         .or_else(|| calibration_default(device_type));
@@ -878,9 +1189,14 @@ pub(crate) fn pad_calibration(
     device_type: &str,
     default_deadzone: f32,
 ) -> flexinput_engine::eval::PadCalibration {
-    let source = canvas.snarl.nodes_ids_data().map(|(_, n)| &n.value).find(|n| {
-        n.module_id == "device.source" && n.params.get("device_id").and_then(|v| v.as_str()) == Some(dev_id)
-    });
+    let source = canvas
+        .snarl
+        .nodes_ids_data()
+        .map(|(_, n)| &n.value)
+        .find(|n| {
+            n.module_id == "device.source"
+                && n.params.get("device_id").and_then(|v| v.as_str()) == Some(dev_id)
+        });
     if let Some(n) = source {
         return flexinput_engine::eval::PadCalibration::from_params(&n.params);
     }
@@ -891,15 +1207,26 @@ pub(crate) fn pad_calibration(
 }
 
 fn cal_file_parse(text: &str) -> Result<CalFile, String> {
-    let doc: Value = serde_json::from_str(text).map_err(|_| "it isn't a calibration file".to_string())?;
-    let version = doc.get(CAL_FILE_MARKER).and_then(|v| v.as_u64())
+    let doc: Value =
+        serde_json::from_str(text).map_err(|_| "it isn't a calibration file".to_string())?;
+    let version = doc
+        .get(CAL_FILE_MARKER)
+        .and_then(|v| v.as_u64())
         .ok_or("it isn't a calibration file")?;
     if version > CAL_FILE_VERSION {
         return Err("it was saved by a newer version of FlexInput".to_string());
     }
     Ok(CalFile {
-        device: doc.get("device").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        settings: doc.get("settings").and_then(|v| v.as_object()).cloned().unwrap_or_default(),
+        device: doc
+            .get("device")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        settings: doc
+            .get("settings")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default(),
     })
 }
 
@@ -909,19 +1236,33 @@ fn cal_file_parse(text: &str) -> Result<CalFile, String> {
 fn cal_file_apply(params: &mut HashMap<String, Value>, file: &CalFile) {
     for key in CAL_FILE_KEYS {
         match file.settings.get(*key).filter(|v| !v.is_null()) {
-            Some(v) => { params.insert(key.to_string(), v.clone()); }
-            None => { params.remove(*key); }
+            Some(v) => {
+                params.insert(key.to_string(), v.clone());
+            }
+            None => {
+                params.remove(*key);
+            }
         }
     }
 }
 
 /// A file name to suggest for a pad, whatever its name has in it.
 fn cal_file_name(device: &str) -> String {
-    let name: String = device.chars()
-        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+    let name: String = device
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let name = name.trim().trim_end_matches('.');
-    format!("{}.fxcal", if name.is_empty() { "calibration" } else { name })
+    format!(
+        "{}.fxcal",
+        if name.is_empty() { "calibration" } else { name }
+    )
 }
 
 fn cal_file_send(ctx: &egui::Context, node: NodeId, event: CalFileEvent) {
@@ -939,14 +1280,24 @@ fn cal_file_save(ctx: &egui::Context, node: NodeId, device: String, contents: Va
                 .add_filter("FlexInput Calibration", &["fxcal"])
                 .set_file_name(cal_file_name(&device))
                 .save_file()
-        }) else { return };
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let written = serde_json::to_string_pretty(&contents).map_err(|e| e.to_string())
+        }) else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let written = serde_json::to_string_pretty(&contents)
+            .map_err(|e| e.to_string())
             .and_then(|json| std::fs::write(&path, json).map_err(|e| e.to_string()));
-        cal_file_send(&ctx, node, match written {
-            Ok(()) => CalFileEvent::Saved(name),
-            Err(e) => CalFileEvent::Failed(format!("Couldn't save {name}: {e}")),
-        });
+        cal_file_send(
+            &ctx,
+            node,
+            match written {
+                Ok(()) => CalFileEvent::Saved(name),
+                Err(e) => CalFileEvent::Failed(format!("Couldn't save {name}: {e}")),
+            },
+        );
     });
 }
 
@@ -955,21 +1306,41 @@ fn cal_file_load(ctx: &egui::Context, node: NodeId) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         let Some(path) = crate::overlay::with_overlay_not_topmost(|| {
-            rfd::FileDialog::new().add_filter("FlexInput Calibration", &["fxcal"]).pick_file()
-        }) else { return };
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string())
+            rfd::FileDialog::new()
+                .add_filter("FlexInput Calibration", &["fxcal"])
+                .pick_file()
+        }) else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let read = std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
             .and_then(|text| cal_file_parse(&text));
-        cal_file_send(&ctx, node, match read {
-            Ok(file) => CalFileEvent::Loaded(name, file),
-            Err(e) => CalFileEvent::Failed(format!("Couldn't load {name}: {e}.")),
-        });
+        cal_file_send(
+            &ctx,
+            node,
+            match read {
+                Ok(file) => CalFileEvent::Loaded(name, file),
+                Err(e) => CalFileEvent::Failed(format!("Couldn't load {name}: {e}.")),
+            },
+        );
     });
 }
 
 /// Act on a dialog's result, if one has arrived for this window.
-fn cal_file_receive(ctx: &egui::Context, canvas: &mut Canvas, node_id: NodeId, dev_id: &str, display_name: &str) {
-    let Some(event) = ctx.data(|d| d.get_temp::<CalFileEvent>(cal_file_event_id(node_id))) else { return };
+fn cal_file_receive(
+    ctx: &egui::Context,
+    canvas: &mut Canvas,
+    node_id: NodeId,
+    dev_id: &str,
+    display_name: &str,
+) {
+    let Some(event) = ctx.data(|d| d.get_temp::<CalFileEvent>(cal_file_event_id(node_id))) else {
+        return;
+    };
     ctx.data_mut(|d| d.remove::<CalFileEvent>(cal_file_event_id(node_id)));
     let (text, failed) = match event {
         CalFileEvent::Saved(name) => (format!("Saved to {name}."), false),
@@ -984,7 +1355,13 @@ fn cal_file_receive(ctx: &egui::Context, canvas: &mut Canvas, node_id: NodeId, d
             ctx.data_mut(|d| {
                 if let Some(mut st) = d.get_temp::<WindowState>(state_id(node_id)) {
                     st.spikes.cancel(dev_id);
-                    d.insert_temp(state_id(node_id), WindowState { scope_win_ms: st.scope_win_ms, ..Default::default() });
+                    d.insert_temp(
+                        state_id(node_id),
+                        WindowState {
+                            scope_win_ms: st.scope_win_ms,
+                            ..Default::default()
+                        },
+                    );
                 }
                 d.insert_temp(orient_baseline_id(node_id), OrientBaseline::default());
             });
@@ -997,18 +1374,37 @@ fn cal_file_receive(ctx: &egui::Context, canvas: &mut Canvas, node_id: NodeId, d
             (format!("Loaded {name}.{from}"), false)
         }
     };
-    ctx.data_mut(|d| d.insert_temp(cal_file_status_id(node_id), CalFileStatus { text, failed, at: Instant::now() }));
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            cal_file_status_id(node_id),
+            CalFileStatus {
+                text,
+                failed,
+                at: Instant::now(),
+            },
+        )
+    });
 }
 
 /// The result of the last save or load, for a few seconds.
 fn cal_file_status_line(ui: &mut egui::Ui, node_id: NodeId) {
-    let Some(status) = ui.ctx().data(|d| d.get_temp::<CalFileStatus>(cal_file_status_id(node_id))) else { return };
+    let Some(status) = ui
+        .ctx()
+        .data(|d| d.get_temp::<CalFileStatus>(cal_file_status_id(node_id)))
+    else {
+        return;
+    };
     if status.at.elapsed().as_secs_f32() > CAL_FILE_STATUS_SECS {
-        ui.ctx().data_mut(|d| d.remove::<CalFileStatus>(cal_file_status_id(node_id)));
+        ui.ctx()
+            .data_mut(|d| d.remove::<CalFileStatus>(cal_file_status_id(node_id)));
         return;
     }
     let text = egui::RichText::new(status.text).size(crate::settings::ui_size(INSTRUCT_SIZE));
-    ui.label(if status.failed { text.color(ORANGE) } else { text.weak() });
+    ui.label(if status.failed {
+        text.color(ORANGE)
+    } else {
+        text.weak()
+    });
 }
 
 /// What the title bar's buttons were clicked for this frame.
@@ -1032,10 +1428,15 @@ fn cal_file_buttons(
     node_id: NodeId,
 ) -> CalFileClicks {
     let style = ctx.style();
-    let height = ctx.fonts_mut(|f| f.row_height(&egui::TextStyle::Heading.resolve(&style)))
-        .max(style.spacing.interact_size.y) + margin.sum().y;
+    let height = ctx
+        .fonts_mut(|f| f.row_height(&egui::TextStyle::Heading.resolve(&style)))
+        .max(style.spacing.interact_size.y)
+        + margin.sum().y;
     // The rest of the title bar's width is the close button, which is square.
-    let strip = egui::Rect::from_min_size(window.rect.min, egui::vec2((window.rect.width() - height).max(0.0), height));
+    let strip = egui::Rect::from_min_size(
+        window.rect.min,
+        egui::vec2((window.rect.width() - height).max(0.0), height),
+    );
     let mut ui = egui::Ui::new(
         ctx.clone(),
         egui::Id::new(("cal_file_buttons", node_id)),
@@ -1046,24 +1447,41 @@ fn cal_file_buttons(
     );
     let backdrop = ui.painter().add(egui::Shape::Noop);
     ui.spacing_mut().item_spacing.x = 4.0;
-    let load = ui.small_button("Load…")
+    let load = ui
+        .small_button("Load…")
         .on_hover_text("Replace this pad's calibration settings with those in a .fxcal file.")
         .clicked();
-    let save = ui.small_button("Save…")
-        .on_hover_text("Save this pad's calibration settings to a .fxcal file, to use them on\n\
-                        another patch or PC, or when it connects another way.")
+    let save = ui
+        .small_button("Save…")
+        .on_hover_text(
+            "Save this pad's calibration settings to a .fxcal file, to use them on\n\
+                        another patch or PC, or when it connects another way.",
+        )
         .clicked();
-    let save_default = ui.small_button("Save as default")
-        .on_hover_text("Start every pad of this type you add from now on with these settings:\n\
+    let save_default = ui
+        .small_button("Save as default")
+        .on_hover_text(
+            "Start every pad of this type you add from now on with these settings:\n\
                         trigger points and clicks, hysteresis, deadzones, filters and the rest.\n\
                         What this pad's own calibration measured (gyro and accel offsets, stick\n\
-                        centres, trigger ranges) stays with this pad, and isn't included.")
+                        centres, trigger ranges) stays with this pad, and isn't included.",
+        )
         .clicked();
     let used = ui.min_rect();
     // Short of the strip's edges: those are the window's border and the title's rule.
-    let cover = egui::Rect::from_x_y_ranges((used.left() - 6.0)..=used.right(), strip.shrink(2.0).y_range());
-    ui.painter().set(backdrop, egui::epaint::RectShape::filled(cover, 0, style.visuals.window_fill));
-    CalFileClicks { save, load, save_default }
+    let cover = egui::Rect::from_x_y_ranges(
+        (used.left() - 6.0)..=used.right(),
+        strip.shrink(2.0).y_range(),
+    );
+    ui.painter().set(
+        backdrop,
+        egui::epaint::RectShape::filled(cover, 0, style.visuals.window_fill),
+    );
+    CalFileClicks {
+        save,
+        load,
+        save_default,
+    }
 }
 
 pub fn show_windows(
@@ -1076,11 +1494,18 @@ pub fn show_windows(
     gyro_drift: &GyroDriftSettings,
     click_gates: &ClickGateSettings,
 ) {
-    let entries: Vec<(NodeId, String, String, Vec<String>)> = open.iter()
+    let entries: Vec<(NodeId, String, String, Vec<String>)> = open
+        .iter()
         .filter_map(|&nid| {
             let n = canvas.snarl.get_node(nid)?;
-            if n.module_id != "device.source" { return None; }
-            let dev_id = n.params.get("device_id").and_then(|v| v.as_str())?.to_string();
+            if n.module_id != "device.source" {
+                return None;
+            }
+            let dev_id = n
+                .params
+                .get("device_id")
+                .and_then(|v| v.as_str())?
+                .to_string();
             Some((nid, n.display_name.clone(), dev_id, node_pin_ids(n)))
         })
         .collect();
@@ -1100,7 +1525,7 @@ pub fn show_windows(
         let screen = ctx.content_rect();
         // Default to a compact size matching the min, so the window opens
         // as small as it can go and the user can grow it if needed.
-        let min_w = (screen.width()  * 0.40).clamp(480.0, 700.0);
+        let min_w = (screen.width() * 0.40).clamp(480.0, 700.0);
         let default_w = min_w;
         let default_h = (screen.height() * 0.75).max(CAL_MIN_H);
         // Opaque window frame — without an explicit fill the tab strip's
@@ -1123,15 +1548,31 @@ pub fn show_windows(
             .show(ctx, |ui| {
                 scaled_below_ref_width(ui, |ui| {
                     cal_file_status_line(ui, node_id);
-                    draw_window_body(ui, canvas, node_id, &dev_id, caps, live, scope_taps,
-                        spike_settings, gyro_drift, click_gates);
+                    draw_window_body(
+                        ui,
+                        canvas,
+                        node_id,
+                        &dev_id,
+                        caps,
+                        live,
+                        scope_taps,
+                        spike_settings,
+                        gyro_drift,
+                        click_gates,
+                    );
                 });
             });
         if let Some(window) = window {
-            let clicks = cal_file_buttons(ctx, &window.response, window_frame.inner_margin, node_id);
+            let clicks =
+                cal_file_buttons(ctx, &window.response, window_frame.inner_margin, node_id);
             if clicks.save {
                 if let Some(n) = canvas.snarl.get_node(node_id) {
-                    cal_file_save(ctx, node_id, display_name.clone(), cal_file_contents(&n.params, &display_name));
+                    cal_file_save(
+                        ctx,
+                        node_id,
+                        display_name.clone(),
+                        cal_file_contents(&n.params, &display_name),
+                    );
                 }
             }
             if clicks.load {
@@ -1139,16 +1580,29 @@ pub fn show_windows(
             }
             if clicks.save_default {
                 if let Some(n) = canvas.snarl.get_node(node_id) {
-                    let saved = save_calibration_default(&device_type(&dev_id, &n.params), &n.params);
-                    let kind = display_name.rsplit_once(" #")
+                    let saved =
+                        save_calibration_default(&device_type(&dev_id, &n.params), &n.params);
+                    let kind = display_name
+                        .rsplit_once(" #")
                         .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
                         .map_or(display_name.as_str(), |(base, _)| base);
                     let (text, failed) = match saved {
-                        Ok(()) => (format!("Saved as the default for every {kind} you add."), false),
+                        Ok(()) => (
+                            format!("Saved as the default for every {kind} you add."),
+                            false,
+                        ),
                         Err(e) => (format!("Couldn't save the default: {e}."), true),
                     };
-                    ctx.data_mut(|d| d.insert_temp(cal_file_status_id(node_id),
-                        CalFileStatus { text, failed, at: Instant::now() }));
+                    ctx.data_mut(|d| {
+                        d.insert_temp(
+                            cal_file_status_id(node_id),
+                            CalFileStatus {
+                                text,
+                                failed,
+                                at: Instant::now(),
+                            },
+                        )
+                    });
                 }
             }
         }
@@ -1166,7 +1620,9 @@ pub fn show_windows(
             close_click_jolt_window(ctx, node_id, &dev_id);
         }
     }
-    for nid in to_close { open.remove(&nid); }
+    for nid in to_close {
+        open.remove(&nid);
+    }
 }
 
 /// Content width (points) below which the window body stops reflowing and is
@@ -1199,18 +1655,16 @@ fn scaled_below_ref_width(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui
     let to_global = egui::emath::TSTransform::from_translation(origin.to_vec2())
         * egui::emath::TSTransform::from_scaling(k);
     ui.ctx().set_transform_layer(layer, to_global);
-    let mut inner = ui.new_child(
-        egui::UiBuilder::new()
-            .layer_id(layer)
-            .max_rect(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(CAL_REF_W, f32::INFINITY))),
-    );
+    let mut inner = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(
+        egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(CAL_REF_W, f32::INFINITY)),
+    ));
     inner.set_clip_rect(to_global.inverse() * ui.clip_rect());
     add_contents(&mut inner);
     let h = inner.min_rect().height() * k;
     ui.allocate_space(egui::vec2(avail, h));
 }
 
-// ── Auto-calibration: flat + still watcher ───────────────────────────────────
+// ── Auto-calibration: flat + still watcher ─────────────────────────────────
 //
 // Runs every app frame (independent of the calibration window) for each
 // device.source node that opted in via `gyro_auto_cal`. Keeps a rolling
@@ -1219,6 +1673,15 @@ fn scaled_below_ref_width(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui
 // flat on a level surface do the buffer means become the new offsets and
 // its variance the new noise floors (one atomic write) — then the watcher
 // stays in cooldown until the controller is picked up again.
+
+/// Auto-calibrate is retired as an option: the gyro warm-up capture
+/// (`warmup_overlay`) learns the pad model's cold→warm drift and
+/// compensates it live, which is the same "recalibrate while it lies
+/// still" idea done properly across the whole warm-up — and the two
+/// together would only fight over `gyro_offset`. The watcher, its
+/// checkbox and the saved `gyro_auto_cal` param are all kept intact in
+/// case it comes back; a param saved `true` just sits dormant now.
+pub(crate) const AUTO_CAL_ENABLED: bool = false;
 
 /// How long the pad must be flat + still before auto-calibration fires. The
 /// stats come from this whole window and apply ATOMICALLY at its end — any
@@ -1246,11 +1709,15 @@ struct AutoCalState {
     cooldown: bool,
 }
 
-fn auto_cal_id(node: NodeId) -> egui::Id { egui::Id::new(("auto_cal", node)) }
+fn auto_cal_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("auto_cal", node))
+}
 
 /// Completion-glow timestamp, separate from `WindowState` so the device-card
 /// Calibrate buttons can glow green even when the window is closed (auto-cal).
-fn cal_glow_id(node: NodeId) -> egui::Id { egui::Id::new(("cal_done_glow", node)) }
+fn cal_glow_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("cal_done_glow", node))
+}
 
 /// Light the completion glow on a device card's Calibrate buttons, for a
 /// calibration that finished outside the window (Calibrate Gyro's prompt).
@@ -1265,15 +1732,22 @@ pub(crate) fn mark_calibrated(ctx: &egui::Context, node: NodeId) {
 pub fn calibrate_button_activity(ui: &egui::Ui, node: NodeId, rect: egui::Rect) {
     let (sampling, done) = ui.ctx().data(|d| {
         let win = d.get_temp::<WindowState>(state_id(node));
-        let sampling = win.as_ref()
-            .map(|s| s.gyro.sampling || s.stick.sampling || s.trig.sampling
-                || s.orient.sampling_axis.is_some())
+        let sampling = win
+            .as_ref()
+            .map(|s| {
+                s.gyro.sampling
+                    || s.stick.sampling
+                    || s.trig.sampling
+                    || s.orient.sampling_axis.is_some()
+            })
             .unwrap_or(false);
         // Manual completions live in WindowState; auto-cal also stamps the
         // standalone key so the glow works with the window closed. Take the
         // most recent so neither can shadow a fresh one with a stale one.
-        let done = match (d.get_temp::<Instant>(cal_glow_id(node)),
-                          win.and_then(|s| s.gyro.done_at)) {
+        let done = match (
+            d.get_temp::<Instant>(cal_glow_id(node)),
+            win.and_then(|s| s.gyro.done_at),
+        ) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
@@ -1287,28 +1761,49 @@ pub fn calibrate_button_activity(ui: &egui::Ui, node: NodeId, rect: egui::Rect) 
 }
 
 pub fn auto_cal_tick(ctx: &egui::Context, canvas: &mut Canvas, live: &LiveSignals) {
-    let candidates: Vec<(NodeId, String, bool, Vec<String>)> = canvas.snarl.node_ids()
-        .filter(|(_, n)| n.module_id == "device.source"
-            && n.params.get("gyro_auto_cal").and_then(|v| v.as_bool()).unwrap_or(false))
+    // Retired in favour of the warm-up capture (see [`AUTO_CAL_ENABLED`]).
+    if !AUTO_CAL_ENABLED {
+        return;
+    }
+    let candidates: Vec<(NodeId, String, bool, Vec<String>)> = canvas
+        .snarl
+        .node_ids()
+        .filter(|(_, n)| {
+            n.module_id == "device.source"
+                && n.params
+                    .get("gyro_auto_cal")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+        })
         .filter_map(|(id, n)| {
-            let dev = n.params.get("device_id").and_then(|v| v.as_str())?.to_string();
+            let dev = n
+                .params
+                .get("device_id")
+                .and_then(|v| v.as_str())?
+                .to_string();
             let skip_accel = skip_accel_cal(&n.params);
             Some((id, dev, skip_accel, node_pin_ids(n)))
         })
         .collect();
 
     for (node_id, dev_id, skip_accel, pin_ids) in candidates {
-        if !caps_for_pins(&dev_id, &pin_ids).gyro { continue; }
+        if !caps_for_pins(&dev_id, &pin_ids).gyro {
+            continue;
+        }
         // Device disconnected → its pins vanish; read_float would return
         // steady zeros, which look perfectly "still". Require a live stream.
-        if !live.contains_key(&(dev_id.clone(), "gyro_x".to_string())) { continue; }
+        if !live.contains_key(&(dev_id.clone(), "gyro_x".to_string())) {
+            continue;
+        }
         // A manual sampling session owns the offsets while it runs.
         let manual = ctx.data(|d| {
             d.get_temp::<WindowState>(state_id(node_id))
                 .map(|s| s.gyro.sampling)
                 .unwrap_or(false)
         });
-        if manual { continue; }
+        if manual {
+            continue;
+        }
 
         let raw = [
             read_float(live, &dev_id, "gyro_x"),
@@ -1321,17 +1816,28 @@ pub fn auto_cal_tick(ctx: &egui::Context, canvas: &mut Canvas, live: &LiveSignal
 
         let fired = ctx.data_mut(|d| {
             let st = d.get_temp_mut_or_insert_with::<AutoCalState>(
-                auto_cal_id(node_id), AutoCalState::default);
+                auto_cal_id(node_id),
+                AutoCalState::default,
+            );
             let now = Instant::now();
             st.buf.push_back((now, raw));
             let keep = std::time::Duration::from_secs_f32(AUTOCAL_WINDOW_S * 1.25);
-            while st.buf.front().map(|(t, _)| now.duration_since(*t) > keep).unwrap_or(false) {
+            while st
+                .buf
+                .front()
+                .map(|(t, _)| now.duration_since(*t) > keep)
+                .unwrap_or(false)
+            {
                 st.buf.pop_front();
             }
-            let span = st.buf.front()
+            let span = st
+                .buf
+                .front()
                 .map(|(t, _)| now.duration_since(*t).as_secs_f32())
                 .unwrap_or(0.0);
-            if span < AUTOCAL_WINDOW_S || st.buf.len() < 30 { return None; }
+            if span < AUTOCAL_WINDOW_S || st.buf.len() < 30 {
+                return None;
+            }
 
             let mut mn = [f32::INFINITY; 6];
             let mut mx = [f32::NEG_INFINITY; 6];
@@ -1344,7 +1850,9 @@ pub fn auto_cal_tick(ctx: &egui::Context, canvas: &mut Canvas, live: &LiveSignal
                 }
             }
             let n = st.buf.len() as f64;
-            for m in &mut mean { *m /= n; }
+            for m in &mut mean {
+                *m /= n;
+            }
 
             let still = (0..3).all(|i| mx[i] - mn[i] < AUTOCAL_GYRO_P2P)
                 && (3..6).all(|i| mx[i] - mn[i] < AUTOCAL_ACCEL_P2P);
@@ -1353,11 +1861,15 @@ pub fn auto_cal_tick(ctx: &egui::Context, canvas: &mut Canvas, live: &LiveSignal
                 st.cooldown = false;
                 return None;
             }
-            if st.cooldown { return None; }
+            if st.cooldown {
+                return None;
+            }
             let flat = mean[3].abs() < AUTOCAL_FLAT_XY
                 && mean[4].abs() < AUTOCAL_FLAT_XY
                 && (AUTOCAL_FLAT_Z.0..=AUTOCAL_FLAT_Z.1).contains(&(mean[5].abs() as f32));
-            if !flat { return None; }
+            if !flat {
+                return None;
+            }
 
             let mut var = [0.0_f64; 6];
             for (_, s) in &st.buf {
@@ -1366,7 +1878,9 @@ pub fn auto_cal_tick(ctx: &egui::Context, canvas: &mut Canvas, live: &LiveSignal
                     var[i] += dv * dv;
                 }
             }
-            for v in &mut var { *v /= n; }
+            for v in &mut var {
+                *v /= n;
+            }
             st.cooldown = true;
             Some((mean, var))
         });
@@ -1377,15 +1891,22 @@ pub fn auto_cal_tick(ctx: &egui::Context, canvas: &mut Canvas, live: &LiveSignal
         let g_floor = (var[0] + var[1] + var[2]).sqrt() as f32;
         let a_floor = ((var[3] + var[4]) * 1.5).sqrt() as f32;
         if let Some(nd) = canvas.snarl.get_node_mut(node_id) {
-            nd.params.insert("gyro_offset".into(),
-                serde_json::json!([snap(mean[0]), snap(mean[1]), snap(mean[2])]));
+            nd.params.insert(
+                "gyro_offset".into(),
+                serde_json::json!([snap(mean[0]), snap(mean[1]), snap(mean[2])]),
+            );
             if !skip_accel {
-                nd.params.insert("accel_offset".into(),
-                    serde_json::json!([snap(mean[3]), snap(mean[4]), 0.0_f32]));
+                nd.params.insert(
+                    "accel_offset".into(),
+                    serde_json::json!([snap(mean[3]), snap(mean[4]), 0.0_f32]),
+                );
             }
-            nd.params.insert("gyro_calibrated".into(), Value::Bool(true));
-            nd.params.insert("gyro_noise_floor".into(), serde_json::json!(g_floor));
-            nd.params.insert("accel_noise_floor".into(), serde_json::json!(a_floor));
+            nd.params
+                .insert("gyro_calibrated".into(), Value::Bool(true));
+            nd.params
+                .insert("gyro_noise_floor".into(), serde_json::json!(g_floor));
+            nd.params
+                .insert("accel_noise_floor".into(), serde_json::json!(a_floor));
         }
         // Light the completion glow: on the device-card Calibrate buttons
         // always, and inside the calibration window if it's open.
@@ -1401,7 +1922,9 @@ pub fn auto_cal_tick(ctx: &egui::Context, canvas: &mut Canvas, live: &LiveSignal
 
 /// Whether a capture in this window's state is running.
 fn window_busy(ui: &egui::Ui, node_id: NodeId, busy: impl FnOnce(&WindowState) -> bool) -> bool {
-    ui.ctx().data(|d| d.get_temp::<WindowState>(state_id(node_id))).is_some_and(|s| busy(&s))
+    ui.ctx()
+        .data(|d| d.get_temp::<WindowState>(state_id(node_id)))
+        .is_some_and(|s| busy(&s))
 }
 
 fn draw_window_body(
@@ -1418,7 +1941,17 @@ fn draw_window_body(
 ) {
     let lo = Layout::compute(ui);
     if caps.gyro {
-        gyro_section(ui, canvas, node_id, dev_id, live, lo, scope_taps, spike_settings, click_gates);
+        gyro_section(
+            ui,
+            canvas,
+            node_id,
+            dev_id,
+            live,
+            lo,
+            scope_taps,
+            spike_settings,
+            click_gates,
+        );
         ui.separator();
     }
     if caps.orientation {
@@ -1481,19 +2014,32 @@ fn grip_touch_section(
     lo: Layout,
 ) {
     use flexinput_engine::eval::{TrackpadCal, TRACKPAD_DEADZONE_MAX, TRACKPAD_OFFSET_MAX};
-    let done = canvas.snarl.get_node(node_id)
+    let done = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("tpads_calibrated").and_then(|v| v.as_bool()))
         .unwrap_or(false);
-    if !section_header(ui, node_id, "Grip and Touch", done, window_busy(ui, node_id, |s| s.tpad.sampling)) {
+    if !section_header(
+        ui,
+        node_id,
+        "Grip and Touch",
+        done,
+        window_busy(ui, node_id, |s| s.tpad.sampling),
+    ) {
         return;
     }
-    let cals: [TrackpadCal; 2] = ["l", "r"].map(|side| canvas.snarl.get_node(node_id)
-        .map(|n| TrackpadCal::from_params(&n.params, side))
-        .unwrap_or_default());
+    let cals: [TrackpadCal; 2] = ["l", "r"].map(|side| {
+        canvas
+            .snarl
+            .get_node(node_id)
+            .map(|n| TrackpadCal::from_params(&n.params, side))
+            .unwrap_or_default()
+    });
     // Each pad's finger as the reader hands it on, before calibration.
     let raw: [Option<[f32; 2]>; 2] = std::array::from_fn(|i| {
         let [px, py, pa] = TPAD_FIELDS[i];
-        (read_float(live, dev_id, pa) > 0.5).then(|| [read_float(live, dev_id, px), read_float(live, dev_id, py)])
+        (read_float(live, dev_id, pa) > 0.5)
+            .then(|| [read_float(live, dev_id, px), read_float(live, dev_id, py)])
     });
 
     // The trace and the trails, a frame at a time. While tracing the pads show
@@ -1501,7 +2047,8 @@ fn grip_touch_section(
     // outer deadzone keeps from counting stays out of the trail.
     let mut strays: [Option<[f32; 2]>; 2] = [None; 2];
     let (sampling, edges, trails) = ui.ctx().data_mut(|d| {
-        let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
+        let st =
+            d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
         for i in 0..2 {
             let clicked = read_float(live, dev_id, TPAD_CLICK_PINS[i]) > 0.5;
             let mut shown = raw[i].map(|[x, y]| {
@@ -1512,8 +2059,10 @@ fn grip_touch_section(
                     cals[i].calibrated(x, y).to_array()
                 }
             });
-            st.tpad_counted[i] = shown.is_some_and(|p| st.tpad.sampling
-                || cals[i].touch_counts(glam::Vec2::from_array(p), st.tpad_counted[i], clicked));
+            st.tpad_counted[i] = shown.is_some_and(|p| {
+                st.tpad.sampling
+                    || cals[i].touch_counts(glam::Vec2::from_array(p), st.tpad_counted[i], clicked)
+            });
             if !st.tpad_counted[i] {
                 strays[i] = shown.take();
             }
@@ -1534,10 +2083,20 @@ fn grip_touch_section(
     // What each pad's click and press go by: its own click force, else the one
     // both pads had before they had their own.
     let force: [f32; 2] = ["tp_click_force_l", "tp_click_force_r"].map(|key| {
-        let shared = read_param_f32(canvas, node_id, "tp_click_force", automap::TRACKPAD_CLICK_FORCE);
+        let shared = read_param_f32(
+            canvas,
+            node_id,
+            "tp_click_force",
+            automap::TRACKPAD_CLICK_FORCE,
+        );
         read_param_f32(canvas, node_id, key, shared)
     });
-    let hold = read_param_f32(canvas, node_id, "tp_click_hold", automap::TRACKPAD_CLICK_HOLD);
+    let hold = read_param_f32(
+        canvas,
+        node_id,
+        "tp_click_hold",
+        automap::TRACKPAD_CLICK_HOLD,
+    );
     let grip = (
         read_param_f32(canvas, node_id, "grip_touch", GRIP_TOUCH_DEFAULT),
         read_param_f32(canvas, node_id, "grip_release", GRIP_RELEASE_DEFAULT),
@@ -1547,12 +2106,23 @@ fn grip_touch_section(
         ui.vertical(|ui| {
             ui.set_width(lo.left_w);
             instruct_step(ui, 1, &[(false, "Click "), (true, "Start"), (false, ".")]);
-            instruct_step(ui, 2, &[
-                (false, "Holding the controller as you play, "),
-                (true, "trace each trackpad's edge"),
-                (false, " with your thumb, slowly, all the way round, a few times."),
-            ]);
-            instruct_step(ui, 3, &[(false, "Click "), (true, "Stop & save"), (false, ".")]);
+            instruct_step(
+                ui,
+                2,
+                &[
+                    (false, "Holding the controller as you play, "),
+                    (true, "trace each trackpad's edge"),
+                    (
+                        false,
+                        " with your thumb, slowly, all the way round, a few times.",
+                    ),
+                ],
+            );
+            instruct_step(
+                ui,
+                3,
+                &[(false, "Click "), (true, "Stop & save"), (false, ".")],
+            );
             ui.add_space(6.0);
             instruct_line(ui, &[(false,
                 "What your thumb reaches then reads as the whole pad, corners and all. A touch \
@@ -1563,7 +2133,10 @@ fn grip_touch_section(
                 if cal_button(ui, if sampling { "Stop & save" } else { "Start" }).clicked() {
                     if sampling {
                         ui.ctx().data_mut(|d| {
-                            let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
+                            let st = d.get_temp_mut_or_insert_with::<WindowState>(
+                                state_id(node_id),
+                                WindowState::default,
+                            );
                             st.tpad.sampling = false;
                         });
                         if let Some(n) = canvas.snarl.get_node_mut(node_id) {
@@ -1571,19 +2144,28 @@ fn grip_touch_section(
                             let mut saved = false;
                             for (side, e) in ["l", "r"].iter().zip(&edges) {
                                 if traced_buckets(e) >= TPAD_MIN_BUCKETS {
-                                    n.params.insert(format!("tpad_{side}_radial"),
-                                        serde_json::json!(derive_tpad_profile(e).to_vec()));
+                                    n.params.insert(
+                                        format!("tpad_{side}_radial"),
+                                        serde_json::json!(derive_tpad_profile(e).to_vec()),
+                                    );
                                     saved = true;
                                 }
                             }
                             if saved {
-                                n.params.insert("tpads_calibrated".into(), Value::Bool(true));
+                                n.params
+                                    .insert("tpads_calibrated".into(), Value::Bool(true));
                             }
                         }
                     } else {
                         ui.ctx().data_mut(|d| {
-                            let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
-                            st.tpad = TrackpadSession { sampling: true, ..Default::default() };
+                            let st = d.get_temp_mut_or_insert_with::<WindowState>(
+                                state_id(node_id),
+                                WindowState::default,
+                            );
+                            st.tpad = TrackpadSession {
+                                sampling: true,
+                                ..Default::default()
+                            };
                         });
                     }
                 }
@@ -1591,31 +2173,49 @@ fn grip_touch_section(
                     if let Some(n) = canvas.snarl.get_node_mut(node_id) {
                         n.params.remove("tpad_l_radial");
                         n.params.remove("tpad_r_radial");
-                        n.params.insert("tpads_calibrated".into(), Value::Bool(false));
+                        n.params
+                            .insert("tpads_calibrated".into(), Value::Bool(false));
                     }
                 }
             });
             if sampling {
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(format!(
-                    "Edge L {}/{}  R {}/{}",
-                    traced_buckets(&edges[0]), TPAD_MIN_BUCKETS, traced_buckets(&edges[1]), TPAD_MIN_BUCKETS,
-                )).size(crate::settings::ui_size(INSTRUCT_SIZE)).color(ORANGE));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Edge L {}/{}  R {}/{}",
+                        traced_buckets(&edges[0]),
+                        TPAD_MIN_BUCKETS,
+                        traced_buckets(&edges[1]),
+                        TPAD_MIN_BUCKETS,
+                    ))
+                    .size(crate::settings::ui_size(INSTRUCT_SIZE))
+                    .color(ORANGE),
+                );
             }
             ui.add_space(12.0);
-            instruct_line(ui, &[
-                (false, "On each "),
-                (true, "grip strip"),
-                (false, ", drag the yellow pin to set how near a hand has to come: lower reaches \
+            instruct_line(
+                ui,
+                &[
+                    (false, "On each "),
+                    (true, "grip strip"),
+                    (
+                        false,
+                        ", drag the yellow pin to set how near a hand has to come: lower reaches \
                          further. The small mark under it is where the sensor lets go again. One \
-                         setting covers both grips."),
-            ]);
+                         setting covers both grips.",
+                    ),
+                ],
+            );
             ui.add_space(4.0);
             if cal_button(ui, "Reset grips").clicked() {
                 if let Some(n) = canvas.snarl.get_node_mut(node_id) {
                     // To the defaults rather than absent, or the pad would keep what it had.
-                    n.params.insert("grip_touch".into(), serde_json::json!(GRIP_TOUCH_DEFAULT));
-                    n.params.insert("grip_release".into(), serde_json::json!(GRIP_RELEASE_DEFAULT));
+                    n.params
+                        .insert("grip_touch".into(), serde_json::json!(GRIP_TOUCH_DEFAULT));
+                    n.params.insert(
+                        "grip_release".into(),
+                        serde_json::json!(GRIP_RELEASE_DEFAULT),
+                    );
                 }
             }
         });
@@ -1625,8 +2225,15 @@ fn grip_touch_section(
             ui.set_width(lo.right_w);
             let mut grip_edit = None;
             let mut rows: Vec<(String, f32)> = Vec::new();
-            let label_w = ui.painter().layout_no_wrap("Outer deadzone".into(),
-                crate::settings::ui_font(INSTRUCT_SIZE), ORANGE).size().x;
+            let label_w = ui
+                .painter()
+                .layout_no_wrap(
+                    "Outer deadzone".into(),
+                    crate::settings::ui_font(INSTRUCT_SIZE),
+                    ORANGE,
+                )
+                .size()
+                .x;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = lo.scope_gap;
                 for (i, side) in ["l", "r"].into_iter().enumerate() {
@@ -1638,11 +2245,21 @@ fn grip_touch_section(
                         } else {
                             (own_force > 0.0).then_some(own_force)
                         };
-                        let trace = (0..STICK_BUCKETS).filter(|&b| edges[i][b] > 0.0).map(|b| {
-                            let a = b as f32 / STICK_BUCKETS as f32 * std::f32::consts::TAU;
-                            let p = [edges[i][b] * a.cos(), edges[i][b] * a.sin()];
-                            (b, if sampling { p } else { cals[i].calibrated(p[0], p[1]).to_array() })
-                        }).collect();
+                        let trace = (0..STICK_BUCKETS)
+                            .filter(|&b| edges[i][b] > 0.0)
+                            .map(|b| {
+                                let a = b as f32 / STICK_BUCKETS as f32 * std::f32::consts::TAU;
+                                let p = [edges[i][b] * a.cos(), edges[i][b] * a.sin()];
+                                (
+                                    b,
+                                    if sampling {
+                                        p
+                                    } else {
+                                        cals[i].calibrated(p[0], p[1]).to_array()
+                                    },
+                                )
+                            })
+                            .collect();
                         let view = PadView {
                             left: i == 0,
                             label: if i == 0 { "L" } else { "R" },
@@ -1658,33 +2275,65 @@ fn grip_touch_section(
                             grip_on: read_float(live, dev_id, GRIP_PINS[i]) > 0.5,
                             grip,
                         };
-                        if let Some(g) = trackpad_cell(ui, &view, lo, egui::Id::new(("tpad_cell", node_id, i))) {
+                        if let Some(g) =
+                            trackpad_cell(ui, &view, lo, egui::Id::new(("tpad_cell", node_id, i)))
+                        {
                             grip_edit = Some(g);
                         }
                         ui.add_space(4.0);
-                        let row = |ui: &mut egui::Ui, name: &str, v: f32, max: f32, zero: Option<&str>, hover: &str| {
-                            pad_row(ui, lo.cell_w, label_w, name, v * 100.0, max * 100.0, zero, hover).map(|p| p / 100.0)
+                        let row = |ui: &mut egui::Ui,
+                                   name: &str,
+                                   v: f32,
+                                   max: f32,
+                                   zero: Option<&str>,
+                                   hover: &str| {
+                            pad_row(
+                                ui,
+                                lo.cell_w,
+                                label_w,
+                                name,
+                                v * 100.0,
+                                max * 100.0,
+                                zero,
+                                hover,
+                            )
+                            .map(|p| p / 100.0)
                         };
-                        if let Some(v) = row(ui, "Outer deadzone", cals[i].deadzone, TRACKPAD_DEADZONE_MAX, None,
+                        if let Some(v) = row(
+                            ui,
+                            "Outer deadzone",
+                            cals[i].deadzone,
+                            TRACKPAD_DEADZONE_MAX,
+                            None,
                             "The band inside this pad's edge where a touch doesn't count, so a \
                              thumb resting against the side touches nothing. One that started \
                              inside goes on out there, at the edge, and a click counts anywhere. \
-                             The square inside reads as the whole pad.")
-                        {
+                             The square inside reads as the whole pad.",
+                        ) {
                             rows.push((format!("tpad_{side}_deadzone"), v));
                         }
-                        if let Some(v) = row(ui, "Offset", cals[i].shift.abs(), TRACKPAD_OFFSET_MAX, None,
+                        if let Some(v) = row(
+                            ui,
+                            "Offset",
+                            cals[i].shift.abs(),
+                            TRACKPAD_OFFSET_MAX,
+                            None,
                             "Moves this pad's live square away from its grip by this much: the \
                              band widens on the grip side, where a thumb gets close to the pad \
-                             first, and the middle moves with it.")
-                        {
+                             first, and the middle moves with it.",
+                        ) {
                             rows.push((format!("tpad_{side}_offset"), v));
                         }
-                        if let Some(v) = row(ui, "Click force", force[i], 1.0, Some("Own"),
+                        if let Some(v) = row(
+                            ui,
+                            "Click force",
+                            force[i],
+                            1.0,
+                            Some("Own"),
                             "How hard to press this trackpad for a click, on the scale of its \
                              pressure circle; it lets go a little under it. At Own it clicks where \
-                             the pad itself does.")
-                        {
+                             the pad itself does.",
+                        ) {
                             rows.push((format!("tp_click_force_{side}"), v));
                         }
                     });
@@ -1695,8 +2344,10 @@ fn grip_touch_section(
                     n.params.insert(key, serde_json::json!(v));
                 }
                 if let Some((touch, release)) = grip_edit {
-                    n.params.insert("grip_touch".into(), serde_json::json!(touch.round()));
-                    n.params.insert("grip_release".into(), serde_json::json!(release.round()));
+                    n.params
+                        .insert("grip_touch".into(), serde_json::json!(touch.round()));
+                    n.params
+                        .insert("grip_release".into(), serde_json::json!(release.round()));
                 }
             }
             ui.add_space(6.0);
@@ -1744,20 +2395,37 @@ fn trackpad_cell(ui: &mut egui::Ui, v: &PadView, lo: Layout, id: egui::Id) -> Op
     const MARGIN: f32 = 10.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(lo.cell_w, lo.cell_h), Sense::hover());
     let strip_zone = STRIP_W + 2.0 * MARGIN;
-    let side = (rect.height() - 2.0 * MARGIN).min(rect.width() - strip_zone - MARGIN).max(40.0);
+    let side = (rect.height() - 2.0 * MARGIN)
+        .min(rect.width() - strip_zone - MARGIN)
+        .max(40.0);
     let (strip_x, pad_cx) = if v.left {
-        (rect.left() + MARGIN, (rect.left() + strip_zone + rect.right()) * 0.5)
+        (
+            rect.left() + MARGIN,
+            (rect.left() + strip_zone + rect.right()) * 0.5,
+        )
     } else {
-        (rect.right() - MARGIN - STRIP_W, (rect.left() + rect.right() - strip_zone) * 0.5)
+        (
+            rect.right() - MARGIN - STRIP_W,
+            (rect.left() + rect.right() - strip_zone) * 0.5,
+        )
     };
-    let pad = egui::Rect::from_center_size(egui::pos2(pad_cx, rect.center().y), egui::vec2(side, side));
-    let strip = egui::Rect::from_min_max(egui::pos2(strip_x, rect.top() + MARGIN),
-        egui::pos2(strip_x + STRIP_W, rect.bottom() - MARGIN));
+    let pad =
+        egui::Rect::from_center_size(egui::pos2(pad_cx, rect.center().y), egui::vec2(side, side));
+    let strip = egui::Rect::from_min_max(
+        egui::pos2(strip_x, rect.top() + MARGIN),
+        egui::pos2(strip_x + STRIP_W, rect.bottom() - MARGIN),
+    );
     let half = side * 0.5;
-    let to_screen = |p: [f32; 2]| egui::pos2(pad.center().x + p[0] * half, pad.center().y - p[1] * half);
+    let to_screen =
+        |p: [f32; 2]| egui::pos2(pad.center().x + p[0] * half, pad.center().y - p[1] * half);
     let painter = ui.painter();
     painter.rect_filled(rect, 4.0, crate::settings::tinted_gray(15));
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(50)), egui::epaint::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
+        egui::epaint::StrokeKind::Inside,
+    );
 
     // The pad, the deadzone round its live frame, and the frame crossed at the
     // middle it reads.
@@ -1776,9 +2444,26 @@ fn trackpad_cell(ui: &mut egui::Ui, v: &PadView, lo: Layout, id: egui::Id) -> Op
         }
     };
     let faint = Stroke::new(1.0_f32, crate::settings::tinted_gray(42));
-    painter.line_segment([egui::pos2(live.left(), live.center().y), egui::pos2(live.right(), live.center().y)], faint);
-    painter.line_segment([egui::pos2(live.center().x, live.top()), egui::pos2(live.center().x, live.bottom())], faint);
-    painter.rect_stroke(pad, round(pad), Stroke::new(1.0_f32, crate::settings::tinted_gray(80)), egui::epaint::StrokeKind::Inside);
+    painter.line_segment(
+        [
+            egui::pos2(live.left(), live.center().y),
+            egui::pos2(live.right(), live.center().y),
+        ],
+        faint,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(live.center().x, live.top()),
+            egui::pos2(live.center().x, live.bottom()),
+        ],
+        faint,
+    );
+    painter.rect_stroke(
+        pad,
+        round(pad),
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(80)),
+        egui::epaint::StrokeKind::Inside,
+    );
 
     // The edge trace, broken where a direction is untraced.
     let green = Stroke::new(1.6_f32, Color32::from_rgb(80, 200, 100));
@@ -1798,8 +2483,13 @@ fn trackpad_cell(ui: &mut egui::Ui, v: &PadView, lo: Layout, id: egui::Id) -> Op
     for (k, pair) in v.trail.iter().zip(v.trail.iter().skip(1)).enumerate() {
         if let (Some(a), Some(b)) = pair {
             let alpha = (30.0 + 170.0 * k as f32 / n) as u8;
-            painter.line_segment([to_screen(*a), to_screen(*b)],
-                Stroke::new(1.25_f32, Color32::from_rgba_unmultiplied(220, 80, 80, alpha)));
+            painter.line_segment(
+                [to_screen(*a), to_screen(*b)],
+                Stroke::new(
+                    1.25_f32,
+                    Color32::from_rgba_unmultiplied(220, 80, 80, alpha),
+                ),
+            );
         }
     }
 
@@ -1811,35 +2501,76 @@ fn trackpad_cell(ui: &mut egui::Ui, v: &PadView, lo: Layout, id: egui::Id) -> Op
         let full = side * PRESS_RING;
         let radius = |f: f32| full * f.clamp(0.0, 1.0);
         let colour = if v.clicked { ORANGE } else { FILL_LIVE };
-        painter.circle_stroke(c, full, Stroke::new(1.0_f32, crate::settings::tinted_gray(70)));
+        painter.circle_stroke(
+            c,
+            full,
+            Stroke::new(1.0_f32, crate::settings::tinted_gray(70)),
+        );
         painter.circle_filled(c, radius(v.pressure), colour.gamma_multiply(0.3));
         painter.circle_stroke(c, radius(v.pressure), Stroke::new(1.5_f32, colour));
         if let Some(h) = v.hold_at {
-            painter.circle_stroke(c, radius(h), Stroke::new(1.0_f32, crate::settings::tinted_gray(130)));
+            painter.circle_stroke(
+                c,
+                radius(h),
+                Stroke::new(1.0_f32, crate::settings::tinted_gray(130)),
+            );
         }
         if let Some(f) = v.click_at {
-            painter.circle_stroke(c, radius(f), Stroke::new(2.0_f32, crate::settings::tinted_gray(230)));
+            painter.circle_stroke(
+                c,
+                radius(f),
+                Stroke::new(2.0_f32, crate::settings::tinted_gray(230)),
+            );
         }
-        painter.circle_filled(c, 4.0, if v.clicked { ORANGE } else { Color32::from_rgb(220, 80, 80) });
+        painter.circle_filled(
+            c,
+            4.0,
+            if v.clicked {
+                ORANGE
+            } else {
+                Color32::from_rgb(220, 80, 80)
+            },
+        );
     }
     // A thumb in the band that doesn't count: where it is, and nothing more.
     if let Some(p) = v.stray {
-        painter.circle_stroke(to_screen(p), 5.0, Stroke::new(1.5_f32, crate::settings::tinted_gray(140)));
+        painter.circle_stroke(
+            to_screen(p),
+            5.0,
+            Stroke::new(1.5_f32, crate::settings::tinted_gray(140)),
+        );
     }
 
     // The pad's name in the corner away from its grip, lit while it clicks.
     let (corner, align) = if v.left {
-        (rect.right_top() + egui::vec2(-8.0, 4.0), egui::Align2::RIGHT_TOP)
+        (
+            rect.right_top() + egui::vec2(-8.0, 4.0),
+            egui::Align2::RIGHT_TOP,
+        )
     } else {
-        (rect.left_top() + egui::vec2(8.0, 4.0), egui::Align2::LEFT_TOP)
+        (
+            rect.left_top() + egui::vec2(8.0, 4.0),
+            egui::Align2::LEFT_TOP,
+        )
     };
-    painter.text(corner, align, v.label, crate::settings::ui_font(20.0),
-        if v.clicked { ORANGE } else { crate::settings::tinted_gray(80) });
-    resp.on_hover_text("This trackpad as your thumb reaches it. The circle around your thumb is \
+    painter.text(
+        corner,
+        align,
+        v.label,
+        crate::settings::ui_font(20.0),
+        if v.clicked {
+            ORANGE
+        } else {
+            crate::settings::tinted_gray(80)
+        },
+    );
+    resp.on_hover_text(
+        "This trackpad as your thumb reaches it. The circle around your thumb is \
         how hard it presses: the bright ring is where the pad clicks (with the pad's own click, \
         learnt from your first click), the faint one where click stabilisation starts holding \
         the pointer, the outer one the sensor's full scale. A grey ring is a touch in the orange \
-        band that doesn't count.");
+        band that doesn't count.",
+    );
 
     grip_strip(ui, strip, id.with("grip"), v.grip_on, v.grip, v.left)
 }
@@ -1849,19 +2580,36 @@ fn trackpad_cell(ui: &mut egui::Ui, v: &PadView, lo: Layout, id: egui::Id) -> Op
 /// both draggable. The pad says only whether a hand is near, not how near, so
 /// the strip lights up to the pin. `pins_right`: the pins point right, toward
 /// the pad. Returns the new levels while one is dragged.
-fn grip_strip(ui: &egui::Ui, strip: egui::Rect, id: egui::Id, on: bool, (touch, release): (f32, f32), pins_right: bool) -> Option<(f32, f32)> {
+fn grip_strip(
+    ui: &egui::Ui,
+    strip: egui::Rect,
+    id: egui::Id,
+    on: bool,
+    (touch, release): (f32, f32),
+    pins_right: bool,
+) -> Option<(f32, f32)> {
     let y_of = |level: f32| strip.bottom() - (level / GRIP_SCALE).clamp(0.0, 1.0) * strip.height();
     let level_of = |y: f32| (strip.bottom() - y) / strip.height() * GRIP_SCALE;
-    let resp = ui.interact(strip.expand2(egui::vec2(10.0, 6.0)), id, Sense::click_and_drag());
+    let resp = ui.interact(
+        strip.expand2(egui::vec2(10.0, 6.0)),
+        id,
+        Sense::click_and_drag(),
+    );
     let painter = ui.painter();
     let r = strip.width() * 0.5;
     let (touch_y, release_y) = (y_of(touch), y_of(release.min(touch)));
     painter.rect_filled(strip, r, crate::settings::tinted_gray(32));
-    painter.rect_filled(egui::Rect::from_x_y_ranges(strip.x_range(), touch_y..=release_y), 2.0,
-        DIGITAL_LABEL_COLOR.gamma_multiply(0.22));
+    painter.rect_filled(
+        egui::Rect::from_x_y_ranges(strip.x_range(), touch_y..=release_y),
+        2.0,
+        DIGITAL_LABEL_COLOR.gamma_multiply(0.22),
+    );
     if on {
-        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(strip.left(), touch_y), strip.right_bottom()), r,
-            DIGITAL_LABEL_COLOR);
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(strip.left(), touch_y), strip.right_bottom()),
+            r,
+            DIGITAL_LABEL_COLOR,
+        );
     }
     let (near, far, out) = if pins_right {
         (strip.right(), strip.left(), 1.0)
@@ -1869,12 +2617,26 @@ fn grip_strip(ui: &egui::Ui, strip: egui::Rect, id: egui::Id, on: bool, (touch, 
         (strip.left(), strip.right(), -1.0)
     };
     let release_head = egui::pos2(near + out * 6.0, release_y);
-    painter.line_segment([egui::pos2(far, release_y), release_head], Stroke::new(1.5_f32, DIGITAL_LABEL_COLOR.gamma_multiply(0.7)));
-    painter.circle_stroke(release_head, 3.0, Stroke::new(1.5_f32, DIGITAL_LABEL_COLOR.gamma_multiply(0.7)));
+    painter.line_segment(
+        [egui::pos2(far, release_y), release_head],
+        Stroke::new(1.5_f32, DIGITAL_LABEL_COLOR.gamma_multiply(0.7)),
+    );
+    painter.circle_stroke(
+        release_head,
+        3.0,
+        Stroke::new(1.5_f32, DIGITAL_LABEL_COLOR.gamma_multiply(0.7)),
+    );
     let touch_head = egui::pos2(near + out * 9.0, touch_y);
-    painter.line_segment([egui::pos2(far, touch_y), touch_head], Stroke::new(2.0_f32, DIGITAL_LABEL_COLOR));
+    painter.line_segment(
+        [egui::pos2(far, touch_y), touch_head],
+        Stroke::new(2.0_f32, DIGITAL_LABEL_COLOR),
+    );
     painter.circle_filled(touch_head, 4.5, DIGITAL_LABEL_COLOR);
-    painter.circle_stroke(touch_head, 4.5, Stroke::new(1.0_f32, crate::settings::tinted_gray(30)));
+    painter.circle_stroke(
+        touch_head,
+        4.5,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(30)),
+    );
 
     let mut edit = None;
     if resp.dragged() || resp.clicked() {
@@ -1890,7 +2652,10 @@ fn grip_strip(ui: &egui::Ui, strip: egui::Rect, id: egui::Id, on: bool, (touch, 
             };
             let level = level_of(p.y);
             edit = Some(if release_taken {
-                (touch, level.clamp(GRIP_RELEASE_RANGE.0, GRIP_RELEASE_RANGE.1.min(touch)))
+                (
+                    touch,
+                    level.clamp(GRIP_RELEASE_RANGE.0, GRIP_RELEASE_RANGE.1.min(touch)),
+                )
             } else {
                 // The release mark goes down with the pin rather than sit over it.
                 let t = level.clamp(GRIP_TOUCH_RANGE.0, GRIP_TOUCH_RANGE.1);
@@ -1898,10 +2663,12 @@ fn grip_strip(ui: &egui::Ui, strip: egui::Rect, id: egui::Id, on: bool, (touch, 
             });
         }
     }
-    resp.on_hover_text("This grip's sensor, lit while it senses a hand. Drag the yellow pin to set \
+    resp.on_hover_text(
+        "This grip's sensor, lit while it senses a hand. Drag the yellow pin to set \
         how near a hand has to come: lower reaches further. The small mark under it is where the \
         sensor lets go again: the band between keeps a hand at the edge of its reach from \
-        flickering it. One setting covers both grips.");
+        flickering it. One setting covers both grips.",
+    );
     edit
 }
 
@@ -1924,25 +2691,35 @@ fn pad_row(
         ui.spacing_mut().item_spacing.x = 6.0;
         let h = ui.spacing().interact_size.y;
         let (rect, label) = ui.allocate_exact_size(egui::vec2(label_w, h), Sense::hover());
-        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, name,
-            crate::settings::ui_font(INSTRUCT_SIZE), ORANGE);
+        ui.painter().text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            name,
+            crate::settings::ui_font(INSTRUCT_SIZE),
+            ORANGE,
+        );
         label.on_hover_text(hover);
         let dv_w = 52.0;
         ui.spacing_mut().slider_width = (width - label_w - dv_w - 2.0 * 6.0).max(24.0);
         let mut v = pct;
-        ui.add(egui::Slider::new(&mut v, 0.0..=max)
-            .show_value(false)
-            .clamping(egui::SliderClamping::Always))
-            .on_hover_text(hover);
+        ui.add(
+            egui::Slider::new(&mut v, 0.0..=max)
+                .show_value(false)
+                .clamping(egui::SliderClamping::Always),
+        )
+        .on_hover_text(hover);
         let zero = zero.map(str::to_owned);
-        ui.add_sized([dv_w, h], egui::DragValue::new(&mut v)
-            .speed(0.5)
-            .range(0.0..=max)
-            .custom_formatter(move |v, _| match &zero {
-                Some(z) if v <= 0.0 => z.clone(),
-                _ => format!("{v:.0}%"),
-            })
-            .custom_parser(|s| s.trim().trim_end_matches('%').trim().parse().ok()));
+        ui.add_sized(
+            [dv_w, h],
+            egui::DragValue::new(&mut v)
+                .speed(0.5)
+                .range(0.0..=max)
+                .custom_formatter(move |v, _| match &zero {
+                    Some(z) if v <= 0.0 => z.clone(),
+                    _ => format!("{v:.0}%"),
+                })
+                .custom_parser(|s| s.trim().trim_end_matches('%').trim().parse().ok()),
+        );
         if (v - pct).abs() > 1e-3 {
             out = Some(v.clamp(0.0, max));
         }
@@ -1976,7 +2753,11 @@ fn derive_tpad_profile(edges: &[f32; STICK_BUCKETS]) -> [f32; RADIAL_N] {
     std::array::from_fn(|i| {
         let a = i as f32 / RADIAL_N as f32 * std::f32::consts::TAU;
         let to_edge = 1.0 / a.cos().abs().max(a.sin().abs());
-        if reach[i] > 0.1 { (to_edge / reach[i]).clamp(0.5, 2.5) } else { 1.0 }
+        if reach[i] > 0.1 {
+            (to_edge / reach[i]).clamp(0.5, 2.5)
+        } else {
+            1.0
+        }
     })
 }
 
@@ -1990,7 +2771,11 @@ const PAD_COMBO_W: f32 = 120.0;
 /// where two fit, else all of it.
 fn pad_slot_w(ui: &egui::Ui, width: f32) -> f32 {
     let gap = ui.spacing().item_spacing.x;
-    if width >= 2.0 * PAD_SLOT_MIN_W + gap { ((width - gap) * 0.5).floor() } else { width }
+    if width >= 2.0 * PAD_SLOT_MIN_W + gap {
+        ((width - gap) * 0.5).floor()
+    } else {
+        width
+    }
 }
 
 /// A control in a wrapping row, given exactly `w`: the row wraps by that, as it
@@ -1998,19 +2783,33 @@ fn pad_slot_w(ui: &egui::Ui, width: f32) -> f32 {
 /// row and then runs past it.
 fn slot<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let h = ui.spacing().interact_size.y;
-    ui.allocate_ui_with_layout(egui::vec2(w, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_width(w);
-        add(ui)
-    }).inner
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, h),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(w);
+            add(ui)
+        },
+    )
+    .inner
 }
 
 /// The track a slider with its value and name gets in a slot `w` wide: the rest
 /// once the name and the widest value it shows (`widest`) are in, with room to
 /// spare, as a value can show wider than that while it's dragged.
 fn slot_slider_w(ui: &egui::Ui, w: f32, name: &str, widest: &str) -> f32 {
-    let text = |s: &str| ui.painter()
-        .layout_no_wrap(s.to_owned(), egui::TextStyle::Body.resolve(ui.style()), Color32::WHITE).size().x;
-    let value = (text(widest) + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x);
+    let text = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(
+                s.to_owned(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                Color32::WHITE,
+            )
+            .size()
+            .x
+    };
+    let value =
+        (text(widest) + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x);
     (w - text(name) - value - 2.0 * ui.spacing().item_spacing.x - 16.0).max(30.0)
 }
 
@@ -2018,8 +2817,14 @@ fn slot_slider_w(ui: &egui::Ui, w: f32, name: &str, widest: &str) -> f32 {
 /// by the Steam Controller's reader to each report): stabilisation and click
 /// stabilisation, side by side where they fit.
 fn tracking_row(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, width: f32) {
-    let mut stabilize = read_param_f32(canvas, node_id, "tp_stabilize", automap::TRACKPAD_STABILIZE) * 100.0;
-    let mut hold = read_param_f32(canvas, node_id, "tp_click_hold", automap::TRACKPAD_CLICK_HOLD) * 100.0;
+    let mut stabilize =
+        read_param_f32(canvas, node_id, "tp_stabilize", automap::TRACKPAD_STABILIZE) * 100.0;
+    let mut hold = read_param_f32(
+        canvas,
+        node_id,
+        "tp_click_hold",
+        automap::TRACKPAD_CLICK_HOLD,
+    ) * 100.0;
     let mut changed: Vec<(&str, f32)> = Vec::new();
     let w = pad_slot_w(ui, width);
     ui.horizontal_wrapped(|ui| {
@@ -2060,14 +2865,21 @@ fn tracking_row(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, width: 
 /// The trackpads' click feedback: one set across both pads, or with Per pad,
 /// each pad's own under it (`automap::PAD_CLICK_PARAMS`).
 fn pad_click_rows(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, lo: Layout) {
-    let split = canvas.snarl.get_node(node_id)
+    let split = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("pad_click_split").and_then(|v| v.as_bool()))
         .unwrap_or(false);
     let mut per_pad = split;
     let per_pad_box = |ui: &mut egui::Ui, per_pad: &mut bool| {
-        ui.checkbox(per_pad, egui::RichText::new("Per pad").size(crate::settings::ui_size(INSTRUCT_SIZE)))
-            .on_hover_text("Give each trackpad its own click feedback. Each starts from the \
-                shared settings, which come back when this is off.");
+        ui.checkbox(
+            per_pad,
+            egui::RichText::new("Per pad").size(crate::settings::ui_size(INSTRUCT_SIZE)),
+        )
+        .on_hover_text(
+            "Give each trackpad its own click feedback. Each starts from the \
+                shared settings, which come back when this is off.",
+        );
     };
     if split {
         let spacing = ui.spacing().item_spacing.x;
@@ -2094,7 +2906,8 @@ fn pad_click_rows(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, lo: L
     }
     if per_pad != split {
         if let Some(n) = canvas.snarl.get_node_mut(node_id) {
-            n.params.insert("pad_click_split".into(), Value::Bool(per_pad));
+            n.params
+                .insert("pad_click_split".into(), Value::Bool(per_pad));
         }
     }
 }
@@ -2102,15 +2915,31 @@ fn pad_click_rows(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, lo: L
 /// One set of trackpad click feedback, inline, for a row that wraps at `width`:
 /// the shared settings, or `side`'s own (0 left, 1 right), which start from the
 /// shared.
-fn pad_click_controls(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, side: Option<usize>, width: f32) {
+fn pad_click_controls(
+    ui: &mut egui::Ui,
+    canvas: &mut Canvas,
+    node_id: NodeId,
+    side: Option<usize>,
+    width: f32,
+) {
     use automap::{PAD_CLICK_PARAMS, PAD_CLICK_SIDE_PARAMS};
     let keys = side.map_or(PAD_CLICK_PARAMS, |s| PAD_CLICK_SIDE_PARAMS[s]);
-    let get = |canvas: &Canvas, k: usize| canvas.snarl.get_node(node_id).and_then(|n| {
-        n.params.get(keys[k]).or_else(|| n.params.get(PAD_CLICK_PARAMS[k])).cloned()
-    });
+    let get = |canvas: &Canvas, k: usize| {
+        canvas.snarl.get_node(node_id).and_then(|n| {
+            n.params
+                .get(keys[k])
+                .or_else(|| n.params.get(PAD_CLICK_PARAMS[k]))
+                .cloned()
+        })
+    };
     // The defaults are `feedback::apply_pad_click`'s.
-    let flag = |k: usize, default: bool| get(canvas, k).and_then(|v| v.as_bool()).unwrap_or(default);
-    let num = |k: usize, default: f32| get(canvas, k).and_then(|v| v.as_f64()).map_or(default, |v| v as f32);
+    let flag =
+        |k: usize, default: bool| get(canvas, k).and_then(|v| v.as_bool()).unwrap_or(default);
+    let num = |k: usize, default: f32| {
+        get(canvas, k)
+            .and_then(|v| v.as_f64())
+            .map_or(default, |v| v as f32)
+    };
     let mut on = flag(0, automap::PAD_CLICK_ON_DEFAULT);
     let mut release = flag(1, automap::PAD_CLICK_RELEASE_DEFAULT);
     let mut strong = flag(2, false);
@@ -2124,35 +2953,68 @@ fn pad_click_controls(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, s
         Some(0) => "L click feedback",
         Some(_) => "R click feedback",
     };
-    let mut changed = ui.checkbox(&mut on, egui::RichText::new(name).size(crate::settings::ui_size(INSTRUCT_SIZE)))
-        .on_hover_text("FlexInput plays a click on the trackpad as you press it. With Steam \
-            running and using the pad, Steam may play its own as well.")
+    let mut changed = ui
+        .checkbox(
+            &mut on,
+            egui::RichText::new(name).size(crate::settings::ui_size(INSTRUCT_SIZE)),
+        )
+        .on_hover_text(
+            "FlexInput plays a click on the trackpad as you press it. With Steam \
+            running and using the pad, Steam may play its own as well.",
+        )
         .changed();
     if on {
-        changed |= ui.checkbox(&mut release, egui::RichText::new("Release").size(crate::settings::ui_size(INSTRUCT_SIZE)))
+        changed |= ui
+            .checkbox(
+                &mut release,
+                egui::RichText::new("Release").size(crate::settings::ui_size(INSTRUCT_SIZE)),
+            )
             .on_hover_text("A softer click as you let go, too.")
             .changed();
-        let shown = if tone { "Tone" } else if strong { "Strong click" } else { "Light click" };
+        let shown = if tone {
+            "Tone"
+        } else if strong {
+            "Strong click"
+        } else {
+            "Light click"
+        };
         slot(ui, PAD_COMBO_W, |ui| {
             egui::ComboBox::from_id_salt((node_id, "pad_click_style", side))
                 .width(PAD_COMBO_W - 8.0)
-                .selected_text(egui::RichText::new(shown).size(crate::settings::ui_size(INSTRUCT_SIZE)))
+                .selected_text(
+                    egui::RichText::new(shown).size(crate::settings::ui_size(INSTRUCT_SIZE)),
+                )
                 .show_ui(ui, |ui| {
-                    for (name, s, t) in [("Light click", false, false), ("Strong click", true, false), ("Tone", false, true)] {
-                        if ui.selectable_label(tone == t && (t || strong == s), name).clicked() {
+                    for (name, s, t) in [
+                        ("Light click", false, false),
+                        ("Strong click", true, false),
+                        ("Tone", false, true),
+                    ] {
+                        if ui
+                            .selectable_label(tone == t && (t || strong == s), name)
+                            .clicked()
+                        {
                             (strong, tone) = (s, t);
                             changed = true;
                         }
                     }
                 })
                 .response
-                .on_hover_text("Light and Strong are the pad's own built-in clicks. Tone plays the \
-                    pitch, length and softness you set.");
+                .on_hover_text(
+                    "Light and Strong are the pad's own built-in clicks. Tone plays the \
+                    pitch, length and softness you set.",
+                );
         });
         let w = pad_slot_w(ui, width);
         changed |= slot(ui, w, |ui| {
             ui.spacing_mut().slider_width = slot_slider_w(ui, w, "Strength", "-18.0 dB");
-            ui.add(egui::Slider::new(&mut gain, -18.0..=12.0).step_by(1.0).suffix(" dB").text("Strength")).changed()
+            ui.add(
+                egui::Slider::new(&mut gain, -18.0..=12.0)
+                    .step_by(1.0)
+                    .suffix(" dB")
+                    .text("Strength"),
+            )
+            .changed()
         });
         if tone {
             changed |= slot(ui, w, |ui| {
@@ -2172,8 +3034,14 @@ fn pad_click_controls(ui: &mut egui::Ui, canvas: &mut Canvas, node_id: NodeId, s
     if changed {
         if let Some(n) = canvas.snarl.get_node_mut(node_id) {
             let values = [
-                Value::Bool(on), Value::Bool(release), Value::Bool(strong), Value::Bool(tone),
-                serde_json::json!(gain), serde_json::json!(hz), serde_json::json!(ms), serde_json::json!(soft),
+                Value::Bool(on),
+                Value::Bool(release),
+                Value::Bool(strong),
+                Value::Bool(tone),
+                serde_json::json!(gain),
+                serde_json::json!(hz),
+                serde_json::json!(ms),
+                serde_json::json!(soft),
             ];
             for (key, v) in keys.into_iter().zip(values) {
                 n.params.insert(key.into(), v);
@@ -2189,9 +3057,15 @@ const STEAM_CLICK_HZ_RANGE: std::ops::RangeInclusive<f32> = automap::WIDE_HZ.0..
 
 /// A Steam Controller trackpad click's pitch. True when it changed.
 pub(crate) fn click_tone_slider(ui: &mut egui::Ui, hz: &mut f32, name: &str) -> bool {
-    ui.add(egui::Slider::new(hz, STEAM_CLICK_HZ_RANGE).logarithmic(true).step_by(1.0).suffix(" Hz").text(name))
-        .on_hover_text("The click's pitch. Lower feels like a thud, higher like a tick.")
-        .changed()
+    ui.add(
+        egui::Slider::new(hz, STEAM_CLICK_HZ_RANGE)
+            .logarithmic(true)
+            .step_by(1.0)
+            .suffix(" Hz")
+            .text(name),
+    )
+    .on_hover_text("The click's pitch. Lower feels like a thud, higher like a tick.")
+    .changed()
 }
 
 /// How long a click can be, and on rumble motors, which need longer to be felt.
@@ -2200,17 +3074,30 @@ const RUMBLE_CLICK_MS_RANGE: std::ops::RangeInclusive<f32> = 10.0..=150.0;
 
 /// A click's length. True when it changed.
 pub(crate) fn click_length_slider(ui: &mut egui::Ui, ms: &mut f32, name: &str) -> bool {
-    ui.add(egui::Slider::new(ms, CLICK_MS_RANGE).logarithmic(true).step_by(1.0).suffix(" ms").text(name))
-        .on_hover_text("The click's length: short feels crisp, long feels more like a pulse.")
-        .changed()
+    ui.add(
+        egui::Slider::new(ms, CLICK_MS_RANGE)
+            .logarithmic(true)
+            .step_by(1.0)
+            .suffix(" ms")
+            .text(name),
+    )
+    .on_hover_text("The click's length: short feels crisp, long feels more like a pulse.")
+    .changed()
 }
 
 /// How much of a click fades in and out. True when it changed.
 pub(crate) fn click_soft_slider(ui: &mut egui::Ui, soft: &mut f32) -> bool {
     let mut pct = *soft * 100.0;
-    let changed = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(5.0).suffix("% soft"))
-        .on_hover_text("Sharp to soft. At 0 the click starts and stops dead; higher, more of it \
-            fades in and out, until at 100% it swells and dies away.")
+    let changed = ui
+        .add(
+            egui::Slider::new(&mut pct, 0.0..=100.0)
+                .step_by(5.0)
+                .suffix("% soft"),
+        )
+        .on_hover_text(
+            "Sharp to soft. At 0 the click starts and stops dead; higher, more of it \
+            fades in and out, until at 100% it swells and dies away.",
+        )
         .changed();
     if changed {
         *soft = pct / 100.0;
@@ -2242,11 +3129,15 @@ fn orientation_section(
     live: &LiveSignals,
     gyro_drift: &GyroDriftSettings,
 ) {
-    let done = canvas.snarl.get_node(node_id)
+    let done = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("orientation_baseline"))
         .and_then(|v| v.as_array())
         .is_some_and(|a| a.len() == 4);
-    let busy = ui.ctx().data(|d| d.get_temp::<OrientBaseline>(orient_baseline_id(node_id)))
+    let busy = ui
+        .ctx()
+        .data(|d| d.get_temp::<OrientBaseline>(orient_baseline_id(node_id)))
         .is_some_and(|s| s.sampling);
     if !section_header(ui, node_id, "Orientation Baseline", done, busy) {
         return;
@@ -2264,7 +3155,9 @@ fn orientation_section(
 
     let st = ui.ctx().data_mut(|d| {
         let st = d.get_temp_mut_or_insert_with::<OrientBaseline>(
-            orient_baseline_id(node_id), OrientBaseline::default);
+            orient_baseline_id(node_id),
+            OrientBaseline::default,
+        );
         if st.sampling {
             if let Some(q) = live_q {
                 // Align each sample's sign to the first before averaging: q and
@@ -2273,7 +3166,9 @@ fn orientation_section(
                 // zero and produce a garbage baseline.
                 let dot = st.sum.iter().zip(q).map(|(a, b)| a * b).sum::<f32>();
                 let sgn = if st.n > 0 && dot < 0.0 { -1.0 } else { 1.0 };
-                for i in 0..4 { st.sum[i] += q[i] * sgn; }
+                for i in 0..4 {
+                    st.sum[i] += q[i] * sgn;
+                }
                 st.n += 1;
             }
             if st.elapsed() >= BASELINE_SECS {
@@ -2289,7 +3184,8 @@ fn orientation_section(
         if len > f32::EPSILON && st.n > 0 {
             let q: Vec<f64> = st.sum.iter().map(|v| (v / len) as f64).collect();
             if let Some(nd) = canvas.snarl.get_node_mut(node_id) {
-                nd.params.insert("orientation_baseline".into(), serde_json::json!(q));
+                nd.params
+                    .insert("orientation_baseline".into(), serde_json::json!(q));
             }
         }
         ui.ctx().data_mut(|d| {
@@ -2299,19 +3195,35 @@ fn orientation_section(
     }
 
     ui.horizontal(|ui| {
-        let progress = if st.sampling { st.elapsed() / BASELINE_SECS } else { 0.0 };
-        let label = if st.sampling { "Capturing…" } else { "Set Current Orientation as Baseline" };
+        let progress = if st.sampling {
+            st.elapsed() / BASELINE_SECS
+        } else {
+            0.0
+        };
+        let label = if st.sampling {
+            "Capturing…"
+        } else {
+            "Set Current Orientation as Baseline"
+        };
         let enabled = live_q.is_some();
-        let resp = ui.add_enabled_ui(enabled, |ui| {
-            cal_button_with_progress(ui, label, progress)
-        }).inner;
+        let resp = ui
+            .add_enabled_ui(enabled, |ui| cal_button_with_progress(ui, label, progress))
+            .inner;
         if resp.clicked() && !st.sampling {
-            let next = OrientBaseline { sampling: true, started: Some(Instant::now()), ..Default::default() };
-            ui.ctx().data_mut(|d| d.insert_temp(orient_baseline_id(node_id), next));
+            let next = OrientBaseline {
+                sampling: true,
+                started: Some(Instant::now()),
+                ..Default::default()
+            };
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(orient_baseline_id(node_id), next));
         }
         if !enabled {
-            ui.label(egui::RichText::new("no orientation signal from this device")
-                .size(crate::settings::ui_size(INSTRUCT_SIZE)).color(ORANGE));
+            ui.label(
+                egui::RichText::new("no orientation signal from this device")
+                    .size(crate::settings::ui_size(INSTRUCT_SIZE))
+                    .color(ORANGE),
+            );
         }
         if done && !st.sampling && ui.button("Clear").clicked() {
             if let Some(nd) = canvas.snarl.get_node_mut(node_id) {
@@ -2344,12 +3256,15 @@ struct OrientBaseline {
 
 impl OrientBaseline {
     fn elapsed(&self) -> f32 {
-        self.started.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0)
+        self.started
+            .map(|t| t.elapsed().as_secs_f32())
+            .unwrap_or(0.0)
     }
 }
 
-fn orient_baseline_id(node: NodeId) -> egui::Id { egui::Id::new(("orient_baseline", node)) }
-
+fn orient_baseline_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("orient_baseline", node))
+}
 
 /// Read a Vec4 pin, or `None` when the device is not publishing it.
 fn read_vec4(live: &LiveSignals, dev: &str, pin: &str) -> Option<[f32; 4]> {
@@ -2364,13 +3279,18 @@ fn read_vec4(live: &LiveSignals, dev: &str, pin: &str) -> Option<[f32; 4]> {
 /// running, and it only advances while drawn, so it stays open until that's done.
 fn section_header(ui: &mut egui::Ui, node_id: NodeId, title: &str, done: bool, busy: bool) -> bool {
     let id = egui::Id::new(("cal_section_open", node_id, title));
-    let open = ui.ctx().data_mut(|d| *d.get_persisted_mut_or_insert_with(id, || true));
+    let open = ui
+        .ctx()
+        .data_mut(|d| *d.get_persisted_mut_or_insert_with(id, || true));
     let row = ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
         ui.label(egui::RichText::new(title).heading());
         if done {
-            ui.label(egui::RichText::new("✓")
-                .color(Color32::from_rgb(80, 200, 100)).heading());
+            ui.label(
+                egui::RichText::new("✓")
+                    .color(Color32::from_rgb(80, 200, 100))
+                    .heading(),
+            );
         }
         rect
     });
@@ -2384,11 +3304,20 @@ fn section_header(ui: &mut egui::Ui, node_id: NodeId, title: &str, done: bool, b
     };
     let (c, r) = (row.inner.center(), 4.0);
     let points = if open || busy {
-        vec![c + egui::vec2(-r, -r * 0.5), c + egui::vec2(0.0, r * 0.5), c + egui::vec2(r, -r * 0.5)]
+        vec![
+            c + egui::vec2(-r, -r * 0.5),
+            c + egui::vec2(0.0, r * 0.5),
+            c + egui::vec2(r, -r * 0.5),
+        ]
     } else {
-        vec![c + egui::vec2(-r * 0.5, -r), c + egui::vec2(r * 0.5, 0.0), c + egui::vec2(-r * 0.5, r)]
+        vec![
+            c + egui::vec2(-r * 0.5, -r),
+            c + egui::vec2(r * 0.5, 0.0),
+            c + egui::vec2(-r * 0.5, r),
+        ]
     };
-    ui.painter().add(egui::Shape::line(points, Stroke::new(2.0_f32, colour)));
+    ui.painter()
+        .add(egui::Shape::line(points, Stroke::new(2.0_f32, colour)));
     if busy {
         ui.add_space(2.0);
         return true;
@@ -2402,9 +3331,10 @@ fn section_header(ui: &mut egui::Ui, node_id: NodeId, title: &str, done: bool, b
 }
 
 fn cal_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.add_sized([100.0, 30.0], egui::Button::new(
-        egui::RichText::new(label).size(crate::settings::ui_size(15.0))
-    ))
+    ui.add_sized(
+        [100.0, 30.0],
+        egui::Button::new(egui::RichText::new(label).size(crate::settings::ui_size(15.0))),
+    )
 }
 
 /// Like [`cal_button`] but with an orange progress fill animating left→right
@@ -2417,10 +3347,7 @@ fn cal_button_with_progress(ui: &mut egui::Ui, label: &str, progress: f32) -> eg
     if p > 0.0 {
         let rect = resp.rect;
         let fill_w = rect.width() * p;
-        let fill_rect = egui::Rect::from_min_size(
-            rect.min,
-            egui::vec2(fill_w, rect.height()),
-        );
+        let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, rect.height()));
         // Translucent orange so the underlying button glyphs stay visible
         // and the bar reads as a fill rather than a coverup.
         ui.painter().rect_filled(
@@ -2435,16 +3362,17 @@ fn cal_button_with_progress(ui: &mut egui::Ui, label: &str, progress: f32) -> eg
 /// Generic variant — same progress overlay, but for any button (the
 /// axis-alignment Roll/Pitch/Yaw rotate buttons aren't the standard cal
 /// button). Renders the supplied button and overlays the bar.
-fn add_button_with_progress(ui: &mut egui::Ui, button: egui::Button<'_>, progress: f32) -> egui::Response {
+fn add_button_with_progress(
+    ui: &mut egui::Ui,
+    button: egui::Button<'_>,
+    progress: f32,
+) -> egui::Response {
     let resp = ui.add(button);
     let p = progress.clamp(0.0, 1.0);
     if p > 0.0 {
         let rect = resp.rect;
         let fill_w = rect.width() * p;
-        let fill_rect = egui::Rect::from_min_size(
-            rect.min,
-            egui::vec2(fill_w, rect.height()),
-        );
+        let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, rect.height()));
         ui.painter().rect_filled(
             fill_rect,
             ui.style().visuals.widgets.active.corner_radius,
@@ -2485,8 +3413,10 @@ fn button_border_trail(ui: &egui::Ui, rect: egui::Rect) {
         let p0 = point_at(head - f0 * TRAIL);
         let p1 = point_at(head - f1 * TRAIL);
         // Segments are short enough that one spanning a corner just cuts it.
-        painter.line_segment([p0, p1],
-            Stroke::new(2.0_f32, ORANGE.gamma_multiply(1.0 - f1)));
+        painter.line_segment(
+            [p0, p1],
+            Stroke::new(2.0_f32, ORANGE.gamma_multiply(1.0 - f1)),
+        );
     }
     ui.ctx().request_repaint();
 }
@@ -2495,16 +3425,24 @@ fn button_border_trail(ui: &egui::Ui, rect: egui::Rect) {
 fn button_done_glow(ui: &egui::Ui, rect: egui::Rect, done_at: Instant) {
     const DUR: f32 = 2.0;
     let el = done_at.elapsed().as_secs_f32();
-    if el >= DUR { return; }
+    if el >= DUR {
+        return;
+    }
     let a = (1.0 - el / DUR).clamp(0.0, 1.0);
     let g = Color32::from_rgb(80, 200, 100);
     let painter = ui.painter();
-    painter.rect_stroke(rect.expand(1.0), 4.0,
+    painter.rect_stroke(
+        rect.expand(1.0),
+        4.0,
         Stroke::new(2.0_f32, g.gamma_multiply(a)),
-        egui::epaint::StrokeKind::Outside);
-    painter.rect_stroke(rect.expand(3.5), 6.0,
+        egui::epaint::StrokeKind::Outside,
+    );
+    painter.rect_stroke(
+        rect.expand(3.5),
+        6.0,
         Stroke::new(3.0_f32, g.gamma_multiply(a * 0.35)),
-        egui::epaint::StrokeKind::Outside);
+        egui::epaint::StrokeKind::Outside,
+    );
     ui.ctx().request_repaint();
 }
 
@@ -2517,11 +3455,15 @@ fn instruct_line(ui: &mut egui::Ui, segments: &[(bool, &str)]) {
     let weak = ui.style().visuals.weak_text_color();
     for (orange, chunk) in segments {
         let color = if *orange { ORANGE } else { weak };
-        text.append(chunk, 0.0, egui::TextFormat {
-            font_id: crate::settings::ui_font(INSTRUCT_SIZE),
-            color,
-            ..Default::default()
-        });
+        text.append(
+            chunk,
+            0.0,
+            egui::TextFormat {
+                font_id: crate::settings::ui_font(INSTRUCT_SIZE),
+                color,
+                ..Default::default()
+            },
+        );
     }
     ui.label(text);
 }
@@ -2531,9 +3473,128 @@ fn instruct_line(ui: &mut egui::Ui, segments: &[(bool, &str)]) {
 fn instruct_step(ui: &mut egui::Ui, num: u32, segments: &[(bool, &str)]) {
     let mut joined: Vec<(bool, String)> = Vec::with_capacity(segments.len() + 1);
     joined.push((true, format!("{}. ", num)));
-    for (o, s) in segments { joined.push((*o, (*s).to_string())); }
+    for (o, s) in segments {
+        joined.push((*o, (*s).to_string()));
+    }
     let refs: Vec<(bool, &str)> = joined.iter().map(|(o, s)| (*o, s.as_str())).collect();
     instruct_line(ui, &refs);
+}
+
+/// Gyro warm-up: the pad model's cold→warm bias drift, learned from a cold
+/// start and applied at runtime (`warmup_overlay`, `flexinput_core::warmup`).
+/// The capture belongs to the pad's model, saved in the app data beside the
+/// calibration defaults — every pad of the model gets the same live
+/// cold→warm compensation, patch-free.
+fn warmup_section(
+    ui: &mut egui::Ui,
+    canvas: &Canvas,
+    node_id: NodeId,
+    dev_id: &str,
+    live: &LiveSignals,
+) {
+    let dev_type = canvas
+        .snarl
+        .get_node(node_id)
+        .map(|n| device_type(dev_id, &n.params))
+        .unwrap_or_else(|| device_type_for(dev_id, crate::model::is_steam_controller(dev_id)));
+
+    ui.horizontal_wrapped(|ui| {
+        if crate::warmup_overlay::learning(ui.ctx()) {
+            if let Some((phase, n, secs)) = crate::warmup_overlay::learn_status(ui.ctx()) {
+                let label = match phase {
+                    crate::warmup_overlay::Phase::ColdSoak =>
+                        format!("cold soak · {}", crate::warmup_overlay::fmt_secs(secs)),
+                    crate::warmup_overlay::Phase::PickUp =>
+                        format!("in hand · {n} put-downs · {}", crate::warmup_overlay::fmt_secs(secs)),
+                    crate::warmup_overlay::Phase::PutDown =>
+                        format!("lay it down · {n} put-downs"),
+                };
+                ui.label(egui::RichText::new(label).size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)));
+            }
+            if cal_button(ui, "stop").clicked() {
+                crate::warmup_overlay::cancel_learn(ui.ctx());
+            }
+        } else if crate::warmup_overlay::matching(ui.ctx()).as_deref() == Some(dev_id) {
+            // The connect-time measurement runs over the game for this pad;
+            // skip it when there's no flat table handy (the pad keeps its
+            // static calibration until the next connect).
+            ui.label(egui::RichText::new("measuring its warm-up state")
+                .size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)));
+            if cal_button(ui, "skip").clicked() {
+                crate::warmup_overlay::cancel_match(ui.ctx());
+            }
+        } else {
+            let learned = crate::warmup_overlay::capture_for(&dev_type).is_some();
+            let btn = egui::Button::new(egui::RichText::new(
+                if learned { "warm-up re-learn" } else { "warm-up learn" }).size(crate::settings::ui_size(15.0)));
+            if ui.add_sized([150.0, 30.0], btn)
+                .on_hover_text("Learn this pad model's warm-up drift. Start from a cold controller: it\n\
+                                soaks two minutes on the table, then you play with it. Every minute the\n\
+                                overlay asks for 5 s flat on a table, and when three put-downs agree the\n\
+                                capture is saved for the model — from then on the gyro is tracked live\n\
+                                between its cold and warm offsets, drift-free from the first minute.")
+                .clicked()
+            {
+                let name = canvas.snarl.get_node(node_id)
+                    .map(|n| n.display_name.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| dev_id.to_string());
+                crate::warmup_overlay::request_learn(ui.ctx(), live, dev_id, &dev_type, name);
+            }
+            if learned {
+                let clr = egui::Button::new(egui::RichText::new("clear")
+                    .size(crate::settings::ui_size(15.0)));
+                if ui.add_sized([128.0, 30.0], clr)
+                    .on_hover_text("Delete the saved warm-up capture for this pad's model.")
+                    .clicked()
+                {
+                    let _ = crate::warmup_overlay::remove_capture(&dev_type);
+                }
+            }
+        }
+    });
+    ui.add_space(4.0);
+
+    if crate::warmup_overlay::learning(ui.ctx()) {
+        instruct_line(
+            ui,
+            &[(
+                false,
+                "The prompt runs over the game; stop ends it from here.",
+            )],
+        );
+    } else if let Some(c) = crate::warmup_overlay::capture_for(&dev_type) {
+        instruct_line(
+            ui,
+            &[(
+                false,
+                &format!(
+                    "learned {:.1} °/s over {}",
+                    c.drift_dps(),
+                    crate::warmup_overlay::fmt_secs(c.time_to_warm_secs),
+                ),
+            )],
+        );
+        if let Some(st) = flexinput_engine::eval::warmup_state(dev_id) {
+            instruct_line(ui, &[(true, &format!("now {:.0}% warm", st * 100.0))]);
+        } else {
+            instruct_line(
+                ui,
+                &[(
+                    false,
+                    "applied at connect: lay the pad down once when it joins",
+                )],
+            );
+        }
+    } else {
+        instruct_line(
+            ui,
+            &[(
+                false,
+                "not learned · run \u{201c}warm-up learn\u{201d} after a cold start",
+            )],
+        );
+    }
 }
 
 // ── Gyro section ─────────────────────────────────────────────────────────────
@@ -2549,11 +3610,15 @@ fn gyro_section(
     spike_settings: &SpikeSettings,
     click_gates: &ClickGateSettings,
 ) {
-    let done = canvas.snarl.get_node(node_id)
+    let done = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("gyro_calibrated").and_then(|v| v.as_bool()))
         .unwrap_or(false);
     let _ = done; // header check intentionally suppressed per new design
-    let busy = window_busy(ui, node_id, |s| s.gyro.sampling || s.orient.sampling_axis.is_some() || s.spikes.busy());
+    let busy = window_busy(ui, node_id, |s| {
+        s.gyro.sampling || s.orient.sampling_axis.is_some() || s.spikes.busy()
+    });
     if !section_header(ui, node_id, "Gyro Calibration", false, busy) {
         return;
     }
@@ -2581,7 +3646,8 @@ fn gyro_section(
     // displayed scope visibly converges on 0 — all but az, which carries
     // gravity and is never written.
     let (sampling_now, n_now, gyro_done_at) = ui.ctx().data_mut(|d| {
-        let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
+        let st =
+            d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
         st.gyro.scope.push(disp);
         let raw = [raw_gx, raw_gy, raw_gz, raw_ax, raw_ay];
         if st.gyro.sampling {
@@ -2590,9 +3656,9 @@ fn gyro_section(
                 let x = raw[i] as f64;
                 let k = st.gyro.na[i];
                 let mean = st.gyro.mean[i];
-                let m2   = st.gyro.m2[i];
-                let var  = if k > 16 { m2 / k as f64 } else { 0.0 };
-                let sd   = var.sqrt() as f32;
+                let m2 = st.gyro.m2[i];
+                let var = if k > 16 { m2 / k as f64 } else { 0.0 };
+                let sd = var.sqrt() as f32;
                 if k > 32 && sd > 1e-6 && (raw[i] - mean as f32).abs() > 3.0 * sd {
                     continue; // outlier
                 }
@@ -2601,7 +3667,7 @@ fn gyro_section(
                 let delta = x - mean;
                 let new_mean = mean + delta / k as f64;
                 st.gyro.mean[i] = new_mean;
-                st.gyro.m2[i]   = m2 + delta * (x - new_mean);
+                st.gyro.m2[i] = m2 + delta * (x - new_mean);
             }
             // ⛔ No snapping to zero. A mean over hundreds of noisy samples
             // resolves a bias far finer than one sensor step (~3e-5), and the
@@ -2612,16 +3678,19 @@ fn gyro_section(
                 writeback[i] = st.gyro.mean[i] as f32;
             }
             let mut a_write = [0.0_f32; 3];
-            for i in 0..2 { // ax, ay
+            for i in 0..2 {
+                // ax, ay
                 a_write[i] = st.gyro.mean[3 + i] as f32;
             }
             // az carries gravity; it is never written.
             if let Some(n) = canvas.snarl.get_node_mut(node_id) {
-                n.params.insert("gyro_offset".into(), serde_json::json!(writeback));
+                n.params
+                    .insert("gyro_offset".into(), serde_json::json!(writeback));
                 // Skip accelerometer writes if the user toggled that off.
                 let skip_accel = skip_accel_cal(&n.params);
                 if !skip_accel {
-                    n.params.insert("accel_offset".into(), serde_json::json!(a_write));
+                    n.params
+                        .insert("accel_offset".into(), serde_json::json!(a_write));
                 }
                 // Noise floors from the running Welford variance — written
                 // every frame once the estimate is meaningful, so the
@@ -2633,8 +3702,10 @@ fn gyro_section(
                     let var = |i: usize| st.gyro.m2[i] / st.gyro.na[i] as f64;
                     let g_floor = (var(0) + var(1) + var(2)).sqrt() as f32;
                     let a_floor = ((var(3) + var(4)) * 1.5).sqrt() as f32;
-                    n.params.insert("gyro_noise_floor".into(), serde_json::json!(g_floor));
-                    n.params.insert("accel_noise_floor".into(), serde_json::json!(a_floor));
+                    n.params
+                        .insert("gyro_noise_floor".into(), serde_json::json!(g_floor));
+                    n.params
+                        .insert("accel_noise_floor".into(), serde_json::json!(a_floor));
                 }
             }
             if st.gyro.n >= GYRO_SAMPLE_FRAMES {
@@ -2650,10 +3721,14 @@ fn gyro_section(
 
     // Push the maximum repaint rate during sampling so the scope captures as
     // many of the I/O thread's polling-rate samples as the UI can deliver.
-    if sampling_now { ui.ctx().request_repaint(); }
+    if sampling_now {
+        ui.ctx().request_repaint();
+    }
 
     // Hoist the skip-accel flag so both the inner UI and gyro_scope can see it.
-    let skip_accel_initial = canvas.snarl.get_node(node_id)
+    let skip_accel_initial = canvas
+        .snarl
+        .get_node(node_id)
         .is_none_or(|n| skip_accel_cal(&n.params));
 
     // Read axis-alignment state once — used by both the Axis alignment
@@ -2661,7 +3736,13 @@ fn gyro_section(
     // the end of this function.
     let (or_sampling_axis, or_n, or_captured) = ui.ctx().data(|d| {
         d.get_temp::<WindowState>(state_id(node_id))
-            .map(|s| (s.orient.sampling_axis, s.orient.sampling_n, s.orient.captured))
+            .map(|s| {
+                (
+                    s.orient.sampling_axis,
+                    s.orient.sampling_n,
+                    s.orient.captured,
+                )
+            })
             .unwrap_or((None, 0, [false; 3]))
     });
     let axis_names = ["Roll", "Pitch", "Yaw"];
@@ -2743,7 +3824,10 @@ fn gyro_section(
             // Hands-free auto-calibration: a watcher on the app frame (runs
             // with this window closed too) recalibrates whenever the pad has
             // been lying flat and motionless for a couple of seconds.
-            {
+            // Retired — the warm-up capture supersedes it (see
+            // [`AUTO_CAL_ENABLED`]); the option is hidden and inert, the
+            // watcher and the saved param kept in case it comes back.
+            if AUTO_CAL_ENABLED {
                 let mut auto_on = canvas.snarl.get_node(node_id)
                     .and_then(|n| n.params.get("gyro_auto_cal").and_then(|v| v.as_bool()))
                     .unwrap_or(false);
@@ -2761,6 +3845,12 @@ fn gyro_section(
                     }
                 }
             }
+
+            ui.add_space(8.0);
+
+            // Gyro warm-up: the model's cold→warm drift, learned from a cold
+            // start and applied live per pad model (`warmup_overlay`).
+            warmup_section(ui, canvas, node_id, dev_id, live);
 
             ui.add_space(8.0);
 
@@ -3094,7 +4184,10 @@ fn gyro_section(
         let ay = read_float(live, dev_id, "accel_y");
         let az = read_float(live, dev_id, "accel_z");
         let done = ui.ctx().data_mut(|d| {
-            let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
+            let st = d.get_temp_mut_or_insert_with::<WindowState>(
+                state_id(node_id),
+                WindowState::default,
+            );
             let mag = (gx * gx + gy * gy + gz * gz).sqrt();
             if mag > 0.01 {
                 st.orient.samples[ai].push([gx, gy, gz]);
@@ -3105,7 +4198,7 @@ fn gyro_section(
             st.orient.accel_sum[ai][0] += ax as f64;
             st.orient.accel_sum[ai][1] += ay as f64;
             st.orient.accel_sum[ai][2] += az as f64;
-            st.orient.accel_n[ai]      += 1;
+            st.orient.accel_n[ai] += 1;
             st.orient.sampling_n += 1;
             if st.orient.sampling_n >= ORIENT_SAMPLE_FRAMES {
                 let enough = st.orient.samples[ai].len() >= 16;
@@ -3113,9 +4206,13 @@ fn gyro_section(
                 st.orient.sampling_axis = None;
                 st.orient.sampling_n = 0;
                 true
-            } else { false }
+            } else {
+                false
+            }
         });
-        if !done { ui.ctx().request_repaint(); }
+        if !done {
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -3180,19 +4277,34 @@ fn click_cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
 /// A measured value, or a dash until there is one.
 fn click_value(ui: &mut egui::Ui, text: Option<String>) {
     match text {
-        Some(t) => { ui.add(egui::Label::new(t).truncate()); }
-        None => { ui.label(egui::RichText::new("—").weak()); }
+        Some(t) => {
+            ui.add(egui::Label::new(t).truncate());
+        }
+        None => {
+            ui.label(egui::RichText::new("—").weak());
+        }
     }
 }
 
 /// One line of a click's graph, at most a few points per pixel however many polls
 /// it covers: where each column of pixels comes in, its extremes, where it leaves.
-fn click_plot_line(points: &[PlotPoint], x: impl Fn(f32) -> f32, y: impl Fn(f32) -> f32, value: fn(&PlotPoint) -> f32) -> Vec<Pos2> {
+fn click_plot_line(
+    points: &[PlotPoint],
+    x: impl Fn(f32) -> f32,
+    y: impl Fn(f32) -> f32,
+    value: fn(&PlotPoint) -> f32,
+) -> Vec<Pos2> {
     fn flush(out: &mut Vec<Pos2>, px: f32, first: f32, lo: f32, hi: f32, last: f32) {
-        let order = if first <= last { [first, lo, hi, last] } else { [first, hi, lo, last] };
+        let order = if first <= last {
+            [first, lo, hi, last]
+        } else {
+            [first, hi, lo, last]
+        };
         for v in order {
             let p = egui::pos2(px, v);
-            if out.last() != Some(&p) { out.push(p); }
+            if out.last() != Some(&p) {
+                out.push(p);
+            }
         }
     }
     let mut out = Vec::new();
@@ -3223,25 +4335,49 @@ fn click_plot_line(points: &[PlotPoint], x: impl Fn(f32) -> f32, y: impl Fn(f32)
 fn click_plot(painter: &egui::Painter, area: egui::Rect, plot: Option<&ClickPlot>, zoomed: bool) {
     let painter = painter.with_clip_rect(area);
     // Enlarged, the times get a strip of their own: a quiet line runs along the bottom.
-    let rect = if zoomed { area.with_max_y(area.bottom() - 14.0) } else { area };
+    let rect = if zoomed {
+        area.with_max_y(area.bottom() - 14.0)
+    } else {
+        area
+    };
     painter.rect_filled(rect, 2.0, crate::settings::tinted_gray(20));
     let span = click_gate::SCOPE_BEFORE_MS + click_gate::SCOPE_AFTER_MS;
     let x = |ms: f32| rect.left() + (ms + click_gate::SCOPE_BEFORE_MS) / span * rect.width();
     let font = crate::settings::ui_font(11.0);
     let mut ms = 0.0;
     while ms < click_gate::SCOPE_AFTER_MS {
-        painter.vline(x(ms), rect.y_range(), Stroke::new(1.0_f32, crate::settings::tinted_gray(if ms == 0.0 { 60 } else { 38 })));
+        painter.vline(
+            x(ms),
+            rect.y_range(),
+            Stroke::new(
+                1.0_f32,
+                crate::settings::tinted_gray(if ms == 0.0 { 60 } else { 38 }),
+            ),
+        );
         if zoomed {
-            painter.text(egui::pos2(x(ms), area.bottom()), egui::Align2::CENTER_BOTTOM,
-                format!("{ms:.0} ms"), font.clone(), crate::settings::tinted_gray(130));
+            painter.text(
+                egui::pos2(x(ms), area.bottom()),
+                egui::Align2::CENTER_BOTTOM,
+                format!("{ms:.0} ms"),
+                font.clone(),
+                crate::settings::tinted_gray(130),
+            );
         }
         ms += 50.0;
     }
     let Some(plot) = plot else { return };
-    let top = plot.points.iter().map(|p| p.motion.max(p.filtered)).fold(CLICK_PLOT_MIN_SCALE, f32::max);
+    let top = plot
+        .points
+        .iter()
+        .map(|p| p.motion.max(p.filtered))
+        .fold(CLICK_PLOT_MIN_SCALE, f32::max);
     let y = |v: f32| rect.bottom() - 1.0 - (v / top).min(1.0) * (rect.height() - 2.0);
     for ms in &plot.edges {
-        painter.vline(x(*ms), rect.y_range(), Stroke::new(1.0_f32, CLICK_PLOT_AMBER.gamma_multiply(0.6)));
+        painter.vline(
+            x(*ms),
+            rect.y_range(),
+            Stroke::new(1.0_f32, CLICK_PLOT_AMBER.gamma_multiply(0.6)),
+        );
     }
     let width = if zoomed { 1.5_f32 } else { 1.0 };
     painter.add(egui::Shape::line(
@@ -3255,50 +4391,98 @@ fn click_plot(painter: &egui::Painter, area: egui::Rect, plot: Option<&ClickPlot
         ));
     }
     if zoomed {
-        painter.text(rect.left_top() + egui::vec2(4.0, 2.0), egui::Align2::LEFT_TOP,
-            fmt_dps(top), font, crate::settings::tinted_gray(170));
+        painter.text(
+            rect.left_top() + egui::vec2(4.0, 2.0),
+            egui::Align2::LEFT_TOP,
+            fmt_dps(top),
+            font,
+            crate::settings::tinted_gray(170),
+        );
     }
 }
 
-fn click_window_id(node: NodeId) -> egui::Id { egui::Id::new(("cal_click_jolt", node)) }
+fn click_window_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("cal_click_jolt", node))
+}
 
 /// A button's name on this pad: "ZR", not "RT (dig)", on the pads that print it.
 fn click_button_name(dev_id: &str, pin: &str) -> String {
-    let slug = crate::canvas::remapper_icons::phys_pad_slug(dev_id)
-        .map(|s| if s.starts_with("joycon") { "switch_pro" } else { s });
+    let slug = crate::canvas::remapper_icons::phys_pad_slug(dev_id).map(|s| {
+        if s.starts_with("joycon") {
+            "switch_pro"
+        } else {
+            s
+        }
+    });
     automap::family_label(pin, slug)
-        .or_else(|| automap::ALL_PINS.iter().find(|p| p.id == pin).map(|p| p.display_name))
+        .or_else(|| {
+            automap::ALL_PINS
+                .iter()
+                .find(|p| p.id == pin)
+                .map(|p| p.display_name)
+        })
         .unwrap_or(pin)
         .to_string()
 }
 
 /// The pad's buttons: every on/off pin it declares that a finger clicks.
-fn click_buttons(canvas: &Canvas, node: NodeId, dev_id: &str, live: &LiveSignals) -> Vec<(String, String)> {
-    let pins = canvas.snarl.get_node(node).map(node_pin_ids).unwrap_or_default();
+fn click_buttons(
+    canvas: &Canvas,
+    node: NodeId,
+    dev_id: &str,
+    live: &LiveSignals,
+) -> Vec<(String, String)> {
+    let pins = canvas
+        .snarl
+        .get_node(node)
+        .map(node_pin_ids)
+        .unwrap_or_default();
     pins.into_iter()
         .filter(|p| {
             let named = p.starts_with("btn_")
-                || matches!(p.as_str(), "dpad_up" | "dpad_down" | "dpad_left" | "dpad_right");
+                || matches!(
+                    p.as_str(),
+                    "dpad_up" | "dpad_down" | "dpad_left" | "dpad_right"
+                );
             // A learned pad's extra buttons have no fixed name to go by.
-            let on_off = matches!(live.get(&(dev_id.to_string(), p.clone())), Some(Signal::Bool(_)));
+            let on_off = matches!(
+                live.get(&(dev_id.to_string(), p.clone())),
+                Some(Signal::Bool(_))
+            );
             let not_a_click = p.contains("touch") && p != "btn_touchpad"
-                || p.contains("contact") || p == "charging";
+                || p.contains("contact")
+                || p == "charging";
             (named || on_off) && !not_a_click
         })
         .take(64)
-        .map(|p| { let name = click_button_name(dev_id, &p); (p, name) })
+        .map(|p| {
+            let name = click_button_name(dev_id, &p);
+            (p, name)
+        })
         .collect()
 }
 
 fn write_click_gate(canvas: &mut Canvas, node: NodeId, cfg: &ClickGateConfig) {
-    let Some(n) = canvas.snarl.get_node_mut(node) else { return };
-    let buttons: serde_json::Map<String, Value> = cfg.buttons.iter()
+    let Some(n) = canvas.snarl.get_node_mut(node) else {
+        return;
+    };
+    let buttons: serde_json::Map<String, Value> = cfg
+        .buttons
+        .iter()
         .map(|(pin, ms)| (pin.clone(), serde_json::json!(ms)))
         .collect();
-    n.params.insert("click_gate_on".into(), Value::Bool(cfg.enabled));
-    n.params.insert("click_gate_buttons".into(), Value::Object(buttons));
-    n.params.insert("click_gate_lookahead_ms".into(), serde_json::json!(cfg.lookahead_ms));
-    n.params.insert("click_gate_release_ms".into(), serde_json::json!(cfg.release_ms));
+    n.params
+        .insert("click_gate_on".into(), Value::Bool(cfg.enabled));
+    n.params
+        .insert("click_gate_buttons".into(), Value::Object(buttons));
+    n.params.insert(
+        "click_gate_lookahead_ms".into(),
+        serde_json::json!(cfg.lookahead_ms),
+    );
+    n.params.insert(
+        "click_gate_release_ms".into(),
+        serde_json::json!(cfg.release_ms),
+    );
 }
 
 /// The filter's row in the gyro section: on/off, the window, what it's set to.
@@ -3311,23 +4495,39 @@ fn click_jolt_row(
     live: &LiveSignals,
     click_gates: &ClickGateSettings,
 ) {
-    let mut cfg = canvas.snarl.get_node(node_id)
+    let mut cfg = canvas
+        .snarl
+        .get_node(node_id)
         .map(|n| click_gate_params(&n.params))
         .unwrap_or_default();
-    let open = ui.ctx().data(|d| d.get_temp::<Arc<Mutex<ClickJoltWindow>>>(click_window_id(node_id))).is_some();
+    let open = ui
+        .ctx()
+        .data(|d| d.get_temp::<Arc<Mutex<ClickJoltWindow>>>(click_window_id(node_id)))
+        .is_some();
     let mut enabled = cfg.enabled;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label(egui::RichText::new("Click-jolt filter").size(crate::settings::ui_size(INSTRUCT_SIZE)).strong());
-        ui.checkbox(&mut enabled, "")
-            .on_hover_text("For microswitches on the same board as the IMU, which knock\n\
+        ui.label(
+            egui::RichText::new("Click-jolt filter")
+                .size(crate::settings::ui_size(INSTRUCT_SIZE))
+                .strong(),
+        );
+        ui.checkbox(&mut enabled, "").on_hover_text(
+            "For microswitches on the same board as the IMU, which knock\n\
                             the sensor every time they click. Holds the gyro and accel\n\
                             through the jolt of a press or release of the buttons you\n\
                             pick. It only acts on those clicks and delays nothing\n\
-                            (unless you add look-ahead).");
-        if ui.selectable_label(open, egui::RichText::new("buttons…").size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)))
-            .on_hover_text("Pick the buttons, or press them and let it measure which\n\
-                            ones jolt the gyro, and for how long.")
+                            (unless you add look-ahead).",
+        );
+        if ui
+            .selectable_label(
+                open,
+                egui::RichText::new("buttons…").size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)),
+            )
+            .on_hover_text(
+                "Pick the buttons, or press them and let it measure which\n\
+                            ones jolt the gyro, and for how long.",
+            )
             .clicked()
         {
             if open {
@@ -3344,28 +4544,44 @@ fn click_jolt_row(
                     timed_by_hand: HashSet::new(),
                     auto: HashSet::new(),
                 };
-                ui.ctx().data_mut(|d| d.insert_temp(click_window_id(node_id), Arc::new(Mutex::new(state))));
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(click_window_id(node_id), Arc::new(Mutex::new(state)))
+                });
             }
         }
     });
     let summary = if cfg.buttons.is_empty() {
         "no buttons picked".to_string()
     } else {
-        let names: Vec<String> = cfg.buttons.iter().map(|(p, _)| click_button_name(dev_id, p)).collect();
+        let names: Vec<String> = cfg
+            .buttons
+            .iter()
+            .map(|(p, _)| click_button_name(dev_id, p))
+            .collect();
         let longest = cfg.buttons.iter().map(|(_, ms)| *ms).fold(0.0, f32::max);
         let ahead = if cfg.lookahead_ms > 0.0 {
             format!(" · look-ahead {:.0} ms", cfg.lookahead_ms)
         } else {
             String::new()
         };
-        format!("{} · held up to {longest:.0} ms, {:.0} ms release{ahead}", names.join(", "), cfg.release_ms)
+        format!(
+            "{} · held up to {longest:.0} ms, {:.0} ms release{ahead}",
+            names.join(", "),
+            cfg.release_ms
+        )
     };
-    ui.label(egui::RichText::new(summary).size(crate::settings::ui_size(INSTRUCT_SIZE - 2.0)).color(crate::settings::tinted_gray(140)));
+    ui.label(
+        egui::RichText::new(summary)
+            .size(crate::settings::ui_size(INSTRUCT_SIZE - 2.0))
+            .color(crate::settings::tinted_gray(140)),
+    );
     if enabled != cfg.enabled {
         cfg.enabled = enabled;
         write_click_gate(canvas, node_id, &cfg);
     }
-    let stale = click_gates.read().map_or(false, |m| m.get(dev_id).is_none_or(|c| **c != cfg));
+    let stale = click_gates
+        .read()
+        .map_or(false, |m| m.get(dev_id).is_none_or(|c| **c != cfg));
     if stale {
         if let Ok(mut m) = click_gates.write() {
             m.insert(dev_id.to_string(), Arc::new(cfg));
@@ -3381,8 +4597,18 @@ fn close_click_jolt_window(ctx: &egui::Context, node: NodeId, dev_id: &str) {
 /// The window behind "buttons…": the pad's buttons, ticked by hand or by
 /// pressing them. Measures while it is open, so it holds gamepad nav: those
 /// presses are for it.
-fn click_jolt_window(ctx: &egui::Context, canvas: &mut Canvas, node_id: NodeId, dev_id: &str, name: &str) {
-    let Some(state) = ctx.data(|d| d.get_temp::<Arc<Mutex<ClickJoltWindow>>>(click_window_id(node_id))) else { return };
+fn click_jolt_window(
+    ctx: &egui::Context,
+    canvas: &mut Canvas,
+    node_id: NodeId,
+    dev_id: &str,
+    name: &str,
+) {
+    let Some(state) =
+        ctx.data(|d| d.get_temp::<Arc<Mutex<ClickJoltWindow>>>(click_window_id(node_id)))
+    else {
+        return;
+    };
     let Ok(mut st) = state.lock() else { return };
     let st = &mut *st;
     crate::widgets::hold_nav_for_capture(ctx);
@@ -3399,10 +4625,16 @@ fn click_jolt_window(ctx: &egui::Context, canvas: &mut Canvas, node_id: NodeId, 
         }
     }
 
-    let saved = canvas.snarl.get_node(node_id).map(|n| click_gate_params(&n.params)).unwrap_or_default();
+    let saved = canvas
+        .snarl
+        .get_node(node_id)
+        .map(|n| click_gate_params(&n.params))
+        .unwrap_or_default();
     let mut cfg = saved.clone();
     // Apply what the measuring says, unless asked not to or already set by hand.
-    let mut auto_apply = canvas.snarl.get_node(node_id)
+    let mut auto_apply = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("click_gate_auto").and_then(|v| v.as_bool()))
         .unwrap_or(true);
     if auto_apply {
@@ -3635,15 +4867,16 @@ fn gyro_scope(
         rect.min,
         egui::pos2(rect.max.x, rect.max.y - LEGEND_STRIP_H),
     );
-    let legend_rect = egui::Rect::from_min_max(
-        egui::pos2(rect.min.x, scope_rect.max.y),
-        rect.max,
-    );
+    let legend_rect = egui::Rect::from_min_max(egui::pos2(rect.min.x, scope_rect.max.y), rect.max);
 
     let painter = ui.painter();
     painter.rect_filled(rect, 4.0, crate::settings::tinted_gray(15));
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
-        egui::epaint::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
+        egui::epaint::StrokeKind::Inside,
+    );
 
     // Read raw poll-rate samples directly from the I/O thread's scope-tap rings.
     // Apply the same calibration math the engine uses (offset → matrix → sign)
@@ -3668,17 +4901,24 @@ fn gyro_scope(
     // Read the 3×3 orientation matrix (row-major). Identity = no-op.
     let mut orient_m: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     let mut orient_active = false;
-    if let Some(arr) = canvas.snarl.get_node(_node_id)
+    if let Some(arr) = canvas
+        .snarl
+        .get_node(_node_id)
         .and_then(|n| n.params.get("gyro_orient_matrix"))
         .and_then(|v| v.as_array())
     {
         if arr.len() == 9 {
             for i in 0..9 {
-                if let Some(v) = arr[i].as_f64() { orient_m[i] = v as f32; }
+                if let Some(v) = arr[i].as_f64() {
+                    orient_m[i] = v as f32;
+                }
             }
             for i in 0..9 {
                 let id = if i == 0 || i == 4 || i == 8 { 1.0 } else { 0.0 };
-                if (orient_m[i] - id).abs() > 0.01 { orient_active = true; break; }
+                if (orient_m[i] - id).abs() > 0.01 {
+                    orient_active = true;
+                    break;
+                }
             }
         }
     }
@@ -3704,9 +4944,18 @@ fn gyro_scope(
             // Pull gyro_{x,y,z} as parallel rings; matrix-transform per
             // index. Ring lengths should match because they're written
             // in lockstep from the same I/O loop iteration.
-            let gx_ring = taps.get(&(dev_id.to_string(), "gyro_x".into())).cloned().unwrap_or_default();
-            let gy_ring = taps.get(&(dev_id.to_string(), "gyro_y".into())).cloned().unwrap_or_default();
-            let gz_ring = taps.get(&(dev_id.to_string(), "gyro_z".into())).cloned().unwrap_or_default();
+            let gx_ring = taps
+                .get(&(dev_id.to_string(), "gyro_x".into()))
+                .cloned()
+                .unwrap_or_default();
+            let gy_ring = taps
+                .get(&(dev_id.to_string(), "gyro_y".into()))
+                .cloned()
+                .unwrap_or_default();
+            let gz_ring = taps
+                .get(&(dev_id.to_string(), "gyro_z".into()))
+                .cloned()
+                .unwrap_or_default();
             let n = gx_ring.len().min(gy_ring.len()).min(gz_ring.len());
             for i in 0..n {
                 let (t, gx) = gx_ring[i];
@@ -3719,9 +4968,18 @@ fn gyro_scope(
                 samples_ch[2].push((t, v[2] * g_sign[2]));
             }
             // Accel: same dance but only X/Y are shown.
-            let ax_ring = taps.get(&(dev_id.to_string(), "accel_x".into())).cloned().unwrap_or_default();
-            let ay_ring = taps.get(&(dev_id.to_string(), "accel_y".into())).cloned().unwrap_or_default();
-            let az_ring = taps.get(&(dev_id.to_string(), "accel_z".into())).cloned().unwrap_or_default();
+            let ax_ring = taps
+                .get(&(dev_id.to_string(), "accel_x".into()))
+                .cloned()
+                .unwrap_or_default();
+            let ay_ring = taps
+                .get(&(dev_id.to_string(), "accel_y".into()))
+                .cloned()
+                .unwrap_or_default();
+            let az_ring = taps
+                .get(&(dev_id.to_string(), "accel_z".into()))
+                .cloned()
+                .unwrap_or_default();
             let n = ax_ring.len().min(ay_ring.len()).min(az_ring.len());
             for i in 0..n {
                 let (t, ax) = ax_ring[i];
@@ -3737,9 +4995,7 @@ fn gyro_scope(
                 if let Some(ring) = taps.get(&(dev_id.to_string(), pin_for_ch[ch].to_string())) {
                     let off = off_for_ch[ch];
                     let sgn = sgn_for_ch[ch];
-                    samples_ch[ch] = ring.iter()
-                        .map(|&(t, v)| (t, (v - off) * sgn))
-                        .collect();
+                    samples_ch[ch] = ring.iter().map(|&(t, v)| (t, (v - off) * sgn)).collect();
                 }
             }
         }
@@ -3753,18 +5009,35 @@ fn gyro_scope(
     // of the engine's 3D distance).
     {
         let node = canvas.snarl.get_node(_node_id);
-        let dz_on = node.and_then(|n| n.params.get("gyro_dz_enabled").and_then(|v| v.as_bool())).unwrap_or(false);
-        let view_after = node.and_then(|n| n.params.get("dz_view_after").and_then(|v| v.as_bool())).unwrap_or(false);
+        let dz_on = node
+            .and_then(|n| n.params.get("gyro_dz_enabled").and_then(|v| v.as_bool()))
+            .unwrap_or(false);
+        let view_after = node
+            .and_then(|n| n.params.get("dz_view_after").and_then(|v| v.as_bool()))
+            .unwrap_or(false);
         if dz_on && view_after {
-            let dz_w    = node.and_then(|n| n.params.get("gyro_dz_width").and_then(|v| v.as_f64())).unwrap_or(2.0) as f32;
-            let g_dz = node.and_then(|n| n.params.get("gyro_noise_floor").and_then(|v| v.as_f64())).unwrap_or(0.0) as f32 * dz_w;
-            let a_dz = node.and_then(|n| n.params.get("accel_noise_floor").and_then(|v| v.as_f64())).unwrap_or(0.0) as f32 * dz_w;
+            let dz_w = node
+                .and_then(|n| n.params.get("gyro_dz_width").and_then(|v| v.as_f64()))
+                .unwrap_or(2.0) as f32;
+            let g_dz = node
+                .and_then(|n| n.params.get("gyro_noise_floor").and_then(|v| v.as_f64()))
+                .unwrap_or(0.0) as f32
+                * dz_w;
+            let a_dz = node
+                .and_then(|n| n.params.get("accel_noise_floor").and_then(|v| v.as_f64()))
+                .unwrap_or(0.0) as f32
+                * dz_w;
             if g_dz > 0.0 {
-                let n = samples_ch[0].len().min(samples_ch[1].len()).min(samples_ch[2].len());
+                let n = samples_ch[0]
+                    .len()
+                    .min(samples_ch[1].len())
+                    .min(samples_ch[2].len());
                 for i in 0..n {
                     let (gx, gy, gz) = (samples_ch[0][i].1, samples_ch[1][i].1, samples_ch[2][i].1);
                     let s = flexinput_engine::eval::gyro_dz_ease(
-                        (gx * gx + gy * gy + gz * gz).sqrt(), g_dz);
+                        (gx * gx + gy * gy + gz * gz).sqrt(),
+                        g_dz,
+                    );
                     samples_ch[0][i].1 = gx * s;
                     samples_ch[1][i].1 = gy * s;
                     samples_ch[2][i].1 = gz * s;
@@ -3801,30 +5074,45 @@ fn gyro_scope(
     // dynamic peak (1.0 magnitude) and a horizontal midline at half-window.
     let guide = crate::settings::tinted_gray(55);
     painter.line_segment(
-        [egui::pos2(center_x, scope_rect.top() + 4.0), egui::pos2(center_x, scope_rect.bottom() - 4.0)],
+        [
+            egui::pos2(center_x, scope_rect.top() + 4.0),
+            egui::pos2(center_x, scope_rect.bottom() - 4.0),
+        ],
         Stroke::new(1.0_f32, guide),
     );
     painter.line_segment(
-        [egui::pos2(center_x - half_w * 0.5, scope_rect.top() + 4.0),
-         egui::pos2(center_x - half_w * 0.5, scope_rect.bottom() - 4.0)],
+        [
+            egui::pos2(center_x - half_w * 0.5, scope_rect.top() + 4.0),
+            egui::pos2(center_x - half_w * 0.5, scope_rect.bottom() - 4.0),
+        ],
         Stroke::new(1.0_f32, crate::settings::tinted_gray(38)),
     );
     painter.line_segment(
-        [egui::pos2(center_x + half_w * 0.5, scope_rect.top() + 4.0),
-         egui::pos2(center_x + half_w * 0.5, scope_rect.bottom() - 4.0)],
+        [
+            egui::pos2(center_x + half_w * 0.5, scope_rect.top() + 4.0),
+            egui::pos2(center_x + half_w * 0.5, scope_rect.bottom() - 4.0),
+        ],
         Stroke::new(1.0_f32, crate::settings::tinted_gray(38)),
     );
     let mid_y = scope_rect.top() + scope_rect.height() * 0.5;
     painter.line_segment(
-        [egui::pos2(scope_rect.left() + 8.0, mid_y), egui::pos2(scope_rect.right() - 8.0, mid_y)],
+        [
+            egui::pos2(scope_rect.left() + 8.0, mid_y),
+            egui::pos2(scope_rect.right() - 8.0, mid_y),
+        ],
         Stroke::new(1.0_f32, crate::settings::tinted_gray(38)),
     );
     // Active channel set. When the user skips accelerometer calibration the
     // accel rows are hidden entirely so the remaining gyro channels can
     // dominate the peak-scaling and zoom in.
-    let active: &[usize] = if skip_accel { &[0, 1, 2] } else { &[0, 1, 2, 3, 4] };
+    let active: &[usize] = if skip_accel {
+        &[0, 1, 2]
+    } else {
+        &[0, 1, 2, 3, 4]
+    };
 
-    let peak = active.iter()
+    let peak = active
+        .iter()
         .flat_map(|&ch| samples_ch[ch].iter().map(|(_, v)| v.abs()))
         .fold(0.0_f32, f32::max);
     // Auto-zoom with 50% padding margin so the visible peak never touches
@@ -3845,9 +5133,15 @@ fn gyro_scope(
         let rail_col = crate::settings::tinted_gray(90);
         for side in [-1.0_f32, 1.0] {
             painter.text(
-                egui::pos2(center_x + side * half_w * 0.5 + side * 4.0,
-                           scope_rect.top() + 5.0),
-                if side < 0.0 { egui::Align2::RIGHT_TOP } else { egui::Align2::LEFT_TOP },
+                egui::pos2(
+                    center_x + side * half_w * 0.5 + side * 4.0,
+                    scope_rect.top() + 5.0,
+                ),
+                if side < 0.0 {
+                    egui::Align2::RIGHT_TOP
+                } else {
+                    egui::Align2::LEFT_TOP
+                },
                 &rail_txt,
                 rail_font.clone(),
                 rail_col,
@@ -3856,11 +5150,11 @@ fn gyro_scope(
     }
 
     let colors = [
-        Color32::from_rgb(230, 70, 70),    // Roll  (gx)
-        Color32::from_rgb(110, 220, 110),  // Pitch (gy)
-        Color32::from_rgb(120, 170, 255),  // Yaw   (gz)
-        Color32::from_rgb(235, 220, 70),   // Accel X (ax)
-        Color32::from_rgb(120, 220, 220),  // Accel Y (ay)
+        Color32::from_rgb(230, 70, 70),   // Roll  (gx)
+        Color32::from_rgb(110, 220, 110), // Pitch (gy)
+        Color32::from_rgb(120, 170, 255), // Yaw   (gz)
+        Color32::from_rgb(235, 220, 70),  // Accel X (ax)
+        Color32::from_rgb(120, 220, 220), // Accel Y (ay)
     ];
     let labels = ["Roll", "Pitch", "Yaw", "Accel X", "Accel Y"];
 
@@ -3884,13 +5178,17 @@ fn gyro_scope(
     let mut total_pts = 0usize;
     for &ch in active {
         let ring = &samples_ch[ch];
-        if ring.is_empty() { continue; }
+        if ring.is_empty() {
+            continue;
+        }
         // Build the polyline newest→oldest with per-segment age so we can
         // fade and lay a soft glow under each segment.
         let mut pts: Vec<(Pos2, f32)> = Vec::with_capacity(ring.len());
         for (t, v) in ring.iter().rev() {
             let age_ms = now.duration_since(*t).as_secs_f32() * 1000.0;
-            if age_ms > scope_win_ms { break; }
+            if age_ms > scope_win_ms {
+                break;
+            }
             let y = age_to_y(age_ms);
             let x = center_x + (v * scale).clamp(-half_w, half_w);
             pts.push((egui::pos2(x, y), age_ms));
@@ -3900,7 +5198,7 @@ fn gyro_scope(
         // Sub-linear fade so the trail stays readable across the full window.
         for i in 1..pts.len() {
             let (pp, ap) = pts[i - 1];
-            let (p,  a ) = pts[i];
+            let (p, a) = pts[i];
             let age = 0.5 * (ap + a);
             let fade = 1.0 - (age / scope_win_ms).clamp(0.0, 1.0);
             // sqrt → faster early decay, longer mid/late visibility.
@@ -3913,7 +5211,11 @@ fn gyro_scope(
         // Edge dot at the newest sample (top of waterfall).
         if let Some(&(head, _)) = pts.first() {
             let halo = Color32::from_rgba_unmultiplied(
-                colors[ch].r(), colors[ch].g(), colors[ch].b(), 110);
+                colors[ch].r(),
+                colors[ch].g(),
+                colors[ch].b(),
+                110,
+            );
             painter.circle_filled(head, 5.0, halo);
             painter.circle_filled(head, 2.6, colors[ch]);
         }
@@ -3928,9 +5230,15 @@ fn gyro_scope(
     // gravity dynamically, so it has no fixed place on the scope.)
     {
         let node = canvas.snarl.get_node(_node_id);
-        let dz_on = node.and_then(|n| n.params.get("gyro_dz_enabled").and_then(|v| v.as_bool())).unwrap_or(false);
-        let dz_w  = node.and_then(|n| n.params.get("gyro_dz_width").and_then(|v| v.as_f64())).unwrap_or(2.0) as f32;
-        let g_floor = node.and_then(|n| n.params.get("gyro_noise_floor").and_then(|v| v.as_f64())).unwrap_or(0.0) as f32;
+        let dz_on = node
+            .and_then(|n| n.params.get("gyro_dz_enabled").and_then(|v| v.as_bool()))
+            .unwrap_or(false);
+        let dz_w = node
+            .and_then(|n| n.params.get("gyro_dz_width").and_then(|v| v.as_f64()))
+            .unwrap_or(2.0) as f32;
+        let g_floor = node
+            .and_then(|n| n.params.get("gyro_noise_floor").and_then(|v| v.as_f64()))
+            .unwrap_or(0.0) as f32;
         let sampling = ui.ctx().data(|d| {
             d.get_temp::<WindowState>(state_id(_node_id))
                 .map(|s| s.gyro.sampling)
@@ -3938,20 +5246,30 @@ fn gyro_scope(
         });
         if g_floor > 0.0 && (dz_on || sampling) {
             let dx = (g_floor * dz_w * scale).min(half_w);
-            let col = if sampling { ORANGE } else { Color32::from_rgb(90, 190, 120) }
-                .gamma_multiply(0.85);
+            let col = if sampling {
+                ORANGE
+            } else {
+                Color32::from_rgb(90, 190, 120)
+            }
+            .gamma_multiply(0.85);
             let top = scope_rect.top() + 4.0;
             let bot = scope_rect.bottom() - 4.0;
             for side in [-1.0_f32, 1.0] {
                 let x = center_x + side * dx;
-                painter.line_segment([egui::pos2(x, top), egui::pos2(x, bot)],
-                    Stroke::new(1.3_f32, col));
+                painter.line_segment(
+                    [egui::pos2(x, top), egui::pos2(x, bot)],
+                    Stroke::new(1.3_f32, col),
+                );
                 // Bracket feet point inward, toward the zero line.
                 let foot = -side * 5.0;
-                painter.line_segment([egui::pos2(x, top), egui::pos2(x + foot, top)],
-                    Stroke::new(1.3_f32, col));
-                painter.line_segment([egui::pos2(x, bot), egui::pos2(x + foot, bot)],
-                    Stroke::new(1.3_f32, col));
+                painter.line_segment(
+                    [egui::pos2(x, top), egui::pos2(x + foot, top)],
+                    Stroke::new(1.3_f32, col),
+                );
+                painter.line_segment(
+                    [egui::pos2(x, bot), egui::pos2(x + foot, bot)],
+                    Stroke::new(1.3_f32, col),
+                );
             }
         }
     }
@@ -3961,8 +5279,8 @@ fn gyro_scope(
     // Channel chips inline on the left, peak readout in the middle, and a
     // clickable time-window indicator on the right that cycles 500 → 1000
     // → 5000 ms.
-    let legend_font  = crate::settings::ui_font(13.0);
-    let legend_y     = legend_rect.center().y;
+    let legend_font = crate::settings::ui_font(13.0);
+    let legend_y = legend_rect.center().y;
 
     // Channel chips: small filled circle + label, packed left-to-right.
     let mut chip_x = legend_rect.left() + 8.0;
@@ -3970,11 +5288,7 @@ fn gyro_scope(
         let dot_c = egui::pos2(chip_x + 5.0, legend_y);
         painter.circle_filled(dot_c, 4.0, colors[i]);
         let text_pos = egui::pos2(dot_c.x + 8.0, legend_y);
-        let galley = painter.layout_no_wrap(
-            labels[i].to_string(),
-            legend_font.clone(),
-            colors[i],
-        );
+        let galley = painter.layout_no_wrap(labels[i].to_string(), legend_font.clone(), colors[i]);
         painter.galley(
             egui::pos2(text_pos.x, text_pos.y - galley.size().y * 0.5),
             galley.clone(),
@@ -4012,7 +5326,7 @@ fn gyro_scope(
     );
 
     // Clickable time-window indicator on the right.
-    let win_text   = format!("{} ms", scope_win_ms as i32);
+    let win_text = format!("{} ms", scope_win_ms as i32);
     let win_galley = painter.layout_no_wrap(
         win_text,
         legend_font.clone(),
@@ -4041,14 +5355,21 @@ fn gyro_scope(
     let painter = ui.painter();
     painter.rect_filled(win_rect, 3.0, bg);
     painter.rect_stroke(
-        win_rect, 3.0,
+        win_rect,
+        3.0,
         Stroke::new(1.0_f32, crate::settings::tinted_gray(70)),
         egui::epaint::StrokeKind::Inside,
     );
-    let text_color = if win_resp.hovered() { Color32::WHITE } else { crate::settings::tinted_gray(220) };
+    let text_color = if win_resp.hovered() {
+        Color32::WHITE
+    } else {
+        crate::settings::tinted_gray(220)
+    };
     painter.galley(
-        egui::pos2(win_rect.center().x - win_size.x * 0.5,
-                   win_rect.center().y - win_size.y * 0.5),
+        egui::pos2(
+            win_rect.center().x - win_size.x * 0.5,
+            win_rect.center().y - win_size.y * 0.5,
+        ),
         win_galley,
         text_color,
     );
@@ -4059,40 +5380,84 @@ fn gyro_scope(
             _ => 500.0,
         };
         ui.ctx().data_mut(|d| {
-            let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(_node_id), WindowState::default);
+            let st = d.get_temp_mut_or_insert_with::<WindowState>(
+                state_id(_node_id),
+                WindowState::default,
+            );
             st.scope_win_ms = next;
         });
     }
 
     // Save-as-picture button, left of the time window it saves. Its label
     // doubles as the status: saving, saved, failed.
-    let status = ui.ctx().data(|d| d.get_temp::<ExportStatus>(export_status_id(_node_id)));
-    let recent = status.as_ref().is_some_and(|s| s.at.elapsed().as_secs_f32() < 3.0);
+    let status = ui
+        .ctx()
+        .data(|d| d.get_temp::<ExportStatus>(export_status_id(_node_id)));
+    let recent = status
+        .as_ref()
+        .is_some_and(|s| s.at.elapsed().as_secs_f32() < 3.0);
     let (label, label_col) = match &status {
         Some(s) if s.busy => ("Saving…", crate::settings::tinted_gray(200)),
-        Some(ExportStatus { result: Some(Ok(_)), .. }) if recent => ("Saved", Color32::from_rgb(90, 200, 110)),
-        Some(ExportStatus { result: Some(Err(_)), .. }) if recent => ("Failed", ORANGE),
+        Some(ExportStatus {
+            result: Some(Ok(_)),
+            ..
+        }) if recent => ("Saved", Color32::from_rgb(90, 200, 110)),
+        Some(ExportStatus {
+            result: Some(Err(_)),
+            ..
+        }) if recent => ("Failed", ORANGE),
         _ if chip_x + 120.0 < win_rect.left() => ("Save image", crate::settings::tinted_gray(220)),
         _ => ("PNG", crate::settings::tinted_gray(220)),
     };
-    let exp_galley = ui.painter().layout_no_wrap(label.to_string(), legend_font.clone(), label_col);
+    let exp_galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), legend_font.clone(), label_col);
     let exp_size = exp_galley.size();
     let exp_rect = egui::Rect::from_min_size(
-        egui::pos2(win_rect.left() - 6.0 - exp_size.x - 2.0 * pad_x, win_rect.top()),
+        egui::pos2(
+            win_rect.left() - 6.0 - exp_size.x - 2.0 * pad_x,
+            win_rect.top(),
+        ),
         egui::vec2(exp_size.x + 2.0 * pad_x, win_rect.height()),
     );
-    let exp_resp = ui.interact(exp_rect, ui.id().with(("scope_export_btn", _node_id)), Sense::click());
+    let exp_resp = ui.interact(
+        exp_rect,
+        ui.id().with(("scope_export_btn", _node_id)),
+        Sense::click(),
+    );
     let painter = ui.painter();
-    painter.rect_filled(exp_rect, 3.0, if exp_resp.hovered() { crate::settings::tinted_gray(45) } else { crate::settings::tinted_gray(28) });
-    painter.rect_stroke(exp_rect, 3.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(70)), egui::epaint::StrokeKind::Inside);
+    painter.rect_filled(
+        exp_rect,
+        3.0,
+        if exp_resp.hovered() {
+            crate::settings::tinted_gray(45)
+        } else {
+            crate::settings::tinted_gray(28)
+        },
+    );
+    painter.rect_stroke(
+        exp_rect,
+        3.0,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(70)),
+        egui::epaint::StrokeKind::Inside,
+    );
     painter.galley(
-        egui::pos2(exp_rect.center().x - exp_size.x * 0.5, exp_rect.center().y - exp_size.y * 0.5),
+        egui::pos2(
+            exp_rect.center().x - exp_size.x * 0.5,
+            exp_rect.center().y - exp_size.y * 0.5,
+        ),
         exp_galley,
         label_col,
     );
     let hover = match &status {
-        Some(ExportStatus { result: Some(Ok(path)), .. }) => format!("Saved to {}", path.display()),
-        Some(ExportStatus { result: Some(Err(e)), .. }) => format!("Couldn't save: {e}"),
+        Some(ExportStatus {
+            result: Some(Ok(path)),
+            ..
+        }) => format!("Saved to {}", path.display()),
+        Some(ExportStatus {
+            result: Some(Err(e)),
+            ..
+        }) => format!("Couldn't save: {e}"),
         _ => format!(
             "Save the last {} ms of this scope as a picture: about two pixels per sample \
              down the image, with labelled value and time guides.",
@@ -4101,25 +5466,45 @@ fn gyro_scope(
     };
     let exp_resp = exp_resp.on_hover_text(hover);
     if exp_resp.clicked() && !status.as_ref().is_some_and(|s| s.busy) {
-        let device = canvas.snarl.get_node(_node_id)
+        let device = canvas
+            .snarl
+            .get_node(_node_id)
             .map(|n| n.display_name.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| dev_id.to_string());
-        let newest = active.iter().filter_map(|&ch| samples_ch[ch].last().map(|(t, _)| *t)).max();
+        let newest = active
+            .iter()
+            .filter_map(|&ch| samples_ch[ch].last().map(|(t, _)| *t))
+            .max();
         if let Some(newest) = newest {
             use super::scope_export::{self as se, Channel, Export};
-            let channels = active.iter().map(|&ch| Channel {
-                name: labels[ch],
-                color: colors[ch],
-                accel: ch >= 3,
-                samples: samples_ch[ch].iter().rev()
-                    .map(|(t, v)| (newest.saturating_duration_since(*t).as_secs_f64() * 1000.0, *v))
-                    .take_while(|(ms, _)| *ms <= scope_win_ms as f64)
-                    .collect(),
-            }).collect();
+            let channels = active
+                .iter()
+                .map(|&ch| Channel {
+                    name: labels[ch],
+                    color: colors[ch],
+                    accel: ch >= 3,
+                    samples: samples_ch[ch]
+                        .iter()
+                        .rev()
+                        .map(|(t, v)| {
+                            (
+                                newest.saturating_duration_since(*t).as_secs_f64() * 1000.0,
+                                *v,
+                            )
+                        })
+                        .take_while(|(ms, _)| *ms <= scope_win_ms as f64)
+                        .collect(),
+                })
+                .collect();
             let (shown, safe) = se::local_stamp();
             let name = se::file_safe(&format!("{device} gyro {safe}.png"));
-            let export = Export { device, taken: shown, window_ms: scope_win_ms as f64, channels };
+            let export = Export {
+                device,
+                taken: shown,
+                window_ms: scope_win_ms as f64,
+                channels,
+            };
             let path = crate::overlay::with_overlay_not_topmost(|| {
                 rfd::FileDialog::new()
                     .add_filter("PNG image", &["png"])
@@ -4129,14 +5514,32 @@ fn gyro_scope(
             if let Some(path) = path {
                 let id = export_status_id(_node_id);
                 let ctx = ui.ctx().clone();
-                ctx.data_mut(|d| d.insert_temp(id, ExportStatus { busy: true, at: Instant::now(), result: None }));
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        id,
+                        ExportStatus {
+                            busy: true,
+                            at: Instant::now(),
+                            result: None,
+                        },
+                    )
+                });
                 // A tall picture takes a moment to render; off the UI thread.
                 std::thread::spawn(move || {
                     let (svg, w, h) = se::build_svg(&export);
                     let result = se::render_png(&svg, w, h)
                         .and_then(|png| std::fs::write(&path, png).map_err(|e| e.to_string()))
                         .map(|_| path);
-                    ctx.data_mut(|d| d.insert_temp(id, ExportStatus { busy: false, at: Instant::now(), result: Some(result) }));
+                    ctx.data_mut(|d| {
+                        d.insert_temp(
+                            id,
+                            ExportStatus {
+                                busy: false,
+                                at: Instant::now(),
+                                result: Some(result),
+                            },
+                        )
+                    });
                     ctx.request_repaint();
                 });
             }
@@ -4152,7 +5555,9 @@ struct ExportStatus {
     result: Option<Result<std::path::PathBuf, String>>,
 }
 
-fn export_status_id(node: NodeId) -> egui::Id { egui::Id::new(("cal_scope_export", node)) }
+fn export_status_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("cal_scope_export", node))
+}
 
 // ── Sticks section ───────────────────────────────────────────────────────────
 
@@ -4165,10 +5570,18 @@ fn sticks_section(
     lo: Layout,
     caps: CalCaps,
 ) {
-    let done = canvas.snarl.get_node(node_id)
+    let done = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("sticks_calibrated").and_then(|v| v.as_bool()))
         .unwrap_or(false);
-    if !section_header(ui, node_id, "Stick Calibration", done, window_busy(ui, node_id, |s| s.stick.sampling)) {
+    if !section_header(
+        ui,
+        node_id,
+        "Stick Calibration",
+        done,
+        window_busy(ui, node_id, |s| s.stick.sampling),
+    ) {
         return;
     }
 
@@ -4185,17 +5598,27 @@ fn sticks_section(
     // on the live signal). Lets the user see exactly where their selected
     // deadzone collapses the dot to center. Each stick has its own: the right
     // stick's `deadzone_r` when set, else the device's `deadzone`.
-    let dz_l = canvas.snarl.get_node(node_id)
+    let dz_l = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("deadzone").and_then(|v| v.as_f64()))
-        .map(|v| v as f32).unwrap_or(0.1).clamp(0.0, 0.5);
-    let dz_r = canvas.snarl.get_node(node_id)
+        .map(|v| v as f32)
+        .unwrap_or(0.1)
+        .clamp(0.0, 0.5);
+    let dz_r = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("deadzone_r").and_then(|v| v.as_f64()))
-        .map(|v| (v as f32).clamp(0.0, 0.5)).unwrap_or(dz_l);
+        .map(|v| (v as f32).clamp(0.0, 0.5))
+        .unwrap_or(dz_l);
     let apply_dz = |x: f32, y: f32, dz: f32| -> (f32, f32) {
-        if dz <= 0.0 { return (x, y); }
+        if dz <= 0.0 {
+            return (x, y);
+        }
         let len = (x * x + y * y).sqrt();
-        if len < dz { (0.0, 0.0) }
-        else {
+        if len < dz {
+            (0.0, 0.0)
+        } else {
             let s = (len - dz) / (1.0 - dz).max(f32::EPSILON) / len;
             (x * s, y * s)
         }
@@ -4205,7 +5628,8 @@ fn sticks_section(
 
     // Step session.
     let (sampling, l_filled, r_filled, l_cn, r_cn, commit) = ui.ctx().data_mut(|d| {
-        let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
+        let st =
+            d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
         // Push to fading trails (in calibrated coordinates).
         push_trail(&mut st.l_trail, [lx, ly]);
         push_trail(&mut st.r_trail, [rx, ry]);
@@ -4236,12 +5660,22 @@ fn sticks_section(
         let r_ok = !caps.right_stick
             || (r_filled >= STICK_MIN_BUCKETS && st.stick.r_center_n >= STICK_CENTER_TARGET_N);
         let commit = st.stick.sampling && l_ok && r_ok;
-        (st.stick.sampling, l_filled, r_filled, st.stick.l_center_n, st.stick.r_center_n, commit)
+        (
+            st.stick.sampling,
+            l_filled,
+            r_filled,
+            st.stick.l_center_n,
+            st.stick.r_center_n,
+            commit,
+        )
     });
 
     if commit {
         ui.ctx().data_mut(|d| {
-            let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
+            let st = d.get_temp_mut_or_insert_with::<WindowState>(
+                state_id(node_id),
+                WindowState::default,
+            );
             st.stick.sampling = false;
             let lc_new = [
                 (st.stick.l_center_sum[0] / st.stick.l_center_n as f64) as f32,
@@ -4254,19 +5688,26 @@ fn sticks_section(
             let ls_new = derive_radial_profile(&st.stick.l_edge, lc_new);
             let rs_new = derive_radial_profile(&st.stick.r_edge, rc_new);
             if let Some(n) = canvas.snarl.get_node_mut(node_id) {
-                n.params.insert("lstick_center".into(), serde_json::json!(lc_new));
-                n.params.insert("rstick_center".into(), serde_json::json!(rc_new));
-                n.params.insert("lstick_radial".into(), serde_json::json!(ls_new.to_vec()));
-                n.params.insert("rstick_radial".into(), serde_json::json!(rs_new.to_vec()));
+                n.params
+                    .insert("lstick_center".into(), serde_json::json!(lc_new));
+                n.params
+                    .insert("rstick_center".into(), serde_json::json!(rc_new));
+                n.params
+                    .insert("lstick_radial".into(), serde_json::json!(ls_new.to_vec()));
+                n.params
+                    .insert("rstick_radial".into(), serde_json::json!(rs_new.to_vec()));
                 // Clear obsolete legacy keys so they don't shadow new profile.
                 n.params.remove("lstick_scale");
                 n.params.remove("rstick_scale");
-                n.params.insert("sticks_calibrated".into(), Value::Bool(true));
+                n.params
+                    .insert("sticks_calibrated".into(), Value::Bool(true));
             }
         });
     }
 
-    if sampling { ui.ctx().request_repaint(); }
+    if sampling {
+        ui.ctx().request_repaint();
+    }
 
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
@@ -4429,20 +5870,28 @@ fn deadzone_row(ui: &mut egui::Ui, width: f32, dz: f32, side: &str) -> Option<f3
     let mut out = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let label = ui.label(egui::RichText::new("Deadzone").size(crate::settings::ui_size(INSTRUCT_SIZE)).color(ORANGE));
+        let label = ui.label(
+            egui::RichText::new("Deadzone")
+                .size(crate::settings::ui_size(INSTRUCT_SIZE))
+                .color(ORANGE),
+        );
         // The value box keeps its width; the slider takes what is left.
         let dv_w = 52.0;
-        ui.spacing_mut().slider_width =
-            (width - label.rect.width() - dv_w - 2.0 * 6.0).max(24.0);
+        ui.spacing_mut().slider_width = (width - label.rect.width() - dv_w - 2.0 * 6.0).max(24.0);
         let mut v = dz;
-        ui.add(egui::Slider::new(&mut v, 0.0_f32..=0.5)
-            .show_value(false)
-            .clamping(egui::SliderClamping::Always))
-            .on_hover_text(format!("The {side} stick's deadzone."));
-        ui.add_sized([dv_w, ui.spacing().interact_size.y], egui::DragValue::new(&mut v)
-            .speed(0.005)
-            .range(0.0_f32..=0.5)
-            .fixed_decimals(3));
+        ui.add(
+            egui::Slider::new(&mut v, 0.0_f32..=0.5)
+                .show_value(false)
+                .clamping(egui::SliderClamping::Always),
+        )
+        .on_hover_text(format!("The {side} stick's deadzone."));
+        ui.add_sized(
+            [dv_w, ui.spacing().interact_size.y],
+            egui::DragValue::new(&mut v)
+                .speed(0.005)
+                .range(0.0_f32..=0.5)
+                .fixed_decimals(3),
+        );
         if (v - dz).abs() > f32::EPSILON {
             out = Some(v.clamp(0.0, 0.5));
         }
@@ -4459,25 +5908,31 @@ fn apply_stick_view(x: f32, y: f32, center: [f32; 2], radial: [f32; RADIAL_N]) -
     let cx = x - center[0];
     let cy = y - center[1];
     let r = (cx * cx + cy * cy).sqrt();
-    if r < 1e-5 { return (cx, cy); }
+    if r < 1e-5 {
+        return (cx, cy);
+    }
     let theta = cy.atan2(cx);
     let norm = (theta / std::f32::consts::TAU + 1.0) % 1.0;
     let fpos = norm * RADIAL_N as f32;
     let i0 = fpos.floor() as usize % RADIAL_N;
     let i1 = (i0 + 1) % RADIAL_N;
-    let t  = fpos - fpos.floor();
-    let s  = radial[i0] * (1.0 - t) + radial[i1] * t;
+    let t = fpos - fpos.floor();
+    let s = radial[i0] * (1.0 - t) + radial[i1] * t;
     (cx * s, cy * s)
 }
 
 fn push_trail(trail: &mut VecDeque<[f32; 2]>, pt: [f32; 2]) {
-    if trail.len() >= STICK_TRAIL_LEN { trail.pop_front(); }
+    if trail.len() >= STICK_TRAIL_LEN {
+        trail.pop_front();
+    }
     trail.push_back(pt);
 }
 
 fn angle_bucket(x: f32, y: f32) -> Option<usize> {
     let r = (x * x + y * y).sqrt();
-    if r < 0.5 { return None; }
+    if r < 0.5 {
+        return None;
+    }
     let theta = y.atan2(x);
     let norm = (theta / std::f32::consts::TAU + 1.0) % 1.0;
     Some(((norm * STICK_BUCKETS as f32) as usize).min(STICK_BUCKETS - 1))
@@ -4486,7 +5941,9 @@ fn angle_bucket(x: f32, y: f32) -> Option<usize> {
 fn push_edge_sample(edges: &mut [f32; STICK_BUCKETS], x: f32, y: f32) {
     if let Some(b) = angle_bucket(x, y) {
         let r = (x * x + y * y).sqrt();
-        if r > edges[b] { edges[b] = r; }
+        if r > edges[b] {
+            edges[b] = r;
+        }
     }
 }
 
@@ -4506,14 +5963,18 @@ fn derive_radial_profile(edges: &[f32; STICK_BUCKETS], center: [f32; 2]) -> [f32
     // bucket the engine will look up at runtime. Same bucket count as the
     // input so there's no resolution loss.
     let mut radii: [f32; RADIAL_N] = [0.0; RADIAL_N];
-    let mut have:  [bool;  RADIAL_N] = [false; RADIAL_N];
+    let mut have: [bool; RADIAL_N] = [false; RADIAL_N];
     for (i, &r) in edges.iter().enumerate() {
-        if r <= 0.0 { continue; }
+        if r <= 0.0 {
+            continue;
+        }
         let theta_raw = (i as f32 + 0.5) / STICK_BUCKETS as f32 * std::f32::consts::TAU;
         let cx = r * theta_raw.cos() - center[0];
         let cy = r * theta_raw.sin() - center[1];
         let rc = (cx * cx + cy * cy).sqrt();
-        if rc <= 0.0 { continue; }
+        if rc <= 0.0 {
+            continue;
+        }
         let theta_c = cy.atan2(cx);
         let norm = (theta_c / std::f32::consts::TAU + 1.0) % 1.0;
         let bin = ((norm * RADIAL_N as f32) as usize).min(RADIAL_N - 1);
@@ -4521,13 +5982,18 @@ fn derive_radial_profile(edges: &[f32; STICK_BUCKETS], center: [f32; 2]) -> [f32
         // outermost edge to the unit circle. Bulges drive the profile down
         // (scale < 1) so the dot can never overshoot, and dips drive it up
         // so they reach the unit circle.
-        if rc > radii[bin] { radii[bin] = rc; have[bin] = true; }
+        if rc > radii[bin] {
+            radii[bin] = rc;
+            have[bin] = true;
+        }
     }
     let smooth = fill_and_smooth_ring(radii, have);
     // Step 4: invert and clamp.
     let mut scale = [1.0_f32; RADIAL_N];
     for i in 0..RADIAL_N {
-        if smooth[i] > 0.1 { scale[i] = (1.0 / smooth[i]).clamp(0.5, 2.5); }
+        if smooth[i] > 0.1 {
+            scale[i] = (1.0 / smooth[i]).clamp(0.5, 2.5);
+        }
     }
     scale
 }
@@ -4539,11 +6005,17 @@ fn fill_and_smooth_ring(radii: [f32; RADIAL_N], have: [bool; RADIAL_N]) -> [f32;
     let mut filled: [f32; RADIAL_N] = radii;
     if have.iter().any(|h| *h) {
         for i in 0..RADIAL_N {
-            if have[i] { continue; }
-            let mut left_d  = 0_usize;
+            if have[i] {
+                continue;
+            }
+            let mut left_d = 0_usize;
             let mut right_d = 0_usize;
-            while !have[(i + RADIAL_N - left_d)  % RADIAL_N] && left_d  < RADIAL_N { left_d  += 1; }
-            while !have[(i + right_d) % RADIAL_N] && right_d < RADIAL_N { right_d += 1; }
+            while !have[(i + RADIAL_N - left_d) % RADIAL_N] && left_d < RADIAL_N {
+                left_d += 1;
+            }
+            while !have[(i + right_d) % RADIAL_N] && right_d < RADIAL_N {
+                right_d += 1;
+            }
             let l = radii[(i + RADIAL_N - left_d) % RADIAL_N];
             let r = radii[(i + right_d) % RADIAL_N];
             let total = (left_d + right_d).max(1) as f32;
@@ -4585,23 +6057,39 @@ fn fill_and_smooth_ring(radii: [f32; RADIAL_N], have: [bool; RADIAL_N]) -> [f32;
 /// i.e. the direction of greatest variance, which corresponds to the
 /// physical rotation axis the user actually rotated around.
 fn principal_axis(samples: &[[f32; 3]]) -> Option<[f32; 3]> {
-    if samples.len() < 16 { return None; }
+    if samples.len() < 16 {
+        return None;
+    }
     // Subtract mean (we're after axis-of-variance, not direction-of-mean).
     let n = samples.len() as f32;
     let mut mean = [0.0_f32; 3];
-    for s in samples { for i in 0..3 { mean[i] += s[i]; } }
-    for i in 0..3 { mean[i] /= n; }
+    for s in samples {
+        for i in 0..3 {
+            mean[i] += s[i];
+        }
+    }
+    for i in 0..3 {
+        mean[i] /= n;
+    }
     // 3×3 covariance, row-major.
     let mut c = [0.0_f32; 9];
     for s in samples {
         let dx = s[0] - mean[0];
         let dy = s[1] - mean[1];
         let dz = s[2] - mean[2];
-        c[0] += dx * dx; c[1] += dx * dy; c[2] += dx * dz;
-        c[3] += dy * dx; c[4] += dy * dy; c[5] += dy * dz;
-        c[6] += dz * dx; c[7] += dz * dy; c[8] += dz * dz;
+        c[0] += dx * dx;
+        c[1] += dx * dy;
+        c[2] += dx * dz;
+        c[3] += dy * dx;
+        c[4] += dy * dy;
+        c[5] += dy * dz;
+        c[6] += dz * dx;
+        c[7] += dz * dy;
+        c[8] += dz * dz;
     }
-    for v in c.iter_mut() { *v /= n; }
+    for v in c.iter_mut() {
+        *v /= n;
+    }
     // Power iteration: 32 multiplies are plenty for a 3×3 spread case.
     let mut v = [1.0_f32, 1.0, 1.0];
     for _ in 0..48 {
@@ -4611,13 +6099,17 @@ fn principal_axis(samples: &[[f32; 3]]) -> Option<[f32; 3]> {
             c[6] * v[0] + c[7] * v[1] + c[8] * v[2],
         ];
         let m = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
-        if m < 1e-9 { return None; }
+        if m < 1e-9 {
+            return None;
+        }
         v = [nv[0] / m, nv[1] / m, nv[2] / m];
     }
     // Sign convention: pick the orientation matching the overall mean
     // direction so independent solves don't flip signs randomly.
     let dot = mean[0] * v[0] + mean[1] * v[1] + mean[2] * v[2];
-    if dot < 0.0 { v = [-v[0], -v[1], -v[2]]; }
+    if dot < 0.0 {
+        v = [-v[0], -v[1], -v[2]];
+    }
     Some(v)
 }
 
@@ -4625,14 +6117,22 @@ fn principal_axis(samples: &[[f32; 3]]) -> Option<[f32; 3]> {
 /// whose ROWS are the three near-orthogonal body axes recovered from
 /// PCA. Returns the cleaned matrix (rows orthonormal, determinant +1).
 fn orthonormalize_mat3(m: [f32; 9]) -> [f32; 9] {
-    fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0]*b[0]+a[1]*b[1]+a[2]*b[2] }
-    fn sub(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] { [a[0]-k*b[0], a[1]-k*b[1], a[2]-k*b[2]] }
+    fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+    fn sub(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+        [a[0] - k * b[0], a[1] - k * b[1], a[2] - k * b[2]]
+    }
     fn norm(a: [f32; 3]) -> [f32; 3] {
-        let n = (a[0]*a[0]+a[1]*a[1]+a[2]*a[2]).sqrt().max(1e-9);
-        [a[0]/n, a[1]/n, a[2]/n]
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
     }
     fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-        [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
     }
     let r0 = norm([m[0], m[1], m[2]]);
     let r1 = sub([m[3], m[4], m[5]], r0, dot([m[3], m[4], m[5]], r0));
@@ -4640,9 +6140,7 @@ fn orthonormalize_mat3(m: [f32; 9]) -> [f32; 9] {
     // Force r2 = r0 × r1 so the matrix has determinant +1.
     let r2 = cross(r0, r1);
     [
-        r0[0], r0[1], r0[2],
-        r1[0], r1[1], r1[2],
-        r2[0], r2[1], r2[2],
+        r0[0], r0[1], r0[2], r1[0], r1[1], r1[2], r2[0], r2[1], r2[2],
     ]
 }
 
@@ -4670,9 +6168,9 @@ fn solve_orient_matrix(
     samples: &[Vec<[f32; 3]>; 3],
     accel_mean: Option<[f32; 3]>,
 ) -> Option<[f32; 9]> {
-    let mut a_roll  = principal_axis(&samples[0])?;
+    let mut a_roll = principal_axis(&samples[0])?;
     let mut a_pitch = principal_axis(&samples[1])?;
-    let mut a_yaw   = principal_axis(&samples[2])?;
+    let mut a_yaw = principal_axis(&samples[2])?;
 
     // Stage 2: gravity refinement.
     //
@@ -4704,23 +6202,37 @@ fn solve_orient_matrix(
             // clouds — this is more reliable than relying on PCA's
             // arbitrary sign for back-and-forth motion.
             let mean_of = |s: &[[f32; 3]]| -> [f32; 3] {
-                if s.is_empty() { return [0.0; 3]; }
+                if s.is_empty() {
+                    return [0.0; 3];
+                }
                 let n = s.len() as f32;
                 let mut m = [0.0_f32; 3];
-                for v in s { m[0] += v[0]; m[1] += v[1]; m[2] += v[2]; }
-                [m[0]/n, m[1]/n, m[2]/n]
+                for v in s {
+                    m[0] += v[0];
+                    m[1] += v[1];
+                    m[2] += v[2];
+                }
+                [m[0] / n, m[1] / n, m[2] / n]
             };
             // Only Roll needs sign-aligning: Pitch is rebuilt below as
             // Yaw × Roll, so its sign is fully determined by the other two.
-            let m_roll  = mean_of(&samples[0]);
-            let dot3 = |a: [f32;3], b: [f32;3]| a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-            if dot3(a_roll,  m_roll)  < 0.0 { a_roll  = [-a_roll[0],  -a_roll[1],  -a_roll[2]];  }
+            let m_roll = mean_of(&samples[0]);
+            let dot3 = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            if dot3(a_roll, m_roll) < 0.0 {
+                a_roll = [-a_roll[0], -a_roll[1], -a_roll[2]];
+            }
 
             // Gram-Schmidt: make Roll perpendicular to Yaw.
             let d = dot3(a_roll, a_yaw);
-            a_roll = [a_roll[0] - d * a_yaw[0], a_roll[1] - d * a_yaw[1], a_roll[2] - d * a_yaw[2]];
-            let rn = (a_roll[0]*a_roll[0] + a_roll[1]*a_roll[1] + a_roll[2]*a_roll[2]).sqrt().max(1e-9);
-            a_roll = [a_roll[0]/rn, a_roll[1]/rn, a_roll[2]/rn];
+            a_roll = [
+                a_roll[0] - d * a_yaw[0],
+                a_roll[1] - d * a_yaw[1],
+                a_roll[2] - d * a_yaw[2],
+            ];
+            let rn = (a_roll[0] * a_roll[0] + a_roll[1] * a_roll[1] + a_roll[2] * a_roll[2])
+                .sqrt()
+                .max(1e-9);
+            a_roll = [a_roll[0] / rn, a_roll[1] / rn, a_roll[2] / rn];
 
             // Pitch = Yaw × Roll, ensuring right-handed orthonormal basis.
             // (For body axes Roll=+X, Pitch=+Y, Yaw=+Z, we want
@@ -4735,16 +6247,16 @@ fn solve_orient_matrix(
 
     // Build M with chip directions as ROWS: M·chip = body.
     let m_chip_to_body = [
-        a_roll[0],  a_roll[1],  a_roll[2],
-        a_pitch[0], a_pitch[1], a_pitch[2],
-        a_yaw[0],   a_yaw[1],   a_yaw[2],
+        a_roll[0], a_roll[1], a_roll[2], a_pitch[0], a_pitch[1], a_pitch[2], a_yaw[0], a_yaw[1],
+        a_yaw[2],
     ];
     Some(orthonormalize_mat3(m_chip_to_body))
 }
 
 fn stick_scope(
     ui: &mut egui::Ui,
-    x: f32, y: f32,
+    x: f32,
+    y: f32,
     trail: &VecDeque<[f32; 2]>,
     edges: &[f32; STICK_BUCKETS],
     center: [f32; 2],
@@ -4754,33 +6266,54 @@ fn stick_scope(
     let (rect, _) = ui.allocate_exact_size(egui::vec2(lo.cell_w, lo.cell_h), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 4.0, crate::settings::tinted_gray(15));
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
-        egui::epaint::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
+        egui::epaint::StrokeKind::Inside,
+    );
 
     let center_p = rect.center();
     let r_outer = (rect.width().min(rect.height()) * 0.5) - 8.0;
 
     // Outer unit circle.
-    painter.circle_stroke(center_p, r_outer, Stroke::new(1.0_f32, crate::settings::tinted_gray(80)));
+    painter.circle_stroke(
+        center_p,
+        r_outer,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(80)),
+    );
     // Crosshair through the center (no extra grid lines beyond this).
     painter.line_segment(
-        [egui::pos2(rect.left() + 8.0, center_p.y), egui::pos2(rect.right() - 8.0, center_p.y)],
+        [
+            egui::pos2(rect.left() + 8.0, center_p.y),
+            egui::pos2(rect.right() - 8.0, center_p.y),
+        ],
         Stroke::new(1.0_f32, crate::settings::tinted_gray(45)),
     );
     painter.line_segment(
-        [egui::pos2(center_p.x, rect.top() + 8.0), egui::pos2(center_p.x, rect.bottom() - 8.0)],
+        [
+            egui::pos2(center_p.x, rect.top() + 8.0),
+            egui::pos2(center_p.x, rect.bottom() - 8.0),
+        ],
         Stroke::new(1.0_f32, crate::settings::tinted_gray(45)),
     );
     // Inner magnified region indicator (40% of outer = 10% deflection display).
     let r_inner_visible = r_outer * 0.4;
-    painter.circle_stroke(center_p, r_inner_visible, Stroke::new(1.0_f32, Color32::from_rgb(70, 110, 130)));
+    painter.circle_stroke(
+        center_p,
+        r_inner_visible,
+        Stroke::new(1.0_f32, Color32::from_rgb(70, 110, 130)),
+    );
 
     // Edge-trace polyline (already-traced circularity).
     {
         let mut prev: Option<Pos2> = None;
         let mut first: Option<Pos2> = None;
         for (i, &r) in edges.iter().enumerate() {
-            if r <= 0.0 { prev = None; continue; }
+            if r <= 0.0 {
+                prev = None;
+                continue;
+            }
             let theta = (i as f32 + 0.5) / STICK_BUCKETS as f32 * std::f32::consts::TAU;
             let rx_raw = r * theta.cos();
             let ry_raw = r * theta.sin();
@@ -4789,16 +6322,24 @@ fn stick_scope(
                 center_p.x + vx.clamp(-1.05, 1.05) * r_outer,
                 center_p.y - vy.clamp(-1.05, 1.05) * r_outer,
             );
-            if first.is_none() { first = Some(p); }
+            if first.is_none() {
+                first = Some(p);
+            }
             if let Some(pp) = prev {
-                painter.line_segment([pp, p], Stroke::new(1.6_f32, Color32::from_rgb(80, 200, 100)));
+                painter.line_segment(
+                    [pp, p],
+                    Stroke::new(1.6_f32, Color32::from_rgb(80, 200, 100)),
+                );
             }
             prev = Some(p);
         }
         // Close the loop if the trace is sufficiently complete.
         if let (Some(a), Some(b)) = (prev, first) {
             if filled_buckets(edges) >= (STICK_BUCKETS * 9 / 10) {
-                painter.line_segment([a, b], Stroke::new(1.6_f32, Color32::from_rgb(80, 200, 100)));
+                painter.line_segment(
+                    [a, b],
+                    Stroke::new(1.6_f32, Color32::from_rgb(80, 200, 100)),
+                );
             }
         }
     }
@@ -4817,24 +6358,33 @@ fn stick_scope(
     let n = trail.len();
     if n >= 2 {
         // Pre-project and tag each point with its zone (inner/outer).
-        let pts: Vec<(egui::Pos2, bool)> = trail.iter().map(|p| {
-            let r_xy = (p[0] * p[0] + p[1] * p[1]).sqrt();
-            let inner = r_xy < 0.10;
-            let (dx, dy) = if inner { (p[0] * 4.0, -p[1] * 4.0) } else { (p[0], -p[1]) };
-            (
-                egui::pos2(
-                    center_p.x + dx.clamp(-1.0, 1.0) * r_outer,
-                    center_p.y + dy.clamp(-1.0, 1.0) * r_outer,
-                ),
-                inner,
-            )
-        }).collect();
+        let pts: Vec<(egui::Pos2, bool)> = trail
+            .iter()
+            .map(|p| {
+                let r_xy = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                let inner = r_xy < 0.10;
+                let (dx, dy) = if inner {
+                    (p[0] * 4.0, -p[1] * 4.0)
+                } else {
+                    (p[0], -p[1])
+                };
+                (
+                    egui::pos2(
+                        center_p.x + dx.clamp(-1.0, 1.0) * r_outer,
+                        center_p.y + dy.clamp(-1.0, 1.0) * r_outer,
+                    ),
+                    inner,
+                )
+            })
+            .collect();
 
         let per_chunk = (n / FADE_CHUNKS).max(1);
         for c in 0..FADE_CHUNKS {
             let lo_i = c * per_chunk;
             let hi_i = ((c + 1) * per_chunk + 1).min(pts.len()); // share boundary
-            if hi_i <= lo_i + 1 { continue; }
+            if hi_i <= lo_i + 1 {
+                continue;
+            }
             let age = c as f32 / (FADE_CHUNKS - 1).max(1) as f32;
             let alpha = (40.0 + age * 160.0) as u8;
             let stroke_color = Color32::from_rgba_unmultiplied(220, 80, 80, alpha);
@@ -4864,7 +6414,11 @@ fn stick_scope(
 
     // Current dot (large in magnified region, small outside).
     let r_xy = (x * x + y * y).sqrt();
-    let (dx, dy, dr) = if r_xy < 0.10 { (x * 4.0, -y * 4.0, 6.0) } else { (x, -y, 4.0) };
+    let (dx, dy, dr) = if r_xy < 0.10 {
+        (x * 4.0, -y * 4.0, 6.0)
+    } else {
+        (x, -y, 4.0)
+    };
     let pt = egui::pos2(
         center_p.x + dx.clamp(-1.0, 1.0) * r_outer,
         center_p.y + dy.clamp(-1.0, 1.0) * r_outer,
@@ -4884,10 +6438,22 @@ fn triggers_section(
     live: &LiveSignals,
     lo: Layout,
 ) {
-    let done = canvas.snarl.get_node(node_id)
-        .and_then(|n| n.params.get("triggers_calibrated").and_then(|v| v.as_bool()))
+    let done = canvas
+        .snarl
+        .get_node(node_id)
+        .and_then(|n| {
+            n.params
+                .get("triggers_calibrated")
+                .and_then(|v| v.as_bool())
+        })
         .unwrap_or(false);
-    if !section_header(ui, node_id, "Analog Trigger Calibration", done, window_busy(ui, node_id, |s| s.trig.sampling)) {
+    if !section_header(
+        ui,
+        node_id,
+        "Analog Trigger Calibration",
+        done,
+        window_busy(ui, node_id, |s| s.trig.sampling),
+    ) {
         return;
     }
 
@@ -4895,70 +6461,132 @@ fn triggers_section(
     let raw_r = read_float(live, dev_id, "right_trigger");
 
     // The arc shows raw travel, the range's ends on it as flags.
-    let lt_min  = read_param_f32(canvas, node_id, "ltrig_min", 0.0);
-    let lt_max  = read_param_f32(canvas, node_id, "ltrig_max", 1.0);
-    let rt_min  = read_param_f32(canvas, node_id, "rtrig_min", 0.0);
-    let rt_max  = read_param_f32(canvas, node_id, "rtrig_max", 1.0);
-    let lt_thr  = read_param_f32(canvas, node_id, "ltrig_digital_threshold", TRIG_THRESHOLD_DEFAULT);
-    let rt_thr  = read_param_f32(canvas, node_id, "rtrig_digital_threshold", TRIG_THRESHOLD_DEFAULT);
-    let hysteresis = read_param_f32(canvas, node_id, "trig_hysteresis", automap::TRIGGER_HYSTERESIS);
-    let debounce_ms = read_param_f32(canvas, node_id, "trig_debounce_ms", automap::TRIGGER_DEBOUNCE_MS)
-        .max(automap::TRIGGER_DEBOUNCE_MS);
+    let lt_min = read_param_f32(canvas, node_id, "ltrig_min", 0.0);
+    let lt_max = read_param_f32(canvas, node_id, "ltrig_max", 1.0);
+    let rt_min = read_param_f32(canvas, node_id, "rtrig_min", 0.0);
+    let rt_max = read_param_f32(canvas, node_id, "rtrig_max", 1.0);
+    let lt_thr = read_param_f32(
+        canvas,
+        node_id,
+        "ltrig_digital_threshold",
+        TRIG_THRESHOLD_DEFAULT,
+    );
+    let rt_thr = read_param_f32(
+        canvas,
+        node_id,
+        "rtrig_digital_threshold",
+        TRIG_THRESHOLD_DEFAULT,
+    );
+    let hysteresis = read_param_f32(
+        canvas,
+        node_id,
+        "trig_hysteresis",
+        automap::TRIGGER_HYSTERESIS,
+    );
+    let debounce_ms = read_param_f32(
+        canvas,
+        node_id,
+        "trig_debounce_ms",
+        automap::TRIGGER_DEBOUNCE_MS,
+    )
+    .max(automap::TRIGGER_DEBOUNCE_MS);
 
     // A pad with adaptive triggers (a DualSense, natively) also gets each
     // trigger's default effect, beside its arc.
-    let has_inlet = |pin: &str| canvas.snarl.get_node(node_id)
-        .and_then(|n| n.params.get("input_pin_ids").and_then(|v| v.as_array()).cloned())
-        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(pin)));
+    let has_inlet = |pin: &str| {
+        canvas
+            .snarl
+            .get_node(node_id)
+            .and_then(|n| {
+                n.params
+                    .get("input_pin_ids")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+            })
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(pin)))
+    };
     let adaptive = [has_inlet("trigger_l_mode"), has_inlet("trigger_r_mode")];
 
     // The trigger click, placed relative to the yellow pin, on any pad with
     // something to play it on.
     let actuator = trigger_click_actuator(canvas, node_id, dev_id);
     let has_click = actuator.is_some();
-    let mut click_on = canvas.snarl.get_node(node_id)
+    let mut click_on = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("trig_click_on").and_then(|v| v.as_bool()))
         .unwrap_or(false);
 
     // Step session: track min/max + tally top/bottom 1% for jitter-aware bounds.
     let sampling = ui.ctx().data_mut(|d| {
-        let st = d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
+        let st =
+            d.get_temp_mut_or_insert_with::<WindowState>(state_id(node_id), WindowState::default);
         if st.trig.sampling {
             if !st.trig.seen {
-                st.trig.l_min_obs = raw_l; st.trig.l_max_obs = raw_l;
-                st.trig.r_min_obs = raw_r; st.trig.r_max_obs = raw_r;
+                st.trig.l_min_obs = raw_l;
+                st.trig.l_max_obs = raw_l;
+                st.trig.r_min_obs = raw_r;
+                st.trig.r_max_obs = raw_r;
                 st.trig.seen = true;
             } else {
-                if raw_l < st.trig.l_min_obs { st.trig.l_min_obs = raw_l; }
-                if raw_l > st.trig.l_max_obs { st.trig.l_max_obs = raw_l; }
-                if raw_r < st.trig.r_min_obs { st.trig.r_min_obs = raw_r; }
-                if raw_r > st.trig.r_max_obs { st.trig.r_max_obs = raw_r; }
+                if raw_l < st.trig.l_min_obs {
+                    st.trig.l_min_obs = raw_l;
+                }
+                if raw_l > st.trig.l_max_obs {
+                    st.trig.l_max_obs = raw_l;
+                }
+                if raw_r < st.trig.r_min_obs {
+                    st.trig.r_min_obs = raw_r;
+                }
+                if raw_r > st.trig.r_max_obs {
+                    st.trig.r_max_obs = raw_r;
+                }
                 // Top-1% tally: any sample within 1% of the current max contributes.
                 let l_top = st.trig.l_max_obs - 0.01;
                 let r_top = st.trig.r_max_obs - 0.01;
-                if raw_l >= l_top { st.trig.l_max_top_sum += raw_l as f64; st.trig.l_max_top_n += 1; }
-                if raw_r >= r_top { st.trig.r_max_top_sum += raw_r as f64; st.trig.r_max_top_n += 1; }
+                if raw_l >= l_top {
+                    st.trig.l_max_top_sum += raw_l as f64;
+                    st.trig.l_max_top_n += 1;
+                }
+                if raw_r >= r_top {
+                    st.trig.r_max_top_sum += raw_r as f64;
+                    st.trig.r_max_top_n += 1;
+                }
                 let l_bot = st.trig.l_min_obs + 0.01;
                 let r_bot = st.trig.r_min_obs + 0.01;
-                if raw_l <= l_bot { st.trig.l_min_bot_sum += raw_l as f64; st.trig.l_min_bot_n += 1; }
-                if raw_r <= r_bot { st.trig.r_min_bot_sum += raw_r as f64; st.trig.r_min_bot_n += 1; }
+                if raw_l <= l_bot {
+                    st.trig.l_min_bot_sum += raw_l as f64;
+                    st.trig.l_min_bot_n += 1;
+                }
+                if raw_r <= r_bot {
+                    st.trig.r_min_bot_sum += raw_r as f64;
+                    st.trig.r_min_bot_n += 1;
+                }
             }
         }
         st.trig.sampling
     });
 
-    if sampling { ui.ctx().request_repaint(); }
+    if sampling {
+        ui.ctx().request_repaint();
+    }
 
     // The trigger click's checkbox goes under the trigger arcs instead of under
     // the text when that leaves the section shorter, by last frame's heights: the
     // text column without it, the arcs without it, and its own.
     let place_id = egui::Id::new(("trig_click_place", node_id));
-    let (text_h, arcs_h, click_h, was_under_arcs) =
-        ui.ctx().data(|d| d.get_temp::<(f32, f32, f32, bool)>(place_id)).unwrap_or_default();
+    let (text_h, arcs_h, click_h, was_under_arcs) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(f32, f32, f32, bool)>(place_id))
+        .unwrap_or_default();
     let beside = (text_h + click_h).max(arcs_h);
     let under = text_h.max(arcs_h + click_h);
     // A few points either way before it moves, so it doesn't flick back and forth.
-    let under_arcs = if was_under_arcs { under <= beside + 4.0 } else { under + 4.0 < beside };
+    let under_arcs = if was_under_arcs {
+        under <= beside + 4.0
+    } else {
+        under + 4.0 < beside
+    };
     let click_part = |ui: &mut egui::Ui, canvas: &mut Canvas, click_on: &mut bool| {
         let top = ui.min_rect().bottom();
         if let Some(actuator) = actuator {
@@ -5155,7 +6783,8 @@ fn triggers_section(
             }
         });
     });
-    ui.ctx().data_mut(|d| d.insert_temp(place_id, (new_text_h, new_arcs_h, new_click_h, under_arcs)));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(place_id, (new_text_h, new_arcs_h, new_click_h, under_arcs)));
 }
 
 /// Trigger clicks on a pad whose triggers this window doesn't calibrate: digital
@@ -5170,27 +6799,39 @@ fn trigger_haptics_section(
     lo: Layout,
     actuator: automap::ClickActuator,
 ) {
-    let outputs = canvas.snarl.get_node(node_id).map(node_pin_ids).unwrap_or_default();
-    let sides: Vec<(&str, &str, [&str; 2])> = [("L", "l", ["left_trigger", "btn_lt_dig"]), ("R", "r", ["right_trigger", "btn_rt_dig"])]
-        .into_iter()
-        .filter(|(_, _, pins)| outputs.iter().any(|p| pins.contains(&p.as_str())))
-        .collect();
+    let outputs = canvas
+        .snarl
+        .get_node(node_id)
+        .map(node_pin_ids)
+        .unwrap_or_default();
+    let sides: Vec<(&str, &str, [&str; 2])> = [
+        ("L", "l", ["left_trigger", "btn_lt_dig"]),
+        ("R", "r", ["right_trigger", "btn_rt_dig"]),
+    ]
+    .into_iter()
+    .filter(|(_, _, pins)| outputs.iter().any(|p| pins.contains(&p.as_str())))
+    .collect();
     if sides.is_empty() || !section_header(ui, node_id, "Trigger Haptics", false, false) {
         return;
     }
-    let mut click_on = canvas.snarl.get_node(node_id)
+    let mut click_on = canvas
+        .snarl
+        .get_node(node_id)
         .and_then(|n| n.params.get("trig_click_on").and_then(|v| v.as_bool()))
         .unwrap_or(false);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.set_width(lo.left_w);
-            instruct_line(ui, &[
-                (false, "Play a click as each trigger is "),
-                (true, "pressed"),
-                (false, " and, under Release, as it "),
-                (true, "lets go"),
-                (false, "."),
-            ]);
+            instruct_line(
+                ui,
+                &[
+                    (false, "Play a click as each trigger is "),
+                    (true, "pressed"),
+                    (false, " and, under Release, as it "),
+                    (true, "lets go"),
+                    (false, "."),
+                ],
+            );
             ui.add_space(8.0);
             trigger_click_checkbox(ui, canvas, node_id, dev_id, actuator, &mut click_on);
         });
@@ -5205,19 +6846,40 @@ fn trigger_haptics_section(
                 }
                 let click = read_trigger_click(canvas, node_id, side, actuator, click_on);
                 // Tabs, then the press's name, reset and four sliders.
-                let body_h = FX_ROW_H + FX_ROW_GAP + 2.0 + ui.text_style_height(&egui::TextStyle::Small)
-                    + FX_ROW_GAP + ui.spacing().interact_size.y + 4.0 * (FX_ROW_H + 2.0 * FX_ROW_GAP);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(lo.cell_w, body_h + 12.0), Sense::hover());
+                let body_h = FX_ROW_H
+                    + FX_ROW_GAP
+                    + 2.0
+                    + ui.text_style_height(&egui::TextStyle::Small)
+                    + FX_ROW_GAP
+                    + ui.spacing().interact_size.y
+                    + 4.0 * (FX_ROW_H + 2.0 * FX_ROW_GAP);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(lo.cell_w, body_h + 12.0), Sense::hover());
                 let painter = ui.painter();
                 painter.rect_filled(rect, 4.0, crate::settings::tinted_gray(15));
-                painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
-                    egui::epaint::StrokeKind::Inside);
+                painter.rect_stroke(
+                    rect,
+                    4.0,
+                    Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
+                    egui::epaint::StrokeKind::Inside,
+                );
                 // The trigger's name, lit while it is held.
                 let held = pins.iter().any(|p| read_float(live, dev_id, p) > 0.5);
-                painter.text(rect.right_top() + egui::vec2(-10.0, 6.0), egui::Align2::RIGHT_TOP, *label,
-                    crate::settings::ui_font(22.0), if held { ORANGE } else { crate::settings::tinted_gray(80) });
-                let body = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 6.0),
-                    egui::vec2((lo.cell_w - 48.0).max(FX_MIN_W), body_h));
+                painter.text(
+                    rect.right_top() + egui::vec2(-10.0, 6.0),
+                    egui::Align2::RIGHT_TOP,
+                    *label,
+                    crate::settings::ui_font(22.0),
+                    if held {
+                        ORANGE
+                    } else {
+                        crate::settings::tinted_gray(80)
+                    },
+                );
+                let body = egui::Rect::from_min_size(
+                    rect.min + egui::vec2(8.0, 6.0),
+                    egui::vec2((lo.cell_w - 48.0).max(FX_MIN_W), body_h),
+                );
                 let mut edit = TriggerWidgetEdit::default();
                 trigger_side_panel(ui, body, label, None, Some(click), false, &mut edit);
                 write_trigger_click(canvas, node_id, side, actuator, &edit, 0.0);
@@ -5233,19 +6895,39 @@ fn trigger_haptics_section(
 fn keep_trigger_point(t: f32, (mn0, mx0): (f32, f32), (mn1, mx1): (f32, f32)) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let span0 = mx0 - mn0;
-    let raw = if t <= 0.5 { mn1 + t * span0 } else { mx1 - (1.0 - t) * span0 };
+    let raw = if t <= 0.5 {
+        mn1 + t * span0
+    } else {
+        mx1 - (1.0 - t) * span0
+    };
     ((raw - mn1) / (mx1 - mn1).max(1e-4)).clamp(0.0, 1.0)
 }
 
 /// A trigger's digital point and click point, as the device node holds them,
 /// kept where they sit on the pad as its range goes from `from` to `to` (see
 /// [`keep_trigger_point`]).
-fn keep_trigger_points(params: &mut HashMap<String, Value>, side: &str, from: (f32, f32), to: (f32, f32)) {
-    let (thr_key, off_key) = (format!("{side}trig_digital_threshold"), format!("{side}trig_click_offset"));
-    let get = |key: &str, default: f32| params.get(key).and_then(|v| v.as_f64()).map_or(default, |v| v as f32);
+fn keep_trigger_points(
+    params: &mut HashMap<String, Value>,
+    side: &str,
+    from: (f32, f32),
+    to: (f32, f32),
+) {
+    let (thr_key, off_key) = (
+        format!("{side}trig_digital_threshold"),
+        format!("{side}trig_click_offset"),
+    );
+    let get = |key: &str, default: f32| {
+        params
+            .get(key)
+            .and_then(|v| v.as_f64())
+            .map_or(default, |v| v as f32)
+    };
     let t = get(&thr_key, TRIG_THRESHOLD_DEFAULT);
     let click = (t + get(&off_key, 0.0)).clamp(0.0, 1.0);
-    let (t1, click1) = (keep_trigger_point(t, from, to), keep_trigger_point(click, from, to));
+    let (t1, click1) = (
+        keep_trigger_point(t, from, to),
+        keep_trigger_point(click, from, to),
+    );
     params.insert(thr_key, serde_json::json!(t1));
     params.insert(off_key, serde_json::json!(click1 - t1));
 }
@@ -5258,16 +6940,29 @@ fn keep_trigger_points(params: &mut HashMap<String, Value>, side: &str, from: (f
 /// - min → analogously: mean of bottom-1% + small margin.
 /// - both → quantize to the device's LSB grid.
 fn debias_range(
-    raw_min: f32, raw_max: f32,
-    bot_sum: f64, bot_n: u32,
-    top_sum: f64, top_n: u32,
+    raw_min: f32,
+    raw_max: f32,
+    bot_sum: f64,
+    bot_n: u32,
+    top_sum: f64,
+    top_n: u32,
 ) -> (f32, f32) {
-    let mut mn = if bot_n > 0 { (bot_sum / bot_n as f64) as f32 } else { raw_min };
-    let mut mx = if top_n > 0 { (top_sum / top_n as f64) as f32 } else { raw_max };
+    let mut mn = if bot_n > 0 {
+        (bot_sum / bot_n as f64) as f32
+    } else {
+        raw_min
+    };
+    let mut mx = if top_n > 0 {
+        (top_sum / top_n as f64) as f32
+    } else {
+        raw_max
+    };
     let margin = TRIG_QUANTIZE * TRIG_JITTER_MARGIN_STEPS;
     mn += margin;
     mx -= margin;
-    if mx <= mn { mx = mn + TRIG_QUANTIZE; }
+    if mx <= mn {
+        mx = mn + TRIG_QUANTIZE;
+    }
     let mn_q = (mn / TRIG_QUANTIZE).round() * TRIG_QUANTIZE;
     let mx_q = (mx / TRIG_QUANTIZE).round() * TRIG_QUANTIZE;
     (mn_q.clamp(0.0, 1.0), mx_q.clamp(0.0, 1.0))
@@ -5337,29 +7032,70 @@ const CLICK_EDGES: [&str; 2] = ["click", "release"];
 
 /// What plays this pad's trigger clicks, if it can play one at all. A Joy-Con 2
 /// declares HD pins its backend doesn't encode yet, so it gets none.
-fn trigger_click_actuator(canvas: &Canvas, node_id: NodeId, dev_id: &str) -> Option<automap::ClickActuator> {
-    if crate::canvas::remapper_icons::phys_pad_slug(dev_id).is_some_and(|s| s.starts_with("joycon2")) {
+fn trigger_click_actuator(
+    canvas: &Canvas,
+    node_id: NodeId,
+    dev_id: &str,
+) -> Option<automap::ClickActuator> {
+    if crate::canvas::remapper_icons::phys_pad_slug(dev_id)
+        .is_some_and(|s| s.starts_with("joycon2"))
+    {
         return None;
     }
-    let pins = canvas.snarl.get_node(node_id)
-        .and_then(|n| n.params.get("input_pin_ids").and_then(|v| v.as_array()).cloned())
+    let pins = canvas
+        .snarl
+        .get_node(node_id)
+        .and_then(|n| {
+            n.params
+                .get("input_pin_ids")
+                .and_then(|v| v.as_array())
+                .cloned()
+        })
         .unwrap_or_default();
     automap::click_actuator(pins.iter().filter_map(|v| v.as_str()))
 }
 
-fn read_trigger_click(canvas: &Canvas, node_id: NodeId, side: &str, actuator: automap::ClickActuator, on: bool) -> TriggerClickEdit {
+fn read_trigger_click(
+    canvas: &Canvas,
+    node_id: NodeId,
+    side: &str,
+    actuator: automap::ClickActuator,
+    on: bool,
+) -> TriggerClickEdit {
     let edge = |edge: &str| {
-        let num = |field: &str, default: f32| read_param_f32(canvas, node_id, &format!("{side}trig_{edge}_{field}"), default);
+        let num = |field: &str, default: f32| {
+            read_param_f32(
+                canvas,
+                node_id,
+                &format!("{side}trig_{edge}_{field}"),
+                default,
+            )
+        };
         ClickEdge {
-            gain_db: num("gain_db", if edge == "release" { automap::TRIGGER_RELEASE_DB } else { automap::TRIGGER_CLICK_DB }),
+            gain_db: num(
+                "gain_db",
+                if edge == "release" {
+                    automap::TRIGGER_RELEASE_DB
+                } else {
+                    automap::TRIGGER_CLICK_DB
+                },
+            ),
             hz: num("hz", automap::TRIGGER_CLICK_HZ),
             ms: num("ms", actuator.default_ms()),
             soft: num("soft", 0.0),
         }
     };
-    let flag = |key: &str, default: bool| canvas.snarl.get_node(node_id)
-        .and_then(|n| n.params.get(&format!("{side}{key}")).and_then(|v| v.as_bool()))
-        .unwrap_or(default);
+    let flag = |key: &str, default: bool| {
+        canvas
+            .snarl
+            .get_node(node_id)
+            .and_then(|n| {
+                n.params
+                    .get(&format!("{side}{key}"))
+                    .and_then(|v| v.as_bool())
+            })
+            .unwrap_or(default)
+    };
     TriggerClickEdit {
         on,
         offset: read_param_f32(canvas, node_id, &format!("{side}trig_click_offset"), 0.0),
@@ -5381,10 +7117,17 @@ fn write_trigger_click(
     edit: &TriggerWidgetEdit,
     threshold: f32,
 ) {
-    let Some(n) = canvas.snarl.get_node_mut(node_id) else { return };
-    let mut put = |key: String, v: Value| { n.params.insert(key, v); };
+    let Some(n) = canvas.snarl.get_node_mut(node_id) else {
+        return;
+    };
+    let mut put = |key: String, v: Value| {
+        n.params.insert(key, v);
+    };
     if let Some(t) = edit.click {
-        put(format!("{side}trig_click_offset"), serde_json::json!(t - threshold));
+        put(
+            format!("{side}trig_click_offset"),
+            serde_json::json!(t - threshold),
+        );
     }
     if let Some(on) = edit.press_on {
         put(format!("{side}trig_press_on"), Value::Bool(on));
@@ -5394,14 +7137,22 @@ fn write_trigger_click(
     }
     for (edge, e) in CLICK_EDGES.iter().zip(&edit.edges) {
         let key = |field: &str| format!("{side}trig_{edge}_{field}");
-        for (field, v) in [("gain_db", e.gain_db), ("hz", e.hz), ("ms", e.ms), ("soft", e.soft)] {
+        for (field, v) in [
+            ("gain_db", e.gain_db),
+            ("hz", e.hz),
+            ("ms", e.ms),
+            ("soft", e.soft),
+        ] {
             if let Some(v) = v {
                 put(key(field), serde_json::json!(v));
             }
         }
         if e.reset {
             if *edge == "click" {
-                put(format!("{side}trig_click_offset"), serde_json::json!(0.0_f32));
+                put(
+                    format!("{side}trig_click_offset"),
+                    serde_json::json!(0.0_f32),
+                );
             }
             put(key("hz"), serde_json::json!(automap::TRIGGER_CLICK_HZ));
             put(key("ms"), serde_json::json!(actuator.default_ms()));
@@ -5421,22 +7172,37 @@ fn trigger_click_checkbox(
 ) {
     use automap::ClickActuator;
     let hover = match actuator {
-        ClickActuator::Own => "FlexInput plays a click on the grip motor as the trigger passes the \
+        ClickActuator::Own => {
+            "FlexInput plays a click on the grip motor as the trigger passes the \
             cyan pin. While this is on, the pad's own full-pull point is out of reach, so Steam's \
-            click stays quiet, and so does anything bound to Full Pull in Steam Input.",
-        ClickActuator::Hd if crate::canvas::remapper_icons::phys_pad_slug(dev_id) == Some("dualsense") =>
+            click stays quiet, and so does anything bound to Full Pull in Steam Input."
+        }
+        ClickActuator::Hd
+            if crate::canvas::remapper_icons::phys_pad_slug(dev_id) == Some("dualsense") =>
+        {
             "FlexInput plays a click on the haptics of the trigger's side, on top of the game's. \
             Over Bluetooth a DualSense has no audio for them, so it plays on the rumble it \
-            emulates there, with no pitch.",
-        ClickActuator::Hd => "FlexInput plays a click on the haptics of the trigger's side, on top \
-            of the game's.",
-        ClickActuator::Switch => "FlexInput plays a click on the HD rumble of the trigger's side, on \
+            emulates there, with no pitch."
+        }
+        ClickActuator::Hd => {
+            "FlexInput plays a click on the haptics of the trigger's side, on top \
+            of the game's."
+        }
+        ClickActuator::Switch => {
+            "FlexInput plays a click on the HD rumble of the trigger's side, on \
             top of the game's, at a pitch from 82 to 1253 Hz. A click shorter than 35 ms isn't \
-            played reliably, so none is.",
-        ClickActuator::Rumble => "FlexInput plays a pulse on the rumble motor of the trigger's side, \
-            on top of the game's. A motor has no pitch, so only strength and length apply.",
+            played reliably, so none is."
+        }
+        ClickActuator::Rumble => {
+            "FlexInput plays a pulse on the rumble motor of the trigger's side, \
+            on top of the game's. A motor has no pitch, so only strength and length apply."
+        }
     };
-    let toggled = ui.checkbox(on, egui::RichText::new("Trigger click").size(crate::settings::ui_size(INSTRUCT_SIZE)))
+    let toggled = ui
+        .checkbox(
+            on,
+            egui::RichText::new("Trigger click").size(crate::settings::ui_size(INSTRUCT_SIZE)),
+        )
         .on_hover_text(hover)
         .changed();
     if toggled {
@@ -5477,14 +7243,20 @@ fn trigger_side_panel(
         tabs.extend([TriggerTab::Press, TriggerTab::Release]);
     }
     let tab_id = ui.id().with(("trig_tab", label));
-    let mut tab = ui.ctx().data(|d| d.get_temp::<TriggerTab>(tab_id))
+    let mut tab = ui
+        .ctx()
+        .data(|d| d.get_temp::<TriggerTab>(tab_id))
         .filter(|t| tabs.contains(t))
         .or(tabs.first().copied())
         .unwrap_or(TriggerTab::Press);
     let mut body = rect;
     if tabs.len() > 1 {
         let row = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), FX_ROW_H));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(row)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
         child.spacing_mut().item_spacing.x = 4.0;
         for t in &tabs {
             let name = match t {
@@ -5492,7 +7264,10 @@ fn trigger_side_panel(
                 TriggerTab::Press => "Press",
                 TriggerTab::Release => "Release",
             };
-            if child.selectable_label(tab == *t, egui::RichText::new(name).small()).clicked() {
+            if child
+                .selectable_label(tab == *t, egui::RichText::new(name).small())
+                .clicked()
+            {
                 tab = *t;
             }
         }
@@ -5500,7 +7275,9 @@ fn trigger_side_panel(
         body.min.y += FX_ROW_H + FX_ROW_GAP + 2.0;
     }
     match (tab, effect, click) {
-        (TriggerTab::Effect, Some(fx), _) => out.effect_changed = trigger_effect_controls(ui, body, label, fx),
+        (TriggerTab::Effect, Some(fx), _) => {
+            out.effect_changed = trigger_effect_controls(ui, body, label, fx)
+        }
         (TriggerTab::Release, _, Some(c)) => trigger_release_controls(ui, body, label, c, out),
         (_, _, Some(c)) => trigger_click_controls(ui, body, label, c, point, out),
         (_, Some(fx), None) => out.effect_changed = trigger_effect_controls(ui, body, label, fx),
@@ -5525,10 +7302,17 @@ fn trigger_click_controls(
     );
     let ui = &mut child;
     ui.spacing_mut().item_spacing.y = FX_ROW_GAP;
-    let reset = |ui: &mut egui::Ui| ui.add(egui::Button::new(egui::RichText::new("Reset").small())).clicked();
+    let reset = |ui: &mut egui::Ui| {
+        ui.add(egui::Button::new(egui::RichText::new("Reset").small()))
+            .clicked()
+    };
 
     if point {
-        ui.label(egui::RichText::new("Digital trigger").small().color(DIGITAL_LABEL_COLOR));
+        ui.label(
+            egui::RichText::new("Digital trigger")
+                .small()
+                .color(DIGITAL_LABEL_COLOR),
+        );
         out.reset_threshold = reset(ui);
         ui.add_space(6.0);
     }
@@ -5541,9 +7325,15 @@ fn trigger_click_controls(
         format!("Haptics {:+.0}%", click.offset * 100.0)
     };
     let mut on = click.press_on;
-    if ui.checkbox(&mut on, egui::RichText::new(name).small().color(HAPTICS_LABEL_COLOR))
-        .on_hover_text("Click as the trigger passes the point. Off, this trigger plays only its \
-            release, if that's on.")
+    if ui
+        .checkbox(
+            &mut on,
+            egui::RichText::new(name).small().color(HAPTICS_LABEL_COLOR),
+        )
+        .on_hover_text(
+            "Click as the trigger passes the point. Off, this trigger plays only its \
+            release, if that's on.",
+        )
         .changed()
     {
         out.press_on = Some(on);
@@ -5551,7 +7341,13 @@ fn trigger_click_controls(
     out.edges[0].reset = reset(ui);
     ui.push_id((label, "press"), |ui| {
         ui.add_enabled_ui(on, |ui| {
-            click_edge_faders(ui, rect.width(), click.actuator, click.press, &mut out.edges[0]);
+            click_edge_faders(
+                ui,
+                rect.width(),
+                click.actuator,
+                click.press,
+                &mut out.edges[0],
+            );
         });
     });
 }
@@ -5572,16 +7368,32 @@ fn trigger_release_controls(
     let ui = &mut child;
     ui.spacing_mut().item_spacing.y = FX_ROW_GAP;
     let mut on = click.release_on;
-    if ui.checkbox(&mut on, egui::RichText::new("On release").small().color(HAPTICS_LABEL_COLOR))
-        .on_hover_text("Also click as the trigger comes back past the point, with a feel of its own.")
+    if ui
+        .checkbox(
+            &mut on,
+            egui::RichText::new("On release")
+                .small()
+                .color(HAPTICS_LABEL_COLOR),
+        )
+        .on_hover_text(
+            "Also click as the trigger comes back past the point, with a feel of its own.",
+        )
         .changed()
     {
         out.release_on = Some(on);
     }
-    out.edges[1].reset = ui.add(egui::Button::new(egui::RichText::new("Reset").small())).clicked();
+    out.edges[1].reset = ui
+        .add(egui::Button::new(egui::RichText::new("Reset").small()))
+        .clicked();
     ui.push_id((label, "release"), |ui| {
         ui.add_enabled_ui(on, |ui| {
-            click_edge_faders(ui, rect.width(), click.actuator, click.release, &mut out.edges[1]);
+            click_edge_faders(
+                ui,
+                rect.width(),
+                click.actuator,
+                click.release,
+                &mut out.edges[1],
+            );
         });
     });
 }
@@ -5600,32 +7412,77 @@ fn click_edge_faders(
     let (gain_range, gain_hover) = match actuator {
         ClickActuator::Own => (-18.0..=12.0, "How hard this trigger clicks."),
         // A Switch Pro's quietest step is about −40 dB of its full.
-        ClickActuator::Switch => (-40.0..=0.0, "How hard this trigger clicks: 0 dB is the actuator's full strength."),
-        _ => (-24.0..=0.0, "How hard this trigger clicks: 0 dB is the actuator's full strength."),
+        ClickActuator::Switch => (
+            -40.0..=0.0,
+            "How hard this trigger clicks: 0 dB is the actuator's full strength.",
+        ),
+        _ => (
+            -24.0..=0.0,
+            "How hard this trigger clicks: 0 dB is the actuator's full strength.",
+        ),
     };
-    out.gain_db = value_fader(ui, width, "Strength", edge.gain_db, gain_range, false, 1.0,
-        |v| format!("{v:.0} dB"), gain_hover);
+    out.gain_db = value_fader(
+        ui,
+        width,
+        "Strength",
+        edge.gain_db,
+        gain_range,
+        false,
+        1.0,
+        |v| format!("{v:.0} dB"),
+        gain_hover,
+    );
     // What the pad can play: a pitch, how short, and a fade.
     let (pitches, lengths, fades) = match actuator {
         ClickActuator::Own => (Some(STEAM_CLICK_HZ_RANGE), CLICK_MS_RANGE, true),
         ClickActuator::Hd => (Some(CLICK_HZ_RANGE), CLICK_MS_RANGE, true),
         ClickActuator::Switch => {
             let (lo, hi) = automap::SWITCH_HD_HZ;
-            (Some(lo..=hi), automap::SWITCH_CLICK_MIN_MS..=*RUMBLE_CLICK_MS_RANGE.end(), true)
+            (
+                Some(lo..=hi),
+                automap::SWITCH_CLICK_MIN_MS..=*RUMBLE_CLICK_MS_RANGE.end(),
+                true,
+            )
         }
         ClickActuator::Rumble => (None, RUMBLE_CLICK_MS_RANGE, false),
     };
     if let Some(pitches) = pitches {
-        out.hz = value_fader(ui, width, "Pitch", edge.hz, pitches, true, 1.0,
-            |v| format!("{v:.0} Hz"), "The click's pitch. Lower feels like a thud, higher like a tick.");
+        out.hz = value_fader(
+            ui,
+            width,
+            "Pitch",
+            edge.hz,
+            pitches,
+            true,
+            1.0,
+            |v| format!("{v:.0} Hz"),
+            "The click's pitch. Lower feels like a thud, higher like a tick.",
+        );
     }
-    out.ms = value_fader(ui, width, "Length", edge.ms, lengths, true, 1.0,
-        |v| format!("{v:.0} ms"), "The click's length: short feels crisp, long feels more like a pulse.");
+    out.ms = value_fader(
+        ui,
+        width,
+        "Length",
+        edge.ms,
+        lengths,
+        true,
+        1.0,
+        |v| format!("{v:.0} ms"),
+        "The click's length: short feels crisp, long feels more like a pulse.",
+    );
     if fades {
-        out.soft = value_fader(ui, width, "Soft", edge.soft, 0.0..=1.0, false, 0.05,
+        out.soft = value_fader(
+            ui,
+            width,
+            "Soft",
+            edge.soft,
+            0.0..=1.0,
+            false,
+            0.05,
             |v| format!("{:.0}%", v * 100.0),
             "Sharp to soft. At 0 the click starts and stops dead; higher, more of it fades in \
-             and out, until at 100% it swells and dies away.");
+             and out, until at 100% it swells and dies away.",
+        );
     }
 }
 
@@ -5644,13 +7501,13 @@ struct TriggerEffect {
 
 /// The picker's entries: JSM's effect word and what the dropdown calls it.
 const TRIG_EFFECT_MODES: [(&str, &str); 7] = [
-    ("OFF",            "None"),
-    ("RESISTANCE",     "Resistance"),
-    ("BOW",            "Bow"),
-    ("GALLOPING",      "Galloping"),
+    ("OFF", "None"),
+    ("RESISTANCE", "Resistance"),
+    ("BOW", "Bow"),
+    ("GALLOPING", "Galloping"),
     ("SEMI_AUTOMATIC", "Semi-automatic"),
-    ("AUTOMATIC",      "Automatic"),
-    ("MACHINE",        "Machine"),
+    ("AUTOMATIC", "Automatic"),
+    ("MACHINE", "Machine"),
 ];
 
 /// Height of one effect fader, and the gap under it.
@@ -5668,48 +7525,82 @@ const FX_MAX_ROWS: usize = 6;
 fn read_trigger_effect(canvas: &Canvas, node: NodeId, side: &str) -> TriggerEffect {
     let params = canvas.snarl.get_node(node).map(|n| &n.params);
     let mode = params
-        .and_then(|p| p.get(&format!("{side}trig_effect_mode")).and_then(|v| v.as_str()))
+        .and_then(|p| {
+            p.get(&format!("{side}trig_effect_mode"))
+                .and_then(|v| v.as_str())
+        })
         .unwrap_or("OFF")
         .to_ascii_uppercase();
     let values = params
-        .and_then(|p| p.get(&format!("{side}trig_effect_values")).and_then(|v| v.as_array()))
-        .map(|a| a.iter().map(|v| v.as_u64().unwrap_or(0).min(255) as u8).collect())
+        .and_then(|p| {
+            p.get(&format!("{side}trig_effect_values"))
+                .and_then(|v| v.as_array())
+        })
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_u64().unwrap_or(0).min(255) as u8)
+                .collect()
+        })
         .unwrap_or_default();
     TriggerEffect { mode, values }
 }
 
 fn write_trigger_effect(canvas: &mut Canvas, node: NodeId, side: &str, fx: &TriggerEffect) {
     if let Some(n) = canvas.snarl.get_node_mut(node) {
-        n.params.insert(format!("{side}trig_effect_mode"), Value::String(fx.mode.clone()));
-        n.params.insert(format!("{side}trig_effect_values"), serde_json::json!(fx.values));
+        n.params.insert(
+            format!("{side}trig_effect_mode"),
+            Value::String(fx.mode.clone()),
+        );
+        n.params.insert(
+            format!("{side}trig_effect_values"),
+            serde_json::json!(fx.values),
+        );
     }
 }
 
 fn fx_controls_h(ui: &egui::Ui) -> f32 {
-    ui.text_style_height(&egui::TextStyle::Small) + FX_ROW_GAP
-        + ui.spacing().interact_size.y + FX_ROW_GAP
+    ui.text_style_height(&egui::TextStyle::Small)
+        + FX_ROW_GAP
+        + ui.spacing().interact_size.y
+        + FX_ROW_GAP
         + FX_MAX_ROWS as f32 * (FX_ROW_H + FX_ROW_GAP)
 }
 
 /// After number `moved` changed, put the mode's ordered pairs (an end past its
 /// start, a second foot after the first) back in order by moving the OTHER
 /// number of the pair — the one the user is dragging goes where they put it.
-fn keep_effect_order(mode: &str, params: &[flexinput_engine::eval::JsmEffectParam], v: &mut [u8], moved: usize) {
+fn keep_effect_order(
+    mode: &str,
+    params: &[flexinput_engine::eval::JsmEffectParam],
+    v: &mut [u8],
+    moved: usize,
+) {
     for &(early, late) in flexinput_engine::eval::jsm_effect_orderings(mode) {
-        if v[late] > v[early] { continue; }
+        if v[late] > v[early] {
+            continue;
+        }
         if moved == late {
             v[early] = v[late].saturating_sub(1).max(params[early].lo);
-            if v[late] <= v[early] { v[late] = (v[early] + 1).min(params[late].hi); }
+            if v[late] <= v[early] {
+                v[late] = (v[early] + 1).min(params[late].hi);
+            }
         } else {
             v[late] = (v[early] + 1).min(params[late].hi);
-            if v[late] <= v[early] { v[early] = v[late].saturating_sub(1).max(params[early].lo); }
+            if v[late] <= v[early] {
+                v[early] = v[late].saturating_sub(1).max(params[early].lo);
+            }
         }
     }
 }
 
 /// The mode dropdown and one fader per number the mode takes, inside `rect`.
 /// True when anything changed.
-fn trigger_effect_controls(ui: &mut egui::Ui, rect: egui::Rect, label: &str, fx: &mut TriggerEffect) -> bool {
+fn trigger_effect_controls(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    label: &str,
+    fx: &mut TriggerEffect,
+) -> bool {
     let mut changed = false;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -5719,9 +7610,16 @@ fn trigger_effect_controls(ui: &mut egui::Ui, rect: egui::Rect, label: &str, fx:
     let ui = &mut child;
     ui.spacing_mut().item_spacing.y = FX_ROW_GAP;
 
-    ui.add(egui::Label::new(egui::RichText::new("Default adaptive mode")
-        .small().color(crate::settings::tinted_gray(170))).truncate());
-    let shown = TRIG_EFFECT_MODES.iter()
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new("Default adaptive mode")
+                .small()
+                .color(crate::settings::tinted_gray(170)),
+        )
+        .truncate(),
+    );
+    let shown = TRIG_EFFECT_MODES
+        .iter()
         .find(|(word, _)| fx.mode.eq_ignore_ascii_case(word))
         .map(|(_, name)| *name)
         .unwrap_or("None");
@@ -5731,16 +7629,21 @@ fn trigger_effect_controls(ui: &mut egui::Ui, rect: egui::Rect, label: &str, fx:
         .selected_text(shown)
         .show_ui(ui, |ui| {
             for (word, name) in TRIG_EFFECT_MODES {
-                if ui.selectable_label(fx.mode.eq_ignore_ascii_case(word), name).clicked() {
+                if ui
+                    .selectable_label(fx.mode.eq_ignore_ascii_case(word), name)
+                    .clicked()
+                {
                     pick = Some(word);
                 }
             }
         })
         .response
-        .on_hover_text("Default adaptive-trigger effect. It holds only while nothing else \
+        .on_hover_text(
+            "Default adaptive-trigger effect. It holds only while nothing else \
             drives this trigger: the game doesn't use adaptive triggers (or the virtual pad \
             isn't a DualSense), no module sets the trigger, and no wire feeds it. Anything \
-            that does — even asking for no effect — wins.");
+            that does — even asking for no effect — wins.",
+        );
     if let Some(word) = pick.filter(|w| !fx.mode.eq_ignore_ascii_case(w)) {
         // Numbers the two modes share by name carry over; the new mode's others
         // get JSM's defaults — what JSM's editor does when a mode is switched.
@@ -5751,9 +7654,15 @@ fn trigger_effect_controls(ui: &mut egui::Ui, rect: egui::Rect, label: &str, fx:
         changed = true;
     }
 
-    let Some(params) = flexinput_engine::eval::jsm_effect_params(&fx.mode) else { return changed };
+    let Some(params) = flexinput_engine::eval::jsm_effect_params(&fx.mode) else {
+        return changed;
+    };
     if params.is_empty() {
-        ui.label(egui::RichText::new("Left to the game").small().color(crate::settings::tinted_gray(120)));
+        ui.label(
+            egui::RichText::new("Left to the game")
+                .small()
+                .color(crate::settings::tinted_gray(120)),
+        );
         return changed;
     }
     if fx.values.len() != params.len() {
@@ -5789,8 +7698,17 @@ fn effect_fader(
     let out = at.map(|t| (prm.lo as f32 + t * span).round() as u8);
     let shown = out.unwrap_or(value).clamp(prm.lo, prm.hi);
     let mut name = prm.name.to_string();
-    if let Some(first) = name.get_mut(0..1) { first.make_ascii_uppercase(); }
-    fader_paint(ui, rect, &resp, &name, (shown - prm.lo) as f32 / span, &shown.to_string());
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    fader_paint(
+        ui,
+        rect,
+        &resp,
+        &name,
+        (shown - prm.lo) as f32 / span,
+        &shown.to_string(),
+    );
     resp.on_hover_text(format!("{} — {} to {}", prm.name, prm.lo, prm.hi));
     out
 }
@@ -5806,22 +7724,57 @@ fn fader_input(ui: &mut egui::Ui, width: f32) -> (egui::Rect, egui::Response, Op
 }
 
 /// A fader filled to `t` (0..1), its name on the left and its value on the right.
-fn fader_paint(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, name: &str, t: f32, value: &str) {
+fn fader_paint(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    resp: &egui::Response,
+    name: &str,
+    t: f32,
+    value: &str,
+) {
     let active = resp.hovered() || resp.dragged();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, crate::settings::tinted_gray(if active { 34 } else { 26 }));
+    painter.rect_filled(
+        rect,
+        3.0,
+        crate::settings::tinted_gray(if active { 34 } else { 26 }),
+    );
     if t > 0.0 {
-        let fill = egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + rect.width() * t.min(1.0), rect.bottom()));
+        let fill = egui::Rect::from_min_max(
+            rect.min,
+            egui::pos2(rect.left() + rect.width() * t.min(1.0), rect.bottom()),
+        );
         painter.rect_filled(fill, 3.0, Color32::from_rgb(52, 92, 128));
     }
-    painter.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(if active { 80 } else { 50 })),
-        egui::epaint::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(
+            1.0_f32,
+            crate::settings::tinted_gray(if active { 80 } else { 50 }),
+        ),
+        egui::epaint::StrokeKind::Inside,
+    );
     let font = crate::settings::ui_font(11.5);
     let dim = !ui.is_enabled();
-    painter.text(egui::pos2(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER,
-        name, font.clone(), crate::settings::tinted_gray(if dim { 110 } else { 200 }));
-    painter.text(egui::pos2(rect.right() - 6.0, rect.center().y), egui::Align2::RIGHT_CENTER,
-        value, font, if dim { crate::settings::tinted_gray(130) } else { Color32::WHITE });
+    painter.text(
+        egui::pos2(rect.left() + 6.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        font.clone(),
+        crate::settings::tinted_gray(if dim { 110 } else { 200 }),
+    );
+    painter.text(
+        egui::pos2(rect.right() - 6.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        value,
+        font,
+        if dim {
+            crate::settings::tinted_gray(130)
+        } else {
+            Color32::WHITE
+        },
+    );
 }
 
 /// A number on a fader of the effect faders' kind: `log` spaces it by ratio,
@@ -5839,12 +7792,31 @@ fn value_fader(
     hover: &str,
 ) -> Option<f32> {
     let (lo, hi) = (*range.start(), *range.end());
-    let to_t = |v: f32| if log { (v / lo).ln() / (hi / lo).ln() } else { (v - lo) / (hi - lo) };
-    let from_t = |t: f32| if log { lo * (hi / lo).powf(t) } else { lo + t * (hi - lo) };
+    let to_t = |v: f32| {
+        if log {
+            (v / lo).ln() / (hi / lo).ln()
+        } else {
+            (v - lo) / (hi - lo)
+        }
+    };
+    let from_t = |t: f32| {
+        if log {
+            lo * (hi / lo).powf(t)
+        } else {
+            lo + t * (hi - lo)
+        }
+    };
     let (rect, resp, at) = fader_input(ui, width);
     let out = at.map(|t| ((from_t(t) / step).round() * step).clamp(lo, hi));
     let shown = out.unwrap_or(value).clamp(lo, hi);
-    fader_paint(ui, rect, &resp, name, to_t(shown).clamp(0.0, 1.0), &unit(shown));
+    fader_paint(
+        ui,
+        rect,
+        &resp,
+        name,
+        to_t(shown).clamp(0.0, 1.0),
+        &unit(shown),
+    );
     resp.on_hover_text(hover);
     out
 }
@@ -5891,7 +7863,12 @@ fn trigger_widget(
         h * 0.06 + 10.0 + r_out * 1.45 + 8.0
     };
     // The click's controls, under their tabs, run a little taller than an effect's.
-    let fx_h = fx_controls_h(ui) + if click.is_some() { 2.0 * (FX_ROW_H + FX_ROW_GAP) } else { 0.0 };
+    let fx_h = fx_controls_h(ui)
+        + if click.is_some() {
+            2.0 * (FX_ROW_H + FX_ROW_GAP)
+        } else {
+            0.0
+        };
     // The box is always one cell wide. Beside the controls the arc takes what
     // their column leaves, as tall as their rows make the box or the scopes'
     // cell, whichever is taller; when the cell is narrow the ARC gives way, never
@@ -5899,7 +7876,10 @@ fn trigger_widget(
     let panel_w = (lo.cell_w * 0.36).clamp(FX_MIN_W, FX_MAX_W);
     let arc_h = if wide {
         let (b, a) = (arc_block(0.0), arc_block(1.0) - arc_block(0.0));
-        lo.trig_h.max(fx_h + 12.0).min((lo.cell_w - 12.0 - panel_w - b) / a).max(48.0)
+        lo.trig_h
+            .max(fx_h + 12.0)
+            .min((lo.cell_w - 12.0 - panel_w - b) / a)
+            .max(48.0)
     } else {
         lo.trig_h
     };
@@ -5915,28 +7895,49 @@ fn trigger_widget(
     // arc can't use stays between the two.
     let side_w = wide.then(|| (lo.cell_w - arc_block(arc_h) - 8.0).clamp(0.0, panel_w));
     let size = match side_w {
-        None    => egui::vec2(lo.trig_w, arc_h),
+        None => egui::vec2(lo.trig_w, arc_h),
         Some(_) => egui::vec2(lo.cell_w, arc_h.max(fx_h + 12.0)),
     };
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let (cx, cy, arc_rect, fx_rect) = match side_w {
-        None => (rect.center().x - rect.width() * 0.06, rect.center().y, rect, None),
+        None => (
+            rect.center().x - rect.width() * 0.06,
+            rect.center().y,
+            rect,
+            None,
+        ),
         Some(w) => {
-            let fx = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 6.0), egui::vec2(w, rect.height() - 12.0));
+            let fx = egui::Rect::from_min_size(
+                rect.min + egui::vec2(8.0, 6.0),
+                egui::vec2(w, rect.height() - 12.0),
+            );
             let arc = egui::Rect::from_min_max(egui::pos2(fx.right() + 4.0, rect.top()), rect.max);
-            (rect.right() - right_margin - r_out, rect.center().y, arc, Some(fx))
+            (
+                rect.right() - right_margin - r_out,
+                rect.center().y,
+                arc,
+                Some(fx),
+            )
         }
     };
     // Only the arc's part of the box drags the pins, so clicks among the effect
     // controls never move them.
-    let resp = ui.interact(arc_rect, ui.id().with(("trig_arc", label)), Sense::click_and_drag());
+    let resp = ui.interact(
+        arc_rect,
+        ui.id().with(("trig_arc", label)),
+        Sense::click_and_drag(),
+    );
     let painter = ui.painter();
     painter.rect_filled(rect, 4.0, crate::settings::tinted_gray(15));
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
-        egui::epaint::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(50)),
+        egui::epaint::StrokeKind::Inside,
+    );
 
     let start = -std::f32::consts::FRAC_PI_2;
-    let end   =  std::f32::consts::FRAC_PI_2;
+    let end = std::f32::consts::FRAC_PI_2;
     let c = egui::pos2(cx, cy);
     let angle = |t: f32| start + (end - start) * arc_place(t);
 
@@ -5977,17 +7978,44 @@ fn trigger_widget(
     // The track, discarded travel tinted red, each point's band faint in its
     // colour, then the live fill over it.
     arc_stroke(painter, c, r, angle(0.0), angle(mn), w, TRACK_DISCARDED);
-    arc_stroke(painter, c, r, angle(mn), angle(mx), w, crate::settings::tinted_gray(44));
+    arc_stroke(
+        painter,
+        c,
+        r,
+        angle(mn),
+        angle(mx),
+        w,
+        crate::settings::tinted_gray(44),
+    );
     arc_stroke(painter, c, r, angle(mx), angle(1.0), w, TRACK_DISCARDED);
     let band = |point: f32, color: Color32| {
-        let (lo, hi) = automap::trigger_band(point, automap::trigger_band_width(hysteresis, (mn, mx)));
-        arc_stroke(painter, c, r, angle(to_raw(lo)), angle(to_raw(hi)), w, color.gamma_multiply(0.22));
+        let (lo, hi) =
+            automap::trigger_band(point, automap::trigger_band_width(hysteresis, (mn, mx)));
+        arc_stroke(
+            painter,
+            c,
+            r,
+            angle(to_raw(lo)),
+            angle(to_raw(hi)),
+            w,
+            color.gamma_multiply(0.22),
+        );
     };
     band(threshold, DIGITAL_LABEL_COLOR);
     if let Some(p) = haptic_point {
         band(p, HAPTICS_LABEL_COLOR);
     }
-    trigger_fill(painter, c, r, w, raw.clamp(0.0, 1.0), (mn, mx), digital, haptic, angle);
+    trigger_fill(
+        painter,
+        c,
+        r,
+        w,
+        raw.clamp(0.0, 1.0),
+        (mn, mx),
+        digital,
+        haptic,
+        angle,
+    );
 
     // Where the scale turns: half the arc is the first tenth of travel. The
     // mark's number sits on a line to the track, between it and the silhouette;
@@ -5995,10 +8023,21 @@ fn trigger_widget(
     let mid = angle(ARC_MIDPOINT_TRAVEL);
     let inner = r - w * 0.5;
     let font = crate::settings::ui_font((r_in * 0.22).clamp(10.0, 12.0));
-    let galley = painter.layout_no_wrap(format!("{:.0}%", ARC_MIDPOINT_TRAVEL * 100.0), font, crate::settings::tinted_gray(140));
+    let galley = painter.layout_no_wrap(
+        format!("{:.0}%", ARC_MIDPOINT_TRAVEL * 100.0),
+        font,
+        crate::settings::tinted_gray(140),
+    );
     let at = polar(c, inner - 4.0, mid) - galley.size();
-    let from = if at.x >= sil.right() { at.x } else { inner + cx - 8.0 };
-    painter.line_segment([egui::pos2(from, cy), polar(c, inner, mid)], Stroke::new(1.0_f32, crate::settings::tinted_gray(110)));
+    let from = if at.x >= sil.right() {
+        at.x
+    } else {
+        inner + cx - 8.0
+    };
+    painter.line_segment(
+        [egui::pos2(from, cy), polar(c, inner, mid)],
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(110)),
+    );
     if at.x >= sil.right() {
         painter.galley(at, galley, crate::settings::tinted_gray(140));
     }
@@ -6006,7 +8045,8 @@ fn trigger_widget(
     let flag_min = trigger_flag(painter, c, r, w, angle(mn), -1.0);
     let flag_max = trigger_flag(painter, c, r, w, angle(mx), 1.0);
     let digital_head = trigger_pin(painter, c, r, w, angle(digital), 5.0, DIGITAL_LABEL_COLOR);
-    let haptic_head = haptic.map(|h| trigger_pin(painter, c, r, w, angle(h), 13.0, HAPTICS_LABEL_COLOR));
+    let haptic_head =
+        haptic.map(|h| trigger_pin(painter, c, r, w, angle(h), 13.0, HAPTICS_LABEL_COLOR));
 
     let mut out = TriggerWidgetEdit::default();
 
@@ -6015,7 +8055,15 @@ fn trigger_widget(
         // the centre counts as the nearer end.
         let pointer = resp.interact_pointer_pos().unwrap_or(c);
         let (dx, dy) = (pointer.x - cx, pointer.y - cy);
-        let a = if dx < 0.0 { if dy < 0.0 { start } else { end } } else { dy.atan2(dx).clamp(start, end) };
+        let a = if dx < 0.0 {
+            if dy < 0.0 {
+                start
+            } else {
+                end
+            }
+        } else {
+            dy.atan2(dx).clamp(start, end)
+        };
         let place = ((a - start) / (end - start)).clamp(0.0, 1.0);
         let t = arc_travel(place);
         // Sticky: the handle taken when the press began stays taken.
@@ -6025,16 +8073,22 @@ fn trigger_widget(
         let snap_key = egui::Id::new(("trig_drag_snap", label, resp.id));
         let click_point = click.map(|c| (threshold + c.offset).clamp(0.0, 1.0));
         if resp.drag_started() || resp.clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(snap_key, (mn, mx, threshold, click_point)));
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(snap_key, (mn, mx, threshold, click_point)));
         }
         let target_now = if resp.drag_started() || resp.clicked() {
             // 0 digital point, 1 range start, 2 range end, 3 click — in this order
             // of preference where two are as near.
-            let mut handles = vec![(0u8, digital_head, digital), (1, flag_min, mn), (2, flag_max, mx)];
+            let mut handles = vec![
+                (0u8, digital_head, digital),
+                (1, flag_min, mn),
+                (2, flag_max, mx),
+            ];
             if let (Some(head), Some(h)) = (haptic_head, haptic) {
                 handles.push((3, head, h));
             }
-            let under = handles.iter()
+            let under = handles
+                .iter()
                 .filter(|h| h.1.distance(pointer) <= 10.0)
                 .min_by(|x, y| x.1.distance(pointer).total_cmp(&y.1.distance(pointer)));
             let along = |h: &(u8, Pos2, f32)| (arc_place(h.2) - place).abs();
@@ -6049,7 +8103,9 @@ fn trigger_widget(
         // A range flag leaves the points where they sit on the pad, as far as it
         // can (`keep_trigger_point`), instead of squeezing them along.
         let move_range = |to: (f32, f32), out: &mut TriggerWidgetEdit| {
-            let snap = ui.ctx().data(|d| d.get_temp::<(f32, f32, f32, Option<f32>)>(snap_key));
+            let snap = ui
+                .ctx()
+                .data(|d| d.get_temp::<(f32, f32, f32, Option<f32>)>(snap_key));
             if let Some((mn0, mx0, t0, click0)) = snap {
                 out.threshold = Some(keep_trigger_point(t0, (mn0, mx0), to));
                 out.click = click0.map(|c| keep_trigger_point(c, (mn0, mx0), to));
@@ -6069,7 +8125,9 @@ fn trigger_widget(
             }
             // Within a few pixels of the yellow pin it lands exactly on it, so
             // "the same spot" is the same point, not one a pixel's travel off.
-            3 if ((a - angle(digital)).abs() * r) < 5.0 => out.click = Some(threshold.clamp(0.0, 1.0)),
+            3 if ((a - angle(digital)).abs() * r) < 5.0 => {
+                out.click = Some(threshold.clamp(0.0, 1.0))
+            }
             3 => out.click = Some(((t - mn) / span).clamp(0.0, 1.0)),
             _ => {}
         }
@@ -6093,12 +8151,22 @@ const FLAG_COLOR: Color32 = Color32::from_rgb(230, 140, 40);
 
 /// A stretch of arc from angle `a0` to `a1`, `w` thick, as one stroked line so it
 /// joins and edges cleanly however thick it is.
-fn arc_stroke(painter: &egui::Painter, center: Pos2, radius: f32, a0: f32, a1: f32, w: f32, color: Color32) {
+fn arc_stroke(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    a0: f32,
+    a1: f32,
+    w: f32,
+    color: Color32,
+) {
     if a1 <= a0 {
         return;
     }
     let n = ((a1 - a0) / 0.03).ceil().max(1.0) as usize;
-    let points = (0..=n).map(|i| polar(center, radius, a0 + (a1 - a0) * i as f32 / n as f32)).collect();
+    let points = (0..=n)
+        .map(|i| polar(center, radius, a0 + (a1 - a0) * i as f32 / n as f32))
+        .collect();
     painter.add(egui::Shape::line(points, Stroke::new(w, color)));
 }
 
@@ -6132,8 +8200,24 @@ fn trigger_fill(
         }
         match (mid > digital, haptic.is_some_and(|h| mid > h)) {
             (true, true) => {
-                arc_stroke(painter, center, r - w * 0.25, a0, a1, w * 0.5, DIGITAL_LABEL_COLOR);
-                arc_stroke(painter, center, r + w * 0.25, a0, a1, w * 0.5, HAPTICS_LABEL_COLOR);
+                arc_stroke(
+                    painter,
+                    center,
+                    r - w * 0.25,
+                    a0,
+                    a1,
+                    w * 0.5,
+                    DIGITAL_LABEL_COLOR,
+                );
+                arc_stroke(
+                    painter,
+                    center,
+                    r + w * 0.25,
+                    a0,
+                    a1,
+                    w * 0.5,
+                    HAPTICS_LABEL_COLOR,
+                );
             }
             (true, false) => lane(DIGITAL_LABEL_COLOR),
             (false, true) => lane(HAPTICS_LABEL_COLOR),
@@ -6163,23 +8247,49 @@ const ARC_SKEW: f32 = 80.0;
 /// pennant pointing along the travel (`toward` +1) or back (−1), to the side
 /// that is thrown away. Inside, clear of the pins. Returns the pennant's
 /// centre, where it's grabbed.
-fn trigger_flag(painter: &egui::Painter, center: Pos2, r: f32, w: f32, a: f32, toward: f32) -> Pos2 {
+fn trigger_flag(
+    painter: &egui::Painter,
+    center: Pos2,
+    r: f32,
+    w: f32,
+    a: f32,
+    toward: f32,
+) -> Pos2 {
     let foot = polar(center, r + w * 0.5 + 1.0, a);
     let tip = polar(center, r - w * 0.5 - 11.0, a);
     painter.line_segment([foot, tip], Stroke::new(2.0_f32, FLAG_COLOR));
     let low = polar(center, r - w * 0.5 - 4.0, a);
     let along = egui::vec2(-a.sin(), a.cos()) * toward * 9.0;
-    painter.add(egui::Shape::convex_polygon(vec![tip, tip + along, low + along, low], FLAG_COLOR, Stroke::NONE));
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, tip + along, low + along, low],
+        FLAG_COLOR,
+        Stroke::NONE,
+    ));
     egui::pos2((tip.x + low.x) * 0.5, (tip.y + low.y) * 0.5) + along * 0.5
 }
 
 /// A pin at angle `a`: a line of its colour across the track and out to its
 /// head, `reach` past the track's edge. Returns the head.
-fn trigger_pin(painter: &egui::Painter, center: Pos2, r: f32, w: f32, a: f32, reach: f32, color: Color32) -> Pos2 {
+fn trigger_pin(
+    painter: &egui::Painter,
+    center: Pos2,
+    r: f32,
+    w: f32,
+    a: f32,
+    reach: f32,
+    color: Color32,
+) -> Pos2 {
     let head = polar(center, r + w * 0.5 + reach, a);
-    painter.line_segment([polar(center, r - w * 0.5, a), head], Stroke::new(2.0_f32, color));
+    painter.line_segment(
+        [polar(center, r - w * 0.5, a), head],
+        Stroke::new(2.0_f32, color),
+    );
     painter.circle_filled(head, 4.5, color);
-    painter.circle_stroke(head, 4.5, Stroke::new(1.0_f32, crate::settings::tinted_gray(30)));
+    painter.circle_stroke(
+        head,
+        4.5,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(30)),
+    );
     head
 }
 
@@ -6190,7 +8300,11 @@ fn load_atrig_texture(ui: &egui::Ui, h_px: u32) -> Option<egui::TextureHandle> {
     }
     let text = std::str::from_utf8(ATRIG_SVG).ok()?;
     let img = crate::canvas::viewer::rasterize_svg_recolored(
-        text, h_px, h_px, "override", Color32::TRANSPARENT,
+        text,
+        h_px,
+        h_px,
+        "override",
+        Color32::TRANSPARENT,
     )?;
     let handle = ui.ctx().load_texture(
         format!("cal_atrig_{}", h_px),
@@ -6206,7 +8320,10 @@ mod unit_fmt_tests {
     use super::*;
 
     fn params(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
     }
 
     // The trackpads' click feedback and tracking keep to their width, shared or
@@ -6214,36 +8331,66 @@ mod unit_fmt_tests {
     // gives them.
     #[test]
     fn trackpad_rows_keep_to_their_columns() {
-        for (cell_w, split) in [180.0_f32, 260.0, 380.0].into_iter().flat_map(|w| [(w, true), (w, false)]) {
+        for (cell_w, split) in [180.0_f32, 260.0, 380.0]
+            .into_iter()
+            .flat_map(|w| [(w, true), (w, false)])
+        {
             let ctx = egui::Context::default();
             let mut canvas = Canvas::default();
-            let node = canvas.snarl.insert_node(egui::pos2(0.0, 0.0), crate::canvas::NodeData {
-                module_id: "device.source".into(), display_name: "SC".into(), category: "".into(),
-                inputs: vec![], outputs: vec![],
-                params: params(&[("pad_click_split", Value::Bool(split)), ("pad_click_tone", Value::Bool(true))]),
-                subpatch: None, extra: Default::default(),
-            });
+            let node = canvas.snarl.insert_node(
+                egui::pos2(0.0, 0.0),
+                crate::canvas::NodeData {
+                    module_id: "device.source".into(),
+                    display_name: "SC".into(),
+                    category: "".into(),
+                    inputs: vec![],
+                    outputs: vec![],
+                    params: params(&[
+                        ("pad_click_split", Value::Bool(split)),
+                        ("pad_click_tone", Value::Bool(true)),
+                    ]),
+                    subpatch: None,
+                    extra: Default::default(),
+                },
+            );
             let lo = Layout {
-                left_w: 300.0, right_w: cell_w * 2.0 + 12.0, scope_gap: 12.0, cell_w, cell_h: cell_w,
-                gyro_h: 100.0, trig_w: cell_w * 0.72, trig_h: cell_w * 0.72,
+                left_w: 300.0,
+                right_w: cell_w * 2.0 + 12.0,
+                scope_gap: 12.0,
+                cell_w,
+                cell_h: cell_w,
+                gyro_h: 100.0,
+                trig_w: cell_w * 0.72,
+                trig_h: cell_w * 0.72,
             };
             let mut width = 0.0;
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
             for _ in 0..2 {
-                let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
                 let _ = ctx.run(raw, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.vertical(|ui| {
                             ui.set_width(lo.right_w);
-                            width = ui.scope(|ui| {
-                                pad_click_rows(ui, &mut canvas, node, lo);
-                                tracking_row(ui, &mut canvas, node, lo.right_w);
-                            }).response.rect.width();
+                            width = ui
+                                .scope(|ui| {
+                                    pad_click_rows(ui, &mut canvas, node, lo);
+                                    tracking_row(ui, &mut canvas, node, lo.right_w);
+                                })
+                                .response
+                                .rect
+                                .width();
                         });
                     });
                 });
             }
-            assert!(width <= lo.right_w + 0.5, "cell {cell_w}, split {split}: {width} across {}", lo.right_w);
+            assert!(
+                width <= lo.right_w + 0.5,
+                "cell {cell_w}, split {split}: {width} across {}",
+                lo.right_w
+            );
         }
     }
 
@@ -6252,7 +8399,11 @@ mod unit_fmt_tests {
     #[test]
     fn every_trackpad_click_setting_is_saved() {
         let side = automap::PAD_CLICK_SIDE_PARAMS.iter().flatten();
-        for key in automap::PAD_CLICK_PARAMS.iter().chain(side).chain(["pad_click_split"].iter()) {
+        for key in automap::PAD_CLICK_PARAMS
+            .iter()
+            .chain(side)
+            .chain(["pad_click_split"].iter())
+        {
             assert!(CAL_FILE_KEYS.contains(key), "{key}");
         }
         for (key, _) in automap::TRACKPAD_TRACKING {
@@ -6278,7 +8429,10 @@ mod unit_fmt_tests {
         edges[corner] = 1.0;
         let short = derive_tpad_profile(&edges);
         assert!(short[corner] > 1.15, "{}", short[corner]);
-        assert!((short[0] - full[0]).abs() < 1e-6, "the other directions keep theirs");
+        assert!(
+            (short[0] - full[0]).abs() < 1e-6,
+            "the other directions keep theirs"
+        );
         // Too near the middle to say where the edge is: no trace.
         let mut none = [0.0; STICK_BUCKETS];
         push_tpad_edge(&mut none, 0.2, 0.1);
@@ -6290,20 +8444,42 @@ mod unit_fmt_tests {
     #[test]
     fn a_pad_picked_again_gets_its_tabs_calibration_back() {
         let mut memory = crate::canvas::DeviceMemory::default();
-        let mine = params(&[("ltrig_digital_threshold", Value::from(0.3)), ("device_id", Value::from("x"))]);
+        let mine = params(&[
+            ("ltrig_digital_threshold", Value::from(0.3)),
+            ("device_id", Value::from("x")),
+        ]);
         let other = params(&[("ltrig_digital_threshold", Value::from(0.6))]);
-        memory.by_id.insert("sdl:generic:a".into(), calibration_of(&mine));
-        memory.by_type.insert("steam_controller".into(), calibration_of(&other));
-        assert!(!memory.by_id["sdl:generic:a"].contains_key("device_id"), "not a calibration key");
+        memory
+            .by_id
+            .insert("sdl:generic:a".into(), calibration_of(&mine));
+        memory
+            .by_type
+            .insert("steam_controller".into(), calibration_of(&other));
+        assert!(
+            !memory.by_id["sdl:generic:a"].contains_key("device_id"),
+            "not a calibration key"
+        );
 
         let mut fresh = params(&[("deadzone", Value::from(0.1))]);
         start_calibration(&mut fresh, &memory, "sdl:generic:a", "steam_controller");
-        assert_eq!(fresh["ltrig_digital_threshold"], Value::from(0.3), "its own, by id");
-        assert_eq!(fresh["deadzone"], Value::from(0.1), "what the memory doesn't have stays");
+        assert_eq!(
+            fresh["ltrig_digital_threshold"],
+            Value::from(0.3),
+            "its own, by id"
+        );
+        assert_eq!(
+            fresh["deadzone"],
+            Value::from(0.1),
+            "what the memory doesn't have stays"
+        );
 
         let mut cabled = HashMap::new();
         start_calibration(&mut cabled, &memory, "sdl:generic:b", "steam_controller");
-        assert_eq!(cabled["ltrig_digital_threshold"], Value::from(0.6), "its type's, by another id");
+        assert_eq!(
+            cabled["ltrig_digital_threshold"],
+            Value::from(0.6),
+            "its type's, by another id"
+        );
     }
 
     // A default keeps the preferences and leaves what was measured off the pad.
@@ -6321,7 +8497,10 @@ mod unit_fmt_tests {
         for measured in ["gyro_offset", "lstick_center", "ltrig_min"] {
             assert!(!d.contains_key(measured), "{measured}");
         }
-        assert!(CAL_MEASURED_KEYS.iter().all(|k| CAL_FILE_KEYS.contains(k)), "only calibration keys");
+        assert!(
+            CAL_MEASURED_KEYS.iter().all(|k| CAL_FILE_KEYS.contains(k)),
+            "only calibration keys"
+        );
     }
 
     /// A range end takes the points nearer it along, keeping their raw
@@ -6349,12 +8528,12 @@ mod unit_fmt_tests {
     #[test]
     fn keeps_three_or_four_significant_figures_at_every_scale() {
         for (norm, want) in [
-            (1.0_f32,     "2000 °/s"),   // full scale
-            (0.1,          "200 °/s"),
-            (0.01,         "20.0 °/s"),
-            (0.0028,       "5.60 °/s"),  // the spike from the bug report
-            (0.0003,       "0.600 °/s"), // a quiet pad's noise floor
-            (0.00002,      "0.0400 °/s"),
+            (1.0_f32, "2000 °/s"), // full scale
+            (0.1, "200 °/s"),
+            (0.01, "20.0 °/s"),
+            (0.0028, "5.60 °/s"),  // the spike from the bug report
+            (0.0003, "0.600 °/s"), // a quiet pad's noise floor
+            (0.00002, "0.0400 °/s"),
         ] {
             assert_eq!(fmt_dps(norm), want, "fmt_dps({norm})");
         }
@@ -6397,12 +8576,24 @@ mod unit_fmt_tests {
 
     fn calibrated_params() -> HashMap<String, Value> {
         HashMap::from([
-            ("device_id".to_string(), serde_json::json!("jc2:right:aa:bb")),
+            (
+                "device_id".to_string(),
+                serde_json::json!("jc2:right:aa:bb"),
+            ),
             ("output_pin_ids".to_string(), serde_json::json!(["gyro_x"])),
-            ("gyro_offset".to_string(), serde_json::json!([0.1, 0.2, 0.3])),
+            (
+                "gyro_offset".to_string(),
+                serde_json::json!([0.1, 0.2, 0.3]),
+            ),
             ("deadzone".to_string(), serde_json::json!(0.07)),
-            ("click_gate_buttons".to_string(), serde_json::json!({"btn_rb": 28.0})),
-            ("rtrig_effect_mode".to_string(), serde_json::json!("RESISTANCE")),
+            (
+                "click_gate_buttons".to_string(),
+                serde_json::json!({"btn_rb": 28.0}),
+            ),
+            (
+                "rtrig_effect_mode".to_string(),
+                serde_json::json!("RESISTANCE"),
+            ),
         ])
     }
 
@@ -6419,12 +8610,16 @@ mod unit_fmt_tests {
 
     #[test]
     fn a_saved_file_makes_another_node_the_same() {
-        let text = serde_json::to_string(&cal_file_contents(&calibrated_params(), "M12-S")).unwrap();
+        let text =
+            serde_json::to_string(&cal_file_contents(&calibrated_params(), "M12-S")).unwrap();
         let file = cal_file_parse(&text).unwrap();
         // The same pad, connected another way: another id, and its own settings.
         let mut other = HashMap::from([
             ("device_id".to_string(), serde_json::json!("sdl:dongle:1")),
-            ("gyro_offset".to_string(), serde_json::json!([9.0, 9.0, 9.0])),
+            (
+                "gyro_offset".to_string(),
+                serde_json::json!([9.0, 9.0, 9.0]),
+            ),
             ("sticks_calibrated".to_string(), serde_json::json!(true)),
             ("spike_suppress".to_string(), serde_json::json!(true)),
         ]);
@@ -6437,9 +8632,12 @@ mod unit_fmt_tests {
 
     #[test]
     fn a_file_cant_set_anything_else_on_the_node() {
-        let file = cal_file_parse(r#"{"flexinput_calibration": 1, "settings": {
+        let file = cal_file_parse(
+            r#"{"flexinput_calibration": 1, "settings": {
             "device_id": "someone_elses", "module_id": "x", "gyro_offset": null
-        }}"#).unwrap();
+        }}"#,
+        )
+        .unwrap();
         let mut params = calibrated_params();
         cal_file_apply(&mut params, &file);
         assert_eq!(params["device_id"], "jc2:right:aa:bb");
@@ -6450,9 +8648,15 @@ mod unit_fmt_tests {
     #[test]
     fn only_a_calibration_file_loads() {
         assert!(cal_file_parse("not json").is_err());
-        assert!(cal_file_parse(r#"{"points": [], "biases": []}"#).is_err(), "a curve");
+        assert!(
+            cal_file_parse(r#"{"points": [], "biases": []}"#).is_err(),
+            "a curve"
+        );
         assert!(cal_file_parse(r#"[1, 2]"#).is_err());
-        assert!(cal_file_parse(r#"{"flexinput_calibration": 2, "settings": {}}"#).is_err(), "from a newer version");
+        assert!(
+            cal_file_parse(r#"{"flexinput_calibration": 2, "settings": {}}"#).is_err(),
+            "from a newer version"
+        );
         assert!(cal_file_parse(r#"{"flexinput_calibration": 1}"#).is_ok());
     }
 
@@ -6460,12 +8664,18 @@ mod unit_fmt_tests {
     fn every_setting_the_window_writes_is_in_a_file() {
         // Only what can't be told from the signal stays out: which view is showing.
         let view_only = ["dz_view_after"];
-        let source = include_str!("calibration.rs").split("#[cfg(test)]").next().unwrap();
+        let source = include_str!("calibration.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         let needle = concat!("params.ins", "ert(\"");
         let mut seen = 0;
         for part in source.split(needle).skip(1) {
             let key = part.split('"').next().unwrap();
-            assert!(CAL_FILE_KEYS.contains(&key) || view_only.contains(&key), "{key} is not saved");
+            assert!(
+                CAL_FILE_KEYS.contains(&key) || view_only.contains(&key),
+                "{key} is not saved"
+            );
             seen += 1;
         }
         assert!(seen > 30, "{seen}");
@@ -6484,54 +8694,108 @@ mod unit_fmt_tests {
         let mut canvas = Canvas::default();
         let mut params = calibrated_params();
         params.insert("sticks_calibrated".into(), Value::Bool(true));
-        let node = canvas.snarl.insert_node(egui::pos2(0.0, 0.0), crate::canvas::NodeData {
-            module_id: "device.source".into(), display_name: "M12-S".into(), category: "".into(),
-            inputs: vec![], outputs: vec![], params, subpatch: None, extra: Default::default(),
-        });
-        let mut st = WindowState { scope_win_ms: 5000.0, ..Default::default() };
+        let node = canvas.snarl.insert_node(
+            egui::pos2(0.0, 0.0),
+            crate::canvas::NodeData {
+                module_id: "device.source".into(),
+                display_name: "M12-S".into(),
+                category: "".into(),
+                inputs: vec![],
+                outputs: vec![],
+                params,
+                subpatch: None,
+                extra: Default::default(),
+            },
+        );
+        let mut st = WindowState {
+            scope_win_ms: 5000.0,
+            ..Default::default()
+        };
         st.stick.sampling = true;
         ctx.data_mut(|d| {
             d.insert_temp(state_id(node), st);
-            d.insert_temp(click_window_id(node), Arc::new(Mutex::new(ClickJoltWindow {
-                analyzer: JoltAnalyzer::new(0),
-                scope: ClickScope::new(Vec::new()),
-                pins: Vec::new(),
-                ticked_by_hand: HashSet::new(),
-                timed_by_hand: HashSet::new(),
-                auto: HashSet::new(),
-            })));
+            d.insert_temp(
+                click_window_id(node),
+                Arc::new(Mutex::new(ClickJoltWindow {
+                    analyzer: JoltAnalyzer::new(0),
+                    scope: ClickScope::new(Vec::new()),
+                    pins: Vec::new(),
+                    ticked_by_hand: HashSet::new(),
+                    timed_by_hand: HashSet::new(),
+                    auto: HashSet::new(),
+                })),
+            );
         });
-        let settings = serde_json::Map::from_iter([("gyro_offset".to_string(), serde_json::json!([1.0, 2.0, 3.0]))]);
-        let file = CalFile { device: "Another pad".into(), settings };
+        let settings = serde_json::Map::from_iter([(
+            "gyro_offset".to_string(),
+            serde_json::json!([1.0, 2.0, 3.0]),
+        )]);
+        let file = CalFile {
+            device: "Another pad".into(),
+            settings,
+        };
         cal_file_send(&ctx, node, CalFileEvent::Loaded("a.fxcal".into(), file));
 
         cal_file_receive(&ctx, &mut canvas, node, "jc2:right:aa:bb", "M12-S");
 
         let n = canvas.snarl.get_node(node).unwrap();
         assert_eq!(n.params["gyro_offset"], serde_json::json!([1.0, 2.0, 3.0]));
-        assert!(!n.params.contains_key("sticks_calibrated"), "not in the file: back to its default");
+        assert!(
+            !n.params.contains_key("sticks_calibrated"),
+            "not in the file: back to its default"
+        );
         assert_eq!(n.params["device_id"], "jc2:right:aa:bb");
-        let st = ctx.data(|d| d.get_temp::<WindowState>(state_id(node))).unwrap();
+        let st = ctx
+            .data(|d| d.get_temp::<WindowState>(state_id(node)))
+            .unwrap();
         assert!(!st.stick.sampling, "a capture can't finish on top of it");
         assert_eq!(st.scope_win_ms, 5000.0, "the view stays as it was");
-        assert!(ctx.data(|d| d.get_temp::<Arc<Mutex<ClickJoltWindow>>>(click_window_id(node))).is_none());
-        let status = ctx.data(|d| d.get_temp::<CalFileStatus>(cal_file_status_id(node))).unwrap();
+        assert!(ctx
+            .data(|d| d.get_temp::<Arc<Mutex<ClickJoltWindow>>>(click_window_id(node)))
+            .is_none());
+        let status = ctx
+            .data(|d| d.get_temp::<CalFileStatus>(cal_file_status_id(node)))
+            .unwrap();
         assert!(!status.failed);
-        assert!(status.text.contains("a.fxcal") && status.text.contains("Another pad"), "{}", status.text);
+        assert!(
+            status.text.contains("a.fxcal") && status.text.contains("Another pad"),
+            "{}",
+            status.text
+        );
     }
 
     #[test]
     fn a_failed_load_changes_nothing() {
         let ctx = egui::Context::default();
         let mut canvas = Canvas::default();
-        let node = canvas.snarl.insert_node(egui::pos2(0.0, 0.0), crate::canvas::NodeData {
-            module_id: "device.source".into(), display_name: "M12-S".into(), category: "".into(),
-            inputs: vec![], outputs: vec![], params: calibrated_params(), subpatch: None, extra: Default::default(),
-        });
-        cal_file_send(&ctx, node, CalFileEvent::Failed("Couldn't load x: nope.".into()));
+        let node = canvas.snarl.insert_node(
+            egui::pos2(0.0, 0.0),
+            crate::canvas::NodeData {
+                module_id: "device.source".into(),
+                display_name: "M12-S".into(),
+                category: "".into(),
+                inputs: vec![],
+                outputs: vec![],
+                params: calibrated_params(),
+                subpatch: None,
+                extra: Default::default(),
+            },
+        );
+        cal_file_send(
+            &ctx,
+            node,
+            CalFileEvent::Failed("Couldn't load x: nope.".into()),
+        );
         cal_file_receive(&ctx, &mut canvas, node, "jc2:right:aa:bb", "M12-S");
-        assert_eq!(canvas.snarl.get_node(node).unwrap().params, calibrated_params());
-        assert!(ctx.data(|d| d.get_temp::<CalFileStatus>(cal_file_status_id(node))).unwrap().failed);
+        assert_eq!(
+            canvas.snarl.get_node(node).unwrap().params,
+            calibrated_params()
+        );
+        assert!(
+            ctx.data(|d| d.get_temp::<CalFileStatus>(cal_file_status_id(node)))
+                .unwrap()
+                .failed
+        );
     }
 
     #[test]
@@ -6542,13 +8806,24 @@ mod unit_fmt_tests {
         let node = NodeId(1);
         let window_rect = std::cell::Cell::new(egui::Rect::NOTHING);
         let frame = |events: Vec<egui::Event>, time: f64| {
-            let raw = egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
             let mut got = (false, false, false);
             let _ = ctx.run(raw, |ctx| {
                 let f = egui::Frame::window(&ctx.style());
-                let w = egui::Window::new(title).id(egui::Id::new("w")).frame(f)
-                    .fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(500.0, 200.0))
-                    .show(ctx, |ui| { ui.set_min_width(500.0); ui.label("body"); })
+                let w = egui::Window::new(title)
+                    .id(egui::Id::new("w"))
+                    .frame(f)
+                    .fixed_pos(egui::pos2(20.0, 20.0))
+                    .fixed_size(egui::vec2(500.0, 200.0))
+                    .show(ctx, |ui| {
+                        ui.set_min_width(500.0);
+                        ui.label("body");
+                    })
                     .unwrap();
                 window_rect.set(w.response.rect);
                 let c = cal_file_buttons(ctx, &w.response, f.inner_margin, node);
@@ -6560,7 +8835,10 @@ mod unit_fmt_tests {
         frame(vec![], 0.1);
         // Just left of the close button, on Load, then well left of it, on Save.
         let click = |at: egui::Pos2, pressed| egui::Event::PointerButton {
-            pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
         };
         let top = window_rect.get().min;
         let width = window_rect.get().width();
@@ -6581,7 +8859,15 @@ mod unit_fmt_tests {
         };
         assert_eq!(click_at(load_at, 1.0), (false, true, false), "Load");
         assert_eq!(click_at(save_at, 2.0), (true, false, false), "Save");
-        assert_eq!(click_at(default_at, 3.0), (false, false, true), "Save as default");
-        assert_eq!(click_at(title_at, 4.0), (false, false, false), "the title itself");
+        assert_eq!(
+            click_at(default_at, 3.0),
+            (false, false, true),
+            "Save as default"
+        );
+        assert_eq!(
+            click_at(title_at, 4.0),
+            (false, false, false),
+            "the title itself"
+        );
     }
 }

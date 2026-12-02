@@ -1,21 +1,29 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use eframe::egui;
 use egui_snarl::{InPinId, NodeId, OutPinId, Snarl};
 use flexinput_core::{ModuleDescriptor, PinDescriptor, Signal, SignalType, SubPatchPin};
 use flexinput_devices::{init_backends, DeviceBackend, HidHideClient, MidiBackend, PhysicalDevice};
-use flexinput_engine::{Engine, NodeSnap, ProcessingGraph, ProcessingOutput, SinkBus, current_sample_rate, spawn_processing_thread};
+use flexinput_engine::{
+    current_sample_rate, spawn_processing_thread, Engine, NodeSnap, ProcessingGraph,
+    ProcessingOutput, SinkBus,
+};
 use flexinput_modules::all_modules;
 use flexinput_virtual::VirtualDevice;
 
 use crate::{
-    canvas::{Canvas, NodeData},
     canvas::node::{ExposedModule, UiSubPatch},
     canvas::ClipboardData,
-    guide_watcher::{spawn_chord_watcher, ChordWatchConfig, NavClaims, ShortcutSpec, ShortcutToggles},
-    panels::{physical_devices, virtual_devices::{SharedDevicePool, VirtualDevicePanel}},
+    canvas::{Canvas, NodeData},
+    guide_watcher::{
+        spawn_chord_watcher, ChordWatchConfig, NavClaims, ShortcutSpec, ShortcutToggles,
+    },
+    panels::{
+        physical_devices,
+        virtual_devices::{SharedDevicePool, VirtualDevicePanel},
+    },
     panic_hotkey::{load_panic_shortcut, save_panic_shortcut, spawn_panic_hotkey_listener},
     pin_hotkey::spawn_pin_hotkey_listener,
     settings::{self, AppSettings, PersistedTab, PersistedWorkspace, PinShortcut},
@@ -46,32 +54,43 @@ mod subpatch;
 mod threads;
 
 pub(crate) use chrome::*;
+pub(crate) use config_route::*;
 /// The pinned elements' field table, for a Style 2 pin to draw them from (`pin_style2`).
 pub(crate) use nav::{element_fields, field_hint};
-pub(crate) use config_route::*;
 // Re-exported at crate level by lib.rs, so it needs to stay `pub` here — the
 // glob above would otherwise narrow it to pub(crate).
 pub use chrome::render_app_icon;
 pub(crate) use devices_pool::*;
 use fonts::setup_fonts;
-use main_window::{paint_window_veil, window_facts, UiPassAcc, WindowFreeze, WindowStep, WAKE_PASSES};
 pub(crate) use graph::*;
+use main_window::{
+    paint_window_veil, window_facts, UiPassAcc, WindowFreeze, WindowStep, WAKE_PASSES,
+};
+pub(crate) use nav::draw_config_field_glow;
 pub(crate) use nav::draw_remap_card_glow;
-pub(crate) use nav::{draw_requested_card_glow, draw_requested_field_hud, nav_card_focus_rect, nav_field_focus_rect};
 #[cfg(test)]
 pub(crate) use nav::request_card_glow;
-pub(crate) use nav::draw_config_field_glow;
+pub(crate) use nav::{
+    draw_requested_card_glow, draw_requested_field_hud, nav_card_focus_rect, nav_field_focus_rect,
+};
 pub(crate) use subpatch::*;
 pub(crate) use threads::*;
 
 /// Build a `ShortcutSpec` from a target's saved combo/mode/gap, or `None` if
 /// the combo is unassigned/empty.
 fn shortcut_spec_from(
-    combo: &Option<Vec<String>>, mode: &str, gap_ms: f32,
+    combo: &Option<Vec<String>>,
+    mode: &str,
+    gap_ms: f32,
 ) -> Option<ShortcutSpec> {
-    combo.as_ref()
+    combo
+        .as_ref()
         .filter(|c| !c.is_empty())
-        .map(|c| ShortcutSpec { combo: c.clone(), mode: mode.to_string(), gap_ms })
+        .map(|c| ShortcutSpec {
+            combo: c.clone(),
+            mode: mode.to_string(),
+            gap_ms,
+        })
 }
 
 /// Resolve the shortcut chords for the background watcher. All five are always
@@ -80,16 +99,40 @@ fn shortcut_spec_from(
 /// unconditional).
 fn chord_watch_config_from(s: &AppSettings) -> ChordWatchConfig {
     ChordWatchConfig {
-        nav_only:   s.gamepad_chords_nav_only,
+        nav_only: s.gamepad_chords_nav_only,
         home_exclusive: s.gamepad_home_exclusive,
-        seethrough: shortcut_spec_from(&s.seethrough_chord, &s.seethrough_chord_mode, s.seethrough_chord_gap_ms),
-        panic:      shortcut_spec_from(&s.panic_chord, &s.panic_chord_mode, s.panic_chord_gap_ms),
-        overlay:    shortcut_spec_from(&s.overlay_chord, &s.overlay_chord_mode, s.overlay_chord_gap_ms),
-        pin:        shortcut_spec_from(&s.pin_chord, &s.pin_chord_mode, s.pin_chord_gap_ms),
-        config:     shortcut_spec_from(&s.config_overlay_chord, &s.config_overlay_chord_mode, s.config_overlay_chord_gap_ms),
-        phase:      shortcut_spec_from(&s.phase_overlay_chord, &s.phase_overlay_chord_mode, s.phase_overlay_chord_gap_ms),
-        tab_prev:   shortcut_spec_from(&s.tab_prev_chord, &s.tab_prev_chord_mode, s.tab_prev_chord_gap_ms),
-        tab_next:   shortcut_spec_from(&s.tab_next_chord, &s.tab_next_chord_mode, s.tab_next_chord_gap_ms),
+        seethrough: shortcut_spec_from(
+            &s.seethrough_chord,
+            &s.seethrough_chord_mode,
+            s.seethrough_chord_gap_ms,
+        ),
+        panic: shortcut_spec_from(&s.panic_chord, &s.panic_chord_mode, s.panic_chord_gap_ms),
+        overlay: shortcut_spec_from(
+            &s.overlay_chord,
+            &s.overlay_chord_mode,
+            s.overlay_chord_gap_ms,
+        ),
+        pin: shortcut_spec_from(&s.pin_chord, &s.pin_chord_mode, s.pin_chord_gap_ms),
+        config: shortcut_spec_from(
+            &s.config_overlay_chord,
+            &s.config_overlay_chord_mode,
+            s.config_overlay_chord_gap_ms,
+        ),
+        phase: shortcut_spec_from(
+            &s.phase_overlay_chord,
+            &s.phase_overlay_chord_mode,
+            s.phase_overlay_chord_gap_ms,
+        ),
+        tab_prev: shortcut_spec_from(
+            &s.tab_prev_chord,
+            &s.tab_prev_chord_mode,
+            s.tab_prev_chord_gap_ms,
+        ),
+        tab_next: shortcut_spec_from(
+            &s.tab_next_chord,
+            &s.tab_next_chord_mode,
+            s.tab_next_chord_gap_ms,
+        ),
         patch_chords: Vec::new(),
     }
 }
@@ -102,18 +145,31 @@ pub(crate) fn patch_leader_chords(canvas: &Canvas) -> Vec<Vec<String>> {
     const LEADERS: [&str; 2] = ["btn_guide", "btn_capture"];
     fn cards(mappings: Option<&serde_json::Value>, out: &mut Vec<Vec<String>>) {
         for card in mappings.and_then(|v| v.as_array()).into_iter().flatten() {
-            let mut chord: Vec<String> = card.get("in").and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            let mut chord: Vec<String> = card
+                .get("in")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
-            if chord.len() < 2 || !chord.iter().any(|p| LEADERS.contains(&p.as_str())) { continue; }
+            if chord.len() < 2 || !chord.iter().any(|p| LEADERS.contains(&p.as_str())) {
+                continue;
+            }
             chord.sort();
             chord.dedup();
-            if !out.contains(&chord) { out.push(chord); }
+            if !out.contains(&chord) {
+                out.push(chord);
+            }
         }
     }
     fn walk(snarl: &Snarl<NodeData>, out: &mut Vec<Vec<String>>) {
         for (_, n) in snarl.nodes_ids_data() {
-            if matches!(n.value.module_id.as_str(), "module.remapper" | "module.map_action") {
+            if matches!(
+                n.value.module_id.as_str(),
+                "module.remapper" | "module.map_action"
+            ) {
                 cards(n.value.params.get("mappings"), out);
             }
             if let Some(sp) = n.value.subpatch.as_ref() {
@@ -147,7 +203,6 @@ pub(crate) fn patch_leader_chords(canvas: &Canvas) -> Vec<Vec<String>> {
 /// that would otherwise call `request_repaint()` unconditionally.
 pub(crate) static REPAINT_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 
-
 /// Renderer-internal repaint request that honors `REPAINT_SUPPRESSED`.
 /// Replaces bare `ctx.request_repaint()` in widget code so the
 /// throttle / background-cap can actually take effect.
@@ -162,30 +217,33 @@ pub(crate) fn request_repaint_throttled(ctx: &egui::Context) {
 /// recognise.
 fn pretty_chord_name(sig: &str) -> String {
     match sig {
-        "btn_south"     => "South / A".to_string(),
-        "btn_east"      => "East / B".to_string(),
-        "btn_west"      => "West / X".to_string(),
-        "btn_north"     => "North / Y".to_string(),
-        "btn_lb"        => "LB / L1".to_string(),
-        "btn_rb"        => "RB / R1".to_string(),
-        "btn_lt_dig"    => "LT (digital)".to_string(),
-        "btn_rt_dig"    => "RT (digital)".to_string(),
-        "btn_ls"        => "L-Stick click".to_string(),
-        "btn_rs"        => "R-Stick click".to_string(),
-        "btn_start"     => "Start / Options".to_string(),
-        "btn_back"      => "Back / Share / Create".to_string(),
-        "btn_touchpad"  => "Touchpad click".to_string(),
-        "btn_mute"      => "Mute".to_string(),
-        other           => other.to_string(),
+        "btn_south" => "South / A".to_string(),
+        "btn_east" => "East / B".to_string(),
+        "btn_west" => "West / X".to_string(),
+        "btn_north" => "North / Y".to_string(),
+        "btn_lb" => "LB / L1".to_string(),
+        "btn_rb" => "RB / R1".to_string(),
+        "btn_lt_dig" => "LT (digital)".to_string(),
+        "btn_rt_dig" => "RT (digital)".to_string(),
+        "btn_ls" => "L-Stick click".to_string(),
+        "btn_rs" => "R-Stick click".to_string(),
+        "btn_start" => "Start / Options".to_string(),
+        "btn_back" => "Back / Share / Create".to_string(),
+        "btn_touchpad" => "Touchpad click".to_string(),
+        "btn_mute" => "Mute".to_string(),
+        other => other.to_string(),
     }
 }
 
 /// Human label for a gamepad button COMBO (`["btn_lb","btn_rb"]` → "LB / L1 +
 /// RB / R1"). Empty/None handled by callers.
 fn pretty_chord_combo(combo: &[String]) -> String {
-    combo.iter().map(|p| pretty_chord_name(p)).collect::<Vec<_>>().join(" + ")
+    combo
+        .iter()
+        .map(|p| pretty_chord_name(p))
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
-
 
 pub struct PatchTab {
     pub title: String,
@@ -259,22 +317,36 @@ impl EasyState {
         if let (Some(p), Some(primary)) = (legacy, crate::easy::subpatches::primary(snarl)) {
             loaded_preset.entry(primary.0).or_insert((p, 0));
         }
-        Self { loaded_preset, shown, ..Default::default() }
+        Self {
+            loaded_preset,
+            shown,
+            ..Default::default()
+        }
     }
 
     /// The preset link of sub-patch `id`.
-    pub(crate) fn link(&self, id: Option<egui_snarl::NodeId>) -> Option<&(std::path::PathBuf, u64)> {
+    pub(crate) fn link(
+        &self,
+        id: Option<egui_snarl::NodeId>,
+    ) -> Option<&(std::path::PathBuf, u64)> {
         self.loaded_preset.get(&id?.0)
     }
 
     /// Every sub-patch's preset path, to save.
     pub(crate) fn saved_links(&self) -> std::collections::BTreeMap<usize, std::path::PathBuf> {
-        self.loaded_preset.iter().map(|(id, (p, _))| (*id, p.clone())).collect()
+        self.loaded_preset
+            .iter()
+            .map(|(id, (p, _))| (*id, p.clone()))
+            .collect()
     }
 
     /// The primary's preset path, for the field older builds read.
-    pub(crate) fn primary_link(&self, snarl: &egui_snarl::Snarl<NodeData>) -> Option<std::path::PathBuf> {
-        self.link(crate::easy::subpatches::primary(snarl)).map(|(p, _)| p.clone())
+    pub(crate) fn primary_link(
+        &self,
+        snarl: &egui_snarl::Snarl<NodeData>,
+    ) -> Option<std::path::PathBuf> {
+        self.link(crate::easy::subpatches::primary(snarl))
+            .map(|(p, _)| p.clone())
     }
 }
 
@@ -284,7 +356,11 @@ impl PatchTab {
         let mut canvas = Canvas::new();
         canvas.set_view_salt(view_salt);
         Self {
-            title: if n == 1 { "Untitled".to_string() } else { format!("Untitled {}", n) },
+            title: if n == 1 {
+                "Untitled".to_string()
+            } else {
+                format!("Untitled {}", n)
+            },
             file_path: None,
             bound_exes: vec![],
             canvas,
@@ -298,7 +374,6 @@ impl PatchTab {
         }
     }
 }
-
 
 /// Predicate: does this canvas look like an Easy-mode-compatible
 /// patch? Used by File→Load Patch to auto-flip to Easy mode when a
@@ -317,20 +392,31 @@ fn is_easy_compatible_canvas(canvas: &crate::canvas::Canvas) -> bool {
     for (_, n) in canvas.snarl.nodes_ids_data() {
         match n.value.module_id.as_str() {
             "subpatch" => {
-                if subpatch_node.is_some() { return false; } // more than one
+                if subpatch_node.is_some() {
+                    return false;
+                } // more than one
                 subpatch_node = Some(&n.value);
             }
             "device.source" | "device.sink" => {} // allowed
             _ => return false,                    // foreign node
         }
     }
-    let Some(node) = subpatch_node else { return false; };
-    let Some(sp) = node.subpatch.as_ref() else { return false; };
-    let has_in  = sp.pins_in.iter().any(|p| p.signal_type == SignalType::AutoMap);
-    let has_out = sp.pins_out.iter().any(|p| p.signal_type == SignalType::AutoMap);
+    let Some(node) = subpatch_node else {
+        return false;
+    };
+    let Some(sp) = node.subpatch.as_ref() else {
+        return false;
+    };
+    let has_in = sp
+        .pins_in
+        .iter()
+        .any(|p| p.signal_type == SignalType::AutoMap);
+    let has_out = sp
+        .pins_out
+        .iter()
+        .any(|p| p.signal_type == SignalType::AutoMap);
     has_in && has_out && !sp.items.is_empty()
 }
-
 
 // ── Sub-patch editor windows ──────────────────────────────────────────────────
 
@@ -357,7 +443,6 @@ struct SubPatchEditor {
     freeze: WindowFreeze,
 }
 
-
 pub struct FlexInputApp {
     engine: Engine,
     tabs: Vec<PatchTab>,
@@ -375,6 +460,11 @@ pub struct FlexInputApp {
     /// raw `last_signals` of a pad rather than a patch's: gamepad navigation, its cursor, the
     /// phase tuner.
     pad_cals: HashMap<String, flexinput_engine::eval::PadCalibration>,
+    /// Pad ids whose warm-up state has been handled since they connected —
+    /// measured, skipped, or with nothing to measure (no capture) — so each
+    /// gets one connect-time prompt, and a pad that reconnects gets a fresh
+    /// one (`warmup_overlay`).
+    warmup_handled: HashSet<String>,
     /// Per-frame snapshot of [`Self::sink_bus`] — what the engine actually
     /// routed to each `(device_id, sink pin)` on the last tick, direct wires and
     /// Auto-Map alike. The canvas reads it to tell a device inlet the bus drives
@@ -788,12 +878,12 @@ pub(crate) const PANIC_SHORTCUT_KEY: &str = "fxi_panic_shortcut";
 /// Stored as serializable strings so it can be persisted to disk.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PanicShortcut {
-    pub ctrl:  bool,
+    pub ctrl: bool,
     pub shift: bool,
-    pub alt:   bool,
-    pub win:   bool,
+    pub alt: bool,
+    pub win: bool,
     /// egui::Key as Debug string (e.g. "Escape", "F8"). None means "unassigned".
-    pub key:   Option<String>,
+    pub key: Option<String>,
 }
 
 impl Default for PanicShortcut {
@@ -801,7 +891,13 @@ impl Default for PanicShortcut {
         // Ctrl+Backtick — `Backtick` is the egui Debug name for the
         // tilde / backtick key (US layout), unlikely to collide with shell or
         // game bindings while still being easy to mash blind.
-        Self { ctrl: true, shift: false, alt: false, win: false, key: Some("Backtick".to_string()) }
+        Self {
+            ctrl: true,
+            shift: false,
+            alt: false,
+            win: false,
+            key: Some("Backtick".to_string()),
+        }
     }
 }
 
@@ -809,12 +905,23 @@ impl PanicShortcut {
     /// Human-readable label for the button face.
     pub fn label(&self) -> String {
         let mut parts: Vec<&str> = Vec::new();
-        if self.ctrl  { parts.push("Ctrl"); }
-        if self.shift { parts.push("Shift"); }
-        if self.alt   { parts.push("Alt"); }
-        if self.win   { parts.push("Win"); }
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        if self.win {
+            parts.push("Win");
+        }
         let key_raw = self.key.as_deref().unwrap_or("…");
-        let key = match key_raw { "Backtick" => "~", other => other };
+        let key = match key_raw {
+            "Backtick" => "~",
+            other => other,
+        };
         if parts.is_empty() {
             key.to_string()
         } else {
@@ -850,7 +957,7 @@ impl FlexInputApp {
         #[cfg(target_os = "linux")]
         crate::kwin::keep_overlays_above();
         let descriptors = all_modules().into_iter().map(|r| r.descriptor).collect();
-        let backends    = init_backends(flexinput_engine::raise_input_thread);
+        let backends = init_backends(flexinput_engine::raise_input_thread);
         let midi_backend = Arc::new(Mutex::new(Some(MidiBackend::new())));
         // Detect HidHide presence WITHOUT holding the control-device handle. A
         // persistently-held handle blocks the elevated helper from opening
@@ -871,27 +978,31 @@ impl FlexInputApp {
         // here — the SVG's blur/color-matrix filters take tens of seconds
         // for resvg to rasterize, which previously stalled startup. The
         // 256px source downscales crisply to the ~30px tile via mipmaps.
-        let logo_texture = eframe::icon_data::from_png_bytes(APP_ICON_PNG).ok().map(|icon| {
-            // Pre-multiply alpha so blending at small render sizes doesn't
-            // produce dark fringes around the logo's edges.
-            let mut premul = Vec::with_capacity(icon.rgba.len());
-            for px in icon.rgba.chunks_exact(4) {
-                let a = px[3] as u32;
-                premul.push((px[0] as u32 * a / 255) as u8);
-                premul.push((px[1] as u32 * a / 255) as u8);
-                premul.push((px[2] as u32 * a / 255) as u8);
-                premul.push(px[3]);
-            }
-            let image = egui::ColorImage::from_rgba_premultiplied(
-                [icon.width as usize, icon.height as usize], &premul);
-            let opts = egui::TextureOptions {
-                magnification: egui::TextureFilter::Linear,
-                minification:  egui::TextureFilter::Linear,
-                wrap_mode:     egui::TextureWrapMode::ClampToEdge,
-                mipmap_mode:   Some(egui::TextureFilter::Linear),
-            };
-            cc.egui_ctx.load_texture("app_logo", image, opts)
-        });
+        let logo_texture = eframe::icon_data::from_png_bytes(APP_ICON_PNG)
+            .ok()
+            .map(|icon| {
+                // Pre-multiply alpha so blending at small render sizes doesn't
+                // produce dark fringes around the logo's edges.
+                let mut premul = Vec::with_capacity(icon.rgba.len());
+                for px in icon.rgba.chunks_exact(4) {
+                    let a = px[3] as u32;
+                    premul.push((px[0] as u32 * a / 255) as u8);
+                    premul.push((px[1] as u32 * a / 255) as u8);
+                    premul.push((px[2] as u32 * a / 255) as u8);
+                    premul.push(px[3]);
+                }
+                let image = egui::ColorImage::from_rgba_premultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &premul,
+                );
+                let opts = egui::TextureOptions {
+                    magnification: egui::TextureFilter::Linear,
+                    minification: egui::TextureFilter::Linear,
+                    wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                    mipmap_mode: Some(egui::TextureFilter::Linear),
+                };
+                cc.egui_ctx.load_texture("app_logo", image, opts)
+            });
 
         // ── Settings ──────────────────────────────────────────────────────
         // Loaded before threads spawn so the engine starts at the user's rate.
@@ -918,8 +1029,11 @@ impl FlexInputApp {
         // (the slider is now quantized to whole-ms periods).
         app_settings.polling_hz = settings::snap_polling_hz(app_settings.polling_hz);
         app_settings.output_hz = settings::snap_output_hz(app_settings.output_hz);
-        app_settings.output_sync_per_frame = settings::snap_output_sync_per_frame(app_settings.output_sync_per_frame);
-        app_settings.output_sync_phase = app_settings.output_sync_phase.clamp(0.0, settings::OUTPUT_SYNC_PHASE_MAX);
+        app_settings.output_sync_per_frame =
+            settings::snap_output_sync_per_frame(app_settings.output_sync_per_frame);
+        app_settings.output_sync_phase = app_settings
+            .output_sync_phase
+            .clamp(0.0, settings::OUTPUT_SYNC_PHASE_MAX);
         // UI scale: snap a hand-edited value to a step, then apply it as egui's
         // zoom factor (pixels_per_point = zoom × OS scale, so fonts rasterize at
         // the scaled resolution and stay sharp). The window already exists at
@@ -931,9 +1045,9 @@ impl FlexInputApp {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         cc.egui_ctx.set_zoom_factor(app_settings.ui_scale);
         let sample_rate_hz = Arc::new(AtomicU32::new(app_settings.effective_sample_rate_hz()));
-        let polling_hz     = Arc::new(AtomicU32::new(app_settings.polling_hz));
-        let output_hz      = Arc::new(AtomicU32::new(app_settings.output_hz));
-        let sdl_all_pads   = Arc::new(AtomicBool::new(app_settings.sdl_all_pads));
+        let polling_hz = Arc::new(AtomicU32::new(app_settings.polling_hz));
+        let output_hz = Arc::new(AtomicU32::new(app_settings.output_hz));
+        let sdl_all_pads = Arc::new(AtomicBool::new(app_settings.sdl_all_pads));
         // Mirror the virtual-mouse physical-suppression settings to the
         // flexinput-virtual globals the keymouse thread reads. Pushed again on
         // every Settings change (see the Settings panel handlers).
@@ -964,14 +1078,14 @@ impl FlexInputApp {
                 .map(std::path::PathBuf::from),
         );
 
-        let proc_graph          = flexinput_engine::new_arc_graph();
+        let proc_graph = flexinput_engine::new_arc_graph();
         let proc_device_signals = flexinput_engine::new_arc_signals();
-        let proc_outputs        = Arc::new(Mutex::new(ProcessingOutput::default()));
-        let sink_bus: SinkBus   = Arc::new(RwLock::new(HashMap::new()));
-        let ui_source_block     = flexinput_engine::new_ui_source_block();
-        let shortcut_owned      = flexinput_engine::new_ui_source_block();
-        let shortcut_replay     = flexinput_engine::new_ui_source_block();
-        let engine_sync         = flexinput_engine::EngineSync::new();
+        let proc_outputs = Arc::new(Mutex::new(ProcessingOutput::default()));
+        let sink_bus: SinkBus = Arc::new(RwLock::new(HashMap::new()));
+        let ui_source_block = flexinput_engine::new_ui_source_block();
+        let shortcut_owned = flexinput_engine::new_ui_source_block();
+        let shortcut_replay = flexinput_engine::new_ui_source_block();
+        let engine_sync = flexinput_engine::EngineSync::new();
         spawn_processing_thread(
             Arc::clone(&proc_graph),
             Arc::clone(&proc_device_signals),
@@ -986,8 +1100,8 @@ impl FlexInputApp {
 
         // Restore workspace if the user opted in; otherwise start with one empty tab.
         let on_load_view = match app_settings.on_patch_load {
-            settings::OnPatchLoad::Off       => None,
-            settings::OnPatchLoad::Center    => Some(crate::canvas::PendingViewAction::Center),
+            settings::OnPatchLoad::Off => None,
+            settings::OnPatchLoad::Center => Some(crate::canvas::PendingViewAction::Center),
             settings::OnPatchLoad::ZoomToFit => Some(crate::canvas::PendingViewAction::ZoomToFit),
         };
         let persisted_tab_to_patch = |pt: PersistedTab| -> PatchTab {
@@ -1006,10 +1120,18 @@ impl FlexInputApp {
             // Restore this tab's stable view salt (keys its pan/zoom). `0`
             // means a pre-existing workspace without the field — allocate a
             // fresh unique salt so old tabs don't all collapse onto one key.
-            let view_salt = if pt.view_salt != 0 { pt.view_salt } else { crate::canvas::next_canvas_salt() };
+            let view_salt = if pt.view_salt != 0 {
+                pt.view_salt
+            } else {
+                crate::canvas::next_canvas_salt()
+            };
             canvas.set_view_salt(view_salt);
             let easy_state = EasyState::restored(
-                &canvas.snarl, pt.easy_preset_path, pt.easy_presets, pt.easy_shown);
+                &canvas.snarl,
+                pt.easy_preset_path,
+                pt.easy_presets,
+                pt.easy_shown,
+            );
             // Re-materialize overlay/config pins that a sub-patch carries (from a
             // preset or an earlier attributed save) back onto the tab.
             let mut overlay = pt.overlay;
@@ -1017,7 +1139,10 @@ impl FlexInputApp {
             crate::canvas::node::repair_runaway_items(&mut overlay.items);
             crate::canvas::node::repair_runaway_items(&mut config.items);
             crate::canvas::node::materialize_subpatch_overlays(
-                &canvas.snarl, &mut overlay, &mut config);
+                &canvas.snarl,
+                &mut overlay,
+                &mut config,
+            );
             PatchTab {
                 title: pt.title,
                 file_path: pt.file_path,
@@ -1044,15 +1169,24 @@ impl FlexInputApp {
         // `active_tab` is clamped against the restored tab count below.
         let (tabs, restored_active_tab): (Vec<PatchTab>, usize) =
             if let Some(ws) = settings::load_recovery().filter(|ws| !ws.tabs.is_empty()) {
-                eprintln!("Restoring {} tab(s) from crash-recovery snapshot.", ws.tabs.len());
+                eprintln!(
+                    "Restoring {} tab(s) from crash-recovery snapshot.",
+                    ws.tabs.len()
+                );
                 settings::delete_recovery();
                 let active = ws.active_tab;
-                (ws.tabs.into_iter().map(persisted_tab_to_patch).collect(), active)
+                (
+                    ws.tabs.into_iter().map(persisted_tab_to_patch).collect(),
+                    active,
+                )
             } else if app_settings.keep_workspace {
                 match settings::load_workspace() {
                     Some(ws) if !ws.tabs.is_empty() => {
                         let active = ws.active_tab;
-                        (ws.tabs.into_iter().map(persisted_tab_to_patch).collect(), active)
+                        (
+                            ws.tabs.into_iter().map(persisted_tab_to_patch).collect(),
+                            active,
+                        )
                     }
                     _ => (vec![PatchTab::new_untitled(1)], 0),
                 }
@@ -1067,7 +1201,7 @@ impl FlexInputApp {
         // Set by the "Refresh MIDI" button to ask the watch thread to re-enumerate
         // (we no longer poll, to avoid periodic wdmaud/audio disruption).
         let midi_refresh_requested = Arc::new(AtomicBool::new(false));
-        let io_bypass      = Arc::new(AtomicBool::new(false));
+        let io_bypass = Arc::new(AtomicBool::new(false));
         let ui_nav_suppress = Arc::new(AtomicBool::new(false));
 
         // App-level shared virtual-device pool. Reconciled from every
@@ -1094,7 +1228,9 @@ impl FlexInputApp {
             }
             for id in needed {
                 if pending_device_ids.insert(id.clone()) {
-                    let _ = device_ops.tx.send(crate::device_ops::DeviceOp::Create { device_id: id });
+                    let _ = device_ops
+                        .tx
+                        .send(crate::device_ops::DeviceOp::Create { device_id: id });
                 }
             }
         }
@@ -1104,11 +1240,13 @@ impl FlexInputApp {
         // canvas (not tab 0) so its virtual pads are live immediately on
         // launch, before any manual tab interaction.
         let active_tab_device_ids: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(
-            snarl_virtual_device_ids(&tabs[active_tab].canvas.snarl).into_iter().collect(),
+            snarl_virtual_device_ids(&tabs[active_tab].canvas.snarl)
+                .into_iter()
+                .collect(),
         ));
 
         let device_rates = flexinput_engine::new_device_rates();
-        let scope_taps   = flexinput_engine::new_scope_taps();
+        let scope_taps = flexinput_engine::new_scope_taps();
         // Seeded from the saved graph, so a pad's spike-filter settings reach
         // it from launch — not only once its Calibration window is opened,
         // which is what pushes them while it is open.
@@ -1118,13 +1256,18 @@ impl FlexInputApp {
                 for (_, node) in tab.canvas.snarl.node_ids() {
                     if node.module_id != "device.source"
                         || !["spike_suppress", "spike_sensitivity", "spike_window"]
-                            .iter().any(|k| node.params.contains_key(*k))
+                            .iter()
+                            .any(|k| node.params.contains_key(*k))
                     {
                         continue;
                     }
-                    let Some(dev) = node.params.get("device_id").and_then(|v| v.as_str())
-                    else { continue };
-                    seed.insert(dev.to_string(), crate::panels::calibration::spike_params(&node.params));
+                    let Some(dev) = node.params.get("device_id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    seed.insert(
+                        dev.to_string(),
+                        crate::panels::calibration::spike_params(&node.params),
+                    );
                 }
             }
             Arc::new(RwLock::new(seed))
@@ -1134,12 +1277,18 @@ impl FlexInputApp {
             let mut seed = HashMap::new();
             for tab in &tabs {
                 for (_, node) in tab.canvas.snarl.node_ids() {
-                    if node.module_id != "device.source" || !node.params.contains_key("click_gate_buttons") {
+                    if node.module_id != "device.source"
+                        || !node.params.contains_key("click_gate_buttons")
+                    {
                         continue;
                     }
-                    let Some(dev) = node.params.get("device_id").and_then(|v| v.as_str())
-                    else { continue };
-                    seed.insert(dev.to_string(), Arc::new(crate::panels::calibration::click_gate_params(&node.params)));
+                    let Some(dev) = node.params.get("device_id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    seed.insert(
+                        dev.to_string(),
+                        Arc::new(crate::panels::calibration::click_gate_params(&node.params)),
+                    );
                 }
             }
             Arc::new(RwLock::new(seed))
@@ -1160,10 +1309,16 @@ impl FlexInputApp {
                     if node.module_id != "device.source" {
                         continue;
                     }
-                    let Some(dev) = node.params.get("device_id").and_then(|v| v.as_str())
-                    else { continue };
-                    let Some(arr) = node.params.get("gyro_field_drift")
-                        .and_then(|v| v.as_array()) else { continue };
+                    let Some(dev) = node.params.get("device_id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let Some(arr) = node
+                        .params
+                        .get("gyro_field_drift")
+                        .and_then(|v| v.as_array())
+                    else {
+                        continue;
+                    };
                     if arr.len() != 3 {
                         continue;
                     }
@@ -1216,7 +1371,7 @@ impl FlexInputApp {
         // ── Panic-mode state ──────────────────────────────────────────────
         let panic_shortcut = load_panic_shortcut().unwrap_or_default();
         let panic_toggle_requested = Arc::new(AtomicBool::new(false));
-        let panic_shortcut_shared  = Arc::new(RwLock::new(panic_shortcut.clone()));
+        let panic_shortcut_shared = Arc::new(RwLock::new(panic_shortcut.clone()));
         spawn_panic_hotkey_listener(
             Arc::clone(&panic_shortcut_shared),
             Arc::clone(&panic_toggle_requested),
@@ -1227,7 +1382,7 @@ impl FlexInputApp {
         // raise the same `pin_toggle_requested` flag so the UI loop has a
         // single edge to consume each frame.
         let pin_toggle_requested = Arc::new(AtomicBool::new(false));
-        let pin_shortcut_shared  = Arc::new(RwLock::new(app_settings.pin_shortcut.clone()));
+        let pin_shortcut_shared = Arc::new(RwLock::new(app_settings.pin_shortcut.clone()));
         // Background gamepad-shortcut watcher config: the user's assigned combos
         // /modes/gaps, detected globally so shortcuts fire while a game holds
         // focus. Republished from settings each frame (nav-only gating resolved
@@ -1245,7 +1400,7 @@ impl FlexInputApp {
         );
         // Info-overlay visibility hotkey — same listener pattern, own id.
         let overlay_toggle_requested = Arc::new(AtomicBool::new(false));
-        let overlay_shortcut_shared  = Arc::new(RwLock::new(app_settings.overlay_shortcut.clone()));
+        let overlay_shortcut_shared = Arc::new(RwLock::new(app_settings.overlay_shortcut.clone()));
         spawn_pin_hotkey_listener(
             crate::pin_hotkey::HOTKEY_ID_OVERLAY,
             "overlay-hotkey",
@@ -1254,7 +1409,8 @@ impl FlexInputApp {
         );
         // Config-overlay visibility hotkey — same pattern, own id (M3).
         let config_overlay_toggle_requested = Arc::new(AtomicBool::new(false));
-        let config_overlay_shortcut_shared  = Arc::new(RwLock::new(app_settings.config_overlay_shortcut.clone()));
+        let config_overlay_shortcut_shared =
+            Arc::new(RwLock::new(app_settings.config_overlay_shortcut.clone()));
         spawn_pin_hotkey_listener(
             crate::pin_hotkey::HOTKEY_ID_CONFIG,
             "config-overlay-hotkey",
@@ -1263,7 +1419,8 @@ impl FlexInputApp {
         );
         // Info-overlay EDIT-mode hotkey — same pattern, own id.
         let edit_overlay_toggle_requested = Arc::new(AtomicBool::new(false));
-        let edit_overlay_shortcut_shared  = Arc::new(RwLock::new(app_settings.edit_overlay_shortcut.clone()));
+        let edit_overlay_shortcut_shared =
+            Arc::new(RwLock::new(app_settings.edit_overlay_shortcut.clone()));
         spawn_pin_hotkey_listener(
             crate::pin_hotkey::HOTKEY_ID_OVERLAY_EDIT,
             "overlay-edit-hotkey",
@@ -1312,10 +1469,19 @@ impl FlexInputApp {
 
         // Pick `next_untitled` high enough that any restored "Untitled N" tab
         // doesn't collide with a freshly-created one.
-        let next_untitled = tabs.iter()
-            .filter_map(|t| t.title.strip_prefix("Untitled")
-                .and_then(|rest| rest.trim().parse::<u32>().ok()
-                    .or_else(|| if rest.is_empty() { Some(1) } else { None })))
+        let next_untitled = tabs
+            .iter()
+            .filter_map(|t| {
+                t.title.strip_prefix("Untitled").and_then(|rest| {
+                    rest.trim().parse::<u32>().ok().or_else(|| {
+                        if rest.is_empty() {
+                            Some(1)
+                        } else {
+                            None
+                        }
+                    })
+                })
+            })
             .max()
             .map(|n| n + 1)
             .unwrap_or(2);
@@ -1331,6 +1497,7 @@ impl FlexInputApp {
             shared_devices,
             last_signals: HashMap::new(),
             pad_cals: HashMap::new(),
+            warmup_handled: HashSet::new(),
             last_sink_bus: HashMap::new(),
             eval_cache: HashMap::new(),
             logo_texture,
@@ -1386,11 +1553,20 @@ impl FlexInputApp {
             last_device_op_error: None,
             gpu_recovery_restore_persist: {
                 #[cfg(windows)]
-                { if std::env::var(crate::GPU_RECOVERY_ENV).is_ok() {
-                    Some((app_settings.persist_virtual_devices, std::time::Instant::now()))
-                } else { None } }
+                {
+                    if std::env::var(crate::GPU_RECOVERY_ENV).is_ok() {
+                        Some((
+                            app_settings.persist_virtual_devices,
+                            std::time::Instant::now(),
+                        ))
+                    } else {
+                        None
+                    }
+                }
                 #[cfg(not(windows))]
-                { None }
+                {
+                    None
+                }
             },
             active_tab_device_ids,
             io_bypass,
@@ -1501,12 +1677,12 @@ impl eframe::App for FlexInputApp {
         // The `@Name`s JSM configs use but no port answers to get one — before
         // the table goes out, so they resolve on the next compile.
         self.sync_jsm_macro_ports(ctx);
-        crate::macro_icons::publish_registry(
-            std::sync::Arc::new(self.macro_display_entries()));
+        crate::macro_icons::publish_registry(std::sync::Arc::new(self.macro_display_entries()));
         {
             let canvas = &self.tabs[self.active_tab].canvas;
             crate::macro_icons::publish_layer_registry(std::sync::Arc::new(
-                crate::layers::display_entries(&canvas.layers, &canvas.snarl)));
+                crate::layers::display_entries(&canvas.layers, &canvas.snarl),
+            ));
             // Values layers showed that were edited where they showed: the layers'.
             let edits = crate::layers::take_layer_edits(ctx);
             let canvas = &mut self.tabs[self.active_tab].canvas;
@@ -1519,7 +1695,10 @@ impl eframe::App for FlexInputApp {
             let active = flexinput_engine::active_layers();
             let preview = crate::layers::previewed(ctx);
             crate::layers::publish_tints(ctx, canvas.layer_tints(&active, preview.as_deref()));
-            crate::layers::publish_layer_list(ctx, crate::layers::layer_infos(&canvas.layers, &canvas.snarl));
+            crate::layers::publish_layer_list(
+                ctx,
+                crate::layers::layer_infos(&canvas.layers, &canvas.snarl),
+            );
         }
         // The layout grid: take what the zoom toolbar's grid menu changed last
         // frame, then publish the settings for it and the grid for every canvas.
@@ -1560,7 +1739,11 @@ impl eframe::App for FlexInputApp {
                 self.gpu_recovery_restore_persist = None;
                 eprintln!(
                     "[gpu-recovery] restored persist={real_persist} ({})",
-                    if settled { "reclaim settled" } else { "hard deadline" }
+                    if settled {
+                        "reclaim settled"
+                    } else {
+                        "hard deadline"
+                    }
                 );
             }
         }
@@ -1609,7 +1792,9 @@ impl eframe::App for FlexInputApp {
             if foreground {
                 // We're the focused window — the user is looking at the UI, so
                 // rebuild it immediately via relaunch.
-                eprintln!("GPU device lost (foreground) — saving recovery snapshot and relaunching.");
+                eprintln!(
+                    "GPU device lost (foreground) — saving recovery snapshot and relaunching."
+                );
                 settings::save_recovery(&self.build_persisted_workspace());
                 settings::save_settings(&self.settings);
                 crate::relaunch_self_and_exit();
@@ -1646,7 +1831,8 @@ impl eframe::App for FlexInputApp {
         // display-synced output, which the Settings window and the gamepad
         // panel both edit.
         flexinput_virtual::display_clock::set_sync(self.settings.output_sync());
-        self.sample_rate_hz.store(self.settings.effective_sample_rate_hz(), Ordering::Relaxed);
+        self.sample_rate_hz
+            .store(self.settings.effective_sample_rate_hz(), Ordering::Relaxed);
 
         // ── Visibility / focus state ────────────────────────────────────
         // Tracked here, consumed by the repaint-scheduling code at the
@@ -1657,8 +1843,8 @@ impl eframe::App for FlexInputApp {
         // Skipping the pass entirely broke gamepad-nav → virtual-output
         // transitions. Only the drawing can go (`WindowFreeze`).
         let vp_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        let vp_focused   = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        let bg_throttle  = vp_minimized || !vp_focused;
+        let vp_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        let bg_throttle = vp_minimized || !vp_focused;
         // Renderer-internal `request_repaint_throttled()` calls (scope
         // tracers, marquee animations, glow effects, etc.) skip when
         // this flag is set. We ONLY suppress while the window is in the
@@ -1670,8 +1856,12 @@ impl eframe::App for FlexInputApp {
 
         // The panic shortcut, for the mapping bodies that learn a key output
         // without having it passed down (Touch Zones and its siblings).
-        ctx.data_mut(|d| d.insert_temp(
-            egui::Id::new(PANIC_SHORTCUT_KEY), self.panic_shortcut.clone()));
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(PANIC_SHORTCUT_KEY),
+                self.panic_shortcut.clone(),
+            )
+        });
 
         // Cache our own HWND on the first frame we have one. We need it
         // for direct Win32 work that can't go through eframe: dropping
@@ -1722,7 +1912,8 @@ impl eframe::App for FlexInputApp {
         // first pass's request reaches a window not mapped yet and is ignored.
         // But each send re-raises us, so it must not go out in the pass that
         // opened a window and released the pin (`main_pin::release`).
-        let restore_pin = self.settings.pin_active && self.last_fg_exe.is_empty()
+        let restore_pin = self.settings.pin_active
+            && self.last_fg_exe.is_empty()
             && self.pin_prev_foreground_hwnd.is_none();
 
         // Read the latest device signals written by the I/O thread (polling rate).
@@ -1802,8 +1993,10 @@ impl eframe::App for FlexInputApp {
                     // game keeps the rest, so motion can be judged while tuning.
                     self.last_signals
                         .keys()
-                        .filter(|(dev, pin)| graph::is_physical_pad_id(dev)
-                            && crate::phase_overlay::NAV_PINS.contains(&pin.as_str()))
+                        .filter(|(dev, pin)| {
+                            graph::is_physical_pad_id(dev)
+                                && crate::phase_overlay::NAV_PINS.contains(&pin.as_str())
+                        })
                         .cloned()
                         .collect()
                 } else {
@@ -1850,13 +2043,25 @@ impl eframe::App for FlexInputApp {
             puffin::profile_scope!("pad_cals");
             let canvas = &self.tabs[self.active_tab].canvas;
             let dz = self.settings.default_stick_deadzone;
-            let pad_cals: HashMap<String, flexinput_engine::eval::PadCalibration> = self.devices.iter()
-                .filter(|d| !matches!(d.kind,
-                    flexinput_devices::ControllerKind::MidiIn | flexinput_devices::ControllerKind::MidiOut))
+            let pad_cals: HashMap<String, flexinput_engine::eval::PadCalibration> = self
+                .devices
+                .iter()
+                .filter(|d| {
+                    !matches!(
+                        d.kind,
+                        flexinput_devices::ControllerKind::MidiIn
+                            | flexinput_devices::ControllerKind::MidiOut
+                    )
+                })
                 .map(|d| {
                     let ty = crate::panels::calibration::device_type_for(
-                        &d.id, flexinput_devices::steam_haptics::is_steam_controller(d.vid, d.pid));
-                    (d.id.clone(), crate::panels::calibration::pad_calibration(canvas, &d.id, &ty, dz))
+                        &d.id,
+                        flexinput_devices::steam_haptics::is_steam_controller(d.vid, d.pid),
+                    );
+                    (
+                        d.id.clone(),
+                        crate::panels::calibration::pad_calibration(canvas, &d.id, &ty, dz),
+                    )
                 })
                 .collect();
             if pad_cals != self.pad_cals {
@@ -1866,14 +2071,62 @@ impl eframe::App for FlexInputApp {
                 self.pad_cals = pad_cals;
             }
         }
+        // Gyro warm-up: a pad whose model has a capture gets its thermal
+        // state measured once, on connect (the overlay lays it flat), and the
+        // engine carries the estimate from there. A pad that disconnects
+        // drops its model, so a reconnect measures fresh.
+        {
+            puffin::profile_scope!("warmup_match");
+            for d in self.devices.iter().filter(|d| {
+                !matches!(
+                    d.kind,
+                    flexinput_devices::ControllerKind::MidiIn
+                        | flexinput_devices::ControllerKind::MidiOut
+                )
+            }) {
+                if self.warmup_handled.contains(&d.id) {
+                    continue;
+                }
+                if !self
+                    .last_signals
+                    .contains_key(&(d.id.clone(), "gyro_x".to_string()))
+                {
+                    continue; // not streaming a gyro yet: try again next frame
+                }
+                self.warmup_handled.insert(d.id.clone());
+                let ty = crate::panels::calibration::device_type_for(
+                    &d.id,
+                    flexinput_devices::steam_haptics::is_steam_controller(d.vid, d.pid),
+                );
+                crate::warmup_overlay::request_match(
+                    ctx,
+                    &self.tabs,
+                    self.active_tab,
+                    &self.last_signals,
+                    &d.id,
+                    &ty,
+                );
+            }
+            self.warmup_handled.retain(|id| {
+                let live = self.devices.iter().any(|d| d.id == *id);
+                if !live {
+                    flexinput_engine::eval::unregister_warmup(id);
+                }
+                live
+            });
+        }
         // The 3D viewer picks a model from the device id, which names no
         // product for an SDL pad (a Steam Controller is `sdl:generic:…`), so
         // it gets the USB ids as well.
         crate::model::note_device_models(
-            self.devices.iter().filter_map(|d| Some((d.id.as_str(), d.vid?, d.pid?))),
+            self.devices
+                .iter()
+                .filter_map(|d| Some((d.id.as_str(), d.vid?, d.pid?))),
         );
         // A saved Steam Controller node predates its haptic pins and sensor names.
-        for device in self.devices.iter()
+        for device in self
+            .devices
+            .iter()
             .filter(|d| flexinput_devices::steam_haptics::is_steam_controller(d.vid, d.pid))
         {
             for tab in &mut self.tabs {
@@ -1903,7 +2156,12 @@ impl eframe::App for FlexInputApp {
         // inputs" option — answers the pads as its patch does. The Arc, not a
         // copy: a `HashMap` in egui's temp data would clone every device's
         // calibration into every frame's read.
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("fxi_pad_cals"), Arc::clone(&self.shared_pad_cals)));
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("fxi_pad_cals"),
+                Arc::clone(&self.shared_pad_cals),
+            )
+        });
 
         // Keep HidHide masking in sync with the live patch + device set. Cheap and
         // debounced (only acts when the remapped-physical set actually changes).
@@ -1932,13 +2190,16 @@ impl eframe::App for FlexInputApp {
             // Resolve (device_id, vid, pid) for the request.
             let resolved: Option<(String, Option<u16>, Option<u16>)> =
                 if card == crate::easy::io_panel::XINPUT_CARD_OUTPUT {
-                    self.active_virtual_xinput_device_id().map(|id| (id, None, None))
+                    self.active_virtual_xinput_device_id()
+                        .map(|id| (id, None, None))
                 // NOT `jc2:` — a Joy-Con 2 has no XInput presence at all
                 // (Windows binds no driver to it), so there is no slot to
                 // assign and the HIDMaestro lookup would find nothing.
                 } else if card.starts_with("gilrs:") || card.starts_with("sdl:") {
                     // Physical source — find its VID/PID from the live device list.
-                    let vp = self.devices.iter()
+                    let vp = self
+                        .devices
+                        .iter()
                         .find(|d| d.id == card)
                         .map(|d| (d.vid, d.pid))
                         .unwrap_or((None, None));
@@ -1955,9 +2216,13 @@ impl eframe::App for FlexInputApp {
                     // correlate). The engine places the device at this slot.
                     crate::easy::io_panel::record_xinput_slot_assignment(&dev_id, slot);
                     std::thread::spawn(move || {
-                        match flexinput_hidmaestro::helper::assign_xinput_slot(&dev_id, vid, pid, slot) {
+                        match flexinput_hidmaestro::helper::assign_xinput_slot(
+                            &dev_id, vid, pid, slot,
+                        ) {
                             Ok(()) => eprintln!("[xinput-slot] assigned {dev_id} to slot {slot}"),
-                            Err(e) => eprintln!("[xinput-slot] assign {dev_id} → slot {slot} failed: {e}"),
+                            Err(e) => {
+                                eprintln!("[xinput-slot] assign {dev_id} → slot {slot} failed: {e}")
+                            }
                         }
                     });
                 }
@@ -2032,7 +2297,8 @@ impl eframe::App for FlexInputApp {
         // MIDI output needs the PORTS, and an idle port publishes no pins to
         // find it by.
         {
-            let ports: Vec<(String, String)> = self.devices
+            let ports: Vec<(String, String)> = self
+                .devices
                 .iter()
                 .filter(|d| d.kind == flexinput_devices::ControllerKind::MidiIn)
                 .map(|d| (d.id.clone(), d.display_name.clone()))
@@ -2056,10 +2322,16 @@ impl eframe::App for FlexInputApp {
                         midi.flush_input(id);
                     }
                     let (pairs, muted) = midi.guard_status();
-                    crate::canvas::viewer::set_midi_guard_view(ctx, crate::canvas::viewer::MidiGuardView {
-                        pairs: pairs.into_iter().map(|p| (p.out_id, p.in_id, p.status)).collect(),
-                        muted,
-                    });
+                    crate::canvas::viewer::set_midi_guard_view(
+                        ctx,
+                        crate::canvas::viewer::MidiGuardView {
+                            pairs: pairs
+                                .into_iter()
+                                .map(|p| (p.out_id, p.in_id, p.status))
+                                .collect(),
+                            muted,
+                        },
+                    );
                 }
             } else if !unmutes.is_empty() {
                 // Busy this frame: ask again next frame rather than dropping it.
@@ -2076,30 +2348,38 @@ impl eframe::App for FlexInputApp {
         {
             let snarl = &mut self.tabs[self.active_tab].canvas.snarl;
             if let Ok(mut midi_g) = self.midi_backend.try_lock() {
-            if let Some(midi) = midi_g.as_mut() {
-                let learning: Vec<(NodeId, String)> = snarl
-                    .nodes_ids_data()
-                    .filter(|(_, n)| {
-                        n.value.module_id == "device.source"
-                            && n.value.params.get("learning").and_then(|v| v.as_bool()) == Some(true)
-                            && n.value.params.get("device_id").and_then(|v| v.as_str())
-                                .map(|id| id.starts_with("midi_in:"))
-                                .unwrap_or(false)
-                    })
-                    .map(|(id, n)| {
-                        let dev_id = n.value.params["device_id"].as_str().unwrap_or("").to_string();
-                        (id, dev_id)
-                    })
-                    .collect();
+                if let Some(midi) = midi_g.as_mut() {
+                    let learning: Vec<(NodeId, String)> = snarl
+                        .nodes_ids_data()
+                        .filter(|(_, n)| {
+                            n.value.module_id == "device.source"
+                                && n.value.params.get("learning").and_then(|v| v.as_bool())
+                                    == Some(true)
+                                && n.value
+                                    .params
+                                    .get("device_id")
+                                    .and_then(|v| v.as_str())
+                                    .map(|id| id.starts_with("midi_in:"))
+                                    .unwrap_or(false)
+                        })
+                        .map(|(id, n)| {
+                            let dev_id = n.value.params["device_id"]
+                                .as_str()
+                                .unwrap_or("")
+                                .to_string();
+                            (id, dev_id)
+                        })
+                        .collect();
 
-                for (node_id, device_id) in learning {
-                    if let Some(pin) = midi.take_learned_pin(&device_id) {
-                        if let Some(node) = snarl.get_node_mut(node_id) {
-                            crate::canvas::viewer::add_midi_output_pin(node, &pin);
+                    for (node_id, device_id) in learning {
+                        if let Some(pin) = midi.take_learned_pin(&device_id) {
+                            if let Some(node) = snarl.get_node_mut(node_id) {
+                                crate::canvas::viewer::add_midi_output_pin(node, &pin);
+                            }
                         }
                     }
                 }
-            }} // close if let Some(midi) + if let Ok(midi_g)
+            } // close if let Some(midi) + if let Ok(midi_g)
         }
 
         self.engine.tick();
@@ -2111,7 +2391,9 @@ impl eframe::App for FlexInputApp {
                     self.last_fg_exe = fg_exe.clone();
                 }
                 if let Some(idx) = self.tabs.iter().position(|t| {
-                    t.bound_exes.iter().any(|b| b.eq_ignore_ascii_case(&self.last_fg_exe))
+                    t.bound_exes
+                        .iter()
+                        .any(|b| b.eq_ignore_ascii_case(&self.last_fg_exe))
                 }) {
                     self.set_active_tab(idx);
                 }
@@ -2146,12 +2428,16 @@ impl eframe::App for FlexInputApp {
         }
         // See-through chord (background watcher) flips the same state the eye
         // toggle drives; write the data slot too so the canvas frame agrees.
-        if self.seethrough_toggle_requested.swap(false, Ordering::Relaxed) {
+        if self
+            .seethrough_toggle_requested
+            .swap(false, Ordering::Relaxed)
+        {
             let next = !self.settings.see_through_active;
             self.settings.see_through_active = next;
             self.settings_dirty = true;
-            ctx.data_mut(|d| d.insert_temp(
-                egui::Id::new(crate::canvas::SEE_THROUGH_DATA_KEY), next));
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::new(crate::canvas::SEE_THROUGH_DATA_KEY), next)
+            });
         }
 
         // ── See-through: mirror the eye-toggle data slot into settings ────
@@ -2161,7 +2447,8 @@ impl eframe::App for FlexInputApp {
         // it's a `Cell`-style store, not a queue.
         {
             let key = egui::Id::new(crate::canvas::SEE_THROUGH_DATA_KEY);
-            let from_slot: bool = ctx.data(|d| d.get_temp::<bool>(key))
+            let from_slot: bool = ctx
+                .data(|d| d.get_temp::<bool>(key))
                 .unwrap_or(self.settings.see_through_active);
             if from_slot != self.settings.see_through_active {
                 self.settings.see_through_active = from_slot;
@@ -2215,7 +2502,10 @@ impl eframe::App for FlexInputApp {
         }
 
         // ── Config overlay visibility toggle (global hotkey, M3) ──────────
-        if self.config_overlay_toggle_requested.swap(false, Ordering::Relaxed) {
+        if self
+            .config_overlay_toggle_requested
+            .swap(false, Ordering::Relaxed)
+        {
             let on = crate::config_overlay::config_overlay_visible(ctx);
             crate::config_overlay::set_config_overlay_visible(ctx, !on);
         }
@@ -2223,11 +2513,16 @@ impl eframe::App for FlexInputApp {
         if self.tab_prev_requested.swap(false, Ordering::Relaxed) && self.active_tab > 0 {
             self.set_active_tab(self.active_tab - 1);
         }
-        if self.tab_next_requested.swap(false, Ordering::Relaxed) && self.active_tab + 1 < self.tabs.len() {
+        if self.tab_next_requested.swap(false, Ordering::Relaxed)
+            && self.active_tab + 1 < self.tabs.len()
+        {
             self.set_active_tab(self.active_tab + 1);
         }
         // ── Phase tuner over the game (gamepad shortcut) ──────────────────
-        if self.phase_overlay_toggle_requested.swap(false, Ordering::Relaxed) {
+        if self
+            .phase_overlay_toggle_requested
+            .swap(false, Ordering::Relaxed)
+        {
             let on = crate::phase_overlay::visible(ctx);
             if on {
                 // Closed by its shortcut mid-adjustment: keep what it was set to.
@@ -2239,7 +2534,10 @@ impl eframe::App for FlexInputApp {
         // ── Info overlay EDIT-mode toggle (global hotkey) ─────────────────
         // Flip the overlay's edit-mode slot; entering edit also makes the
         // overlay visible (you can't arrange pins you can't see).
-        if self.edit_overlay_toggle_requested.swap(false, Ordering::Relaxed) {
+        if self
+            .edit_overlay_toggle_requested
+            .swap(false, Ordering::Relaxed)
+        {
             let editing = crate::overlay::overlay_edit(ctx);
             if !editing {
                 crate::overlay::set_overlay_visible(ctx, true);
@@ -2255,9 +2553,15 @@ impl eframe::App for FlexInputApp {
             let mut want = chord_watch_config_from(&self.settings);
             // The patch's own Home / Capture chords: let through to it.
             want.patch_chords = patch_leader_chords(&self.tabs[self.active_tab].canvas);
-            let stale = self.config_chord_cfg.read().map(|c| *c != want).unwrap_or(true);
+            let stale = self
+                .config_chord_cfg
+                .read()
+                .map(|c| *c != want)
+                .unwrap_or(true);
             if stale {
-                if let Ok(mut c) = self.config_chord_cfg.write() { *c = want; }
+                if let Ok(mut c) = self.config_chord_cfg.write() {
+                    *c = want;
+                }
             }
         }
         // Publish the set of pads currently selected for UI navigation (nav mode
@@ -2271,25 +2575,45 @@ impl eframe::App for FlexInputApp {
             }
             let nav_default = self.settings.gamepad_ui_nav_default;
             let own_virtual = self.own_virtual_device_ids();
-            let candidates: HashSet<String> = self.devices.iter()
-                .filter(|d| !matches!(d.kind,
-                    flexinput_devices::ControllerKind::MidiIn
-                    | flexinput_devices::ControllerKind::MidiOut))
+            let candidates: HashSet<String> = self
+                .devices
+                .iter()
+                .filter(|d| {
+                    !matches!(
+                        d.kind,
+                        flexinput_devices::ControllerKind::MidiIn
+                            | flexinput_devices::ControllerKind::MidiOut
+                    )
+                })
                 .map(|d| d.id.clone())
                 .collect();
-            let want: HashSet<String> = self.devices.iter()
+            let want: HashSet<String> = self
+                .devices
+                .iter()
                 .filter(|d| candidates.contains(&d.id))
                 .filter(|d| !own_virtual.contains(&d.id))
-                .filter(|d| self.gamepad_nav.mode.get(&d.id).copied().unwrap_or(nav_default))
+                .filter(|d| {
+                    self.gamepad_nav
+                        .mode
+                        .get(&d.id)
+                        .copied()
+                        .unwrap_or(nav_default)
+                })
                 .map(|d| d.id.clone())
                 .collect();
             // Read back by the device node header, which draws the same switch.
             // Published here — ahead of the central panel — so a click and the
             // state it shows are never a frame apart.
             crate::gamepad_nav::publish_nav_state(&want, &own_virtual, &candidates);
-            let stale = self.nav_enabled_devices.read().map(|s| *s != want).unwrap_or(true);
+            let stale = self
+                .nav_enabled_devices
+                .read()
+                .map(|s| *s != want)
+                .unwrap_or(true);
             if stale {
-                if let Ok(mut s) = self.nav_enabled_devices.write() { *s = want; }
+                if let Ok(mut s) = self.nav_enabled_devices.write() {
+                    *s = want;
+                }
             }
         }
 
@@ -2327,23 +2651,38 @@ impl eframe::App for FlexInputApp {
             self.panic_was_active = panic_active_now;
             flexinput_engine::reset_gyro_modules();
         }
-        let effective_bypass: Vec<bool> = self.tabs.iter().enumerate().map(|(i, tab)| {
-            let auto = self.auto_switch
-                && tab.auto_bypass
-                && !tab.bound_exes.is_empty()
-                && !tab.bound_exes.iter().any(|b| b.eq_ignore_ascii_case(&self.last_fg_exe));
-            let panic = panic_active_now && i == active_idx;
-            tab.bypassed || auto || panic
-        }).collect();
+        let effective_bypass: Vec<bool> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let auto = self.auto_switch
+                    && tab.auto_bypass
+                    && !tab.bound_exes.is_empty()
+                    && !tab
+                        .bound_exes
+                        .iter()
+                        .any(|b| b.eq_ignore_ascii_case(&self.last_fg_exe));
+                let panic = panic_active_now && i == active_idx;
+                tab.bypassed || auto || panic
+            })
+            .collect();
 
-        let canvas_has_nodes = self.tabs[self.active_tab].canvas.snarl.nodes_ids_data().next().is_some();
+        let canvas_has_nodes = self.tabs[self.active_tab]
+            .canvas
+            .snarl
+            .nodes_ids_data()
+            .next()
+            .is_some();
 
         // Push a fresh graph snapshot to the processing thread each frame.
         {
             puffin::profile_scope!("build_and_publish_graph");
             // Which curves a motion sensor feeds — read by the graph builder
             // (they run on the whole sensor) and by the curve bodies (units).
-            crate::canvas::viewer::refresh_motion_units(&mut self.tabs[self.active_tab].canvas.snarl);
+            crate::canvas::viewer::refresh_motion_units(
+                &mut self.tabs[self.active_tab].canvas.snarl,
+            );
             // Two copies of one preset carry the same layer ids: the second gets
             // its own, its cards with it (only ever right after a paste or load).
             {
@@ -2403,60 +2742,64 @@ impl eframe::App for FlexInputApp {
         // timing would include canvas_show and everything else below
         // — a misleading number we had to debug once already.
         {
-        puffin::profile_scope!("pull_outputs_and_display");
-        self.eval_cache.clear();
-        if canvas_has_nodes {
-            let drained = {
-                puffin::profile_scope!("drain_proc_outputs");
-                match self.proc_outputs.try_lock() {
-                    Ok(mut out) => {
-                        for (&(uid, pin), &sig) in &out.node_outputs {
-                            self.eval_cache.insert((NodeId(uid), pin), sig);
+            puffin::profile_scope!("pull_outputs_and_display");
+            self.eval_cache.clear();
+            if canvas_has_nodes {
+                let drained = {
+                    puffin::profile_scope!("drain_proc_outputs");
+                    match self.proc_outputs.try_lock() {
+                        Ok(mut out) => {
+                            for (&(uid, pin), &sig) in &out.node_outputs {
+                                self.eval_cache.insert((NodeId(uid), pin), sig);
+                            }
+                            let last = std::mem::take(&mut out.last_inputs);
+                            let last_out = std::mem::take(&mut out.last_outputs);
+                            let scopes = std::mem::take(&mut out.scope_pending);
+                            let gyro_cal = std::mem::take(&mut out.gyro_cal_requests);
+                            Some((last, last_out, scopes, gyro_cal))
                         }
-                        let last     = std::mem::take(&mut out.last_inputs);
-                        let last_out = std::mem::take(&mut out.last_outputs);
-                        let scopes   = std::mem::take(&mut out.scope_pending);
-                        let gyro_cal = std::mem::take(&mut out.gyro_cal_requests);
-                        Some((last, last_out, scopes, gyro_cal))
+                        Err(_) => None,
                     }
-                    Err(_) => None,
-                }
-            };
-            if let Some((last_inputs_snap, last_outputs_snap, scope_batch, gyro_cal)) = drained {
-                // Calibrate Gyro presses from mapping cards: the prompt runs
-                // here, beside the other overlays.
-                crate::gyro_cal_overlay::request(ctx, &self.last_signals, gyro_cal);
-                let scope_count = scope_batch.len();
-                let li_count = last_inputs_snap.len();
-                let lo_count = last_outputs_snap.len();
-                puffin::profile_scope!("display_state_sizes",
-                    format!("scope={} li={} lo={}", scope_count, li_count, lo_count));
-                let mut scope_lookup: HashMap<usize, Vec<Vec<Option<f32>>>> = {
-                    puffin::profile_scope!("scope_lookup_build");
-                    let mut m: HashMap<usize, Vec<Vec<Option<f32>>>> = HashMap::new();
-                    for (uid, sample) in scope_batch {
-                        m.entry(uid).or_default().push(sample);
-                    }
-                    m
                 };
+                if let Some((last_inputs_snap, last_outputs_snap, scope_batch, gyro_cal)) = drained
                 {
-                    puffin::profile_scope!("apply_display_state");
-                    apply_display_state(
-                        &mut self.tabs[self.active_tab].canvas.snarl,
-                        None,
-                        &last_inputs_snap,
-                        &last_outputs_snap,
-                        &mut scope_lookup,
+                    // Calibrate Gyro presses from mapping cards: the prompt runs
+                    // here, beside the other overlays.
+                    crate::gyro_cal_overlay::request(ctx, &self.last_signals, gyro_cal);
+                    let scope_count = scope_batch.len();
+                    let li_count = last_inputs_snap.len();
+                    let lo_count = last_outputs_snap.len();
+                    puffin::profile_scope!(
+                        "display_state_sizes",
+                        format!("scope={} li={} lo={}", scope_count, li_count, lo_count)
                     );
+                    let mut scope_lookup: HashMap<usize, Vec<Vec<Option<f32>>>> = {
+                        puffin::profile_scope!("scope_lookup_build");
+                        let mut m: HashMap<usize, Vec<Vec<Option<f32>>>> = HashMap::new();
+                        for (uid, sample) in scope_batch {
+                            m.entry(uid).or_default().push(sample);
+                        }
+                        m
+                    };
+                    {
+                        puffin::profile_scope!("apply_display_state");
+                        apply_display_state(
+                            &mut self.tabs[self.active_tab].canvas.snarl,
+                            None,
+                            &last_inputs_snap,
+                            &last_outputs_snap,
+                            &mut scope_lookup,
+                        );
+                    }
                 }
             }
-        }
         } // end pull_outputs_and_display scope
 
         // Signal routing and device flushing are handled by the I/O thread.
         // panic_active is already folded into effective_bypass above so the
         // tab-bar indicator and the I/O thread stay in sync from the same source.
-        self.io_bypass.store(effective_bypass[self.active_tab], Ordering::Relaxed);
+        self.io_bypass
+            .store(effective_bypass[self.active_tab], Ordering::Relaxed);
 
         // ── Main window ───────────────────────────────────────────────────────
         // Build live device IDs for the canvas status dots.
@@ -2470,7 +2813,9 @@ impl eframe::App for FlexInputApp {
                     .map(|d| d.id().to_string())
                     .collect()
             };
-            self.devices.iter().map(|d| d.id.clone())
+            self.devices
+                .iter()
+                .map(|d| d.id.clone())
                 .chain(virtual_live)
                 .collect()
         };
@@ -2483,8 +2828,8 @@ impl eframe::App for FlexInputApp {
         self.keep_picker_card_edit_on_its_card();
         self.publish_picker_card_edit(ctx);
 
-        let root_facts = window_facts(ctx, egui::ViewportId::ROOT)
-            .without_hover(ctx, egui::ViewportId::ROOT);
+        let root_facts =
+            window_facts(ctx, egui::ViewportId::ROOT).without_hover(ctx, egui::ViewportId::ROOT);
         // A press keeps it drawing through to the pass that sees the release.
         if ctx.input(|i| i.pointer.any_down()) {
             self.wake_passes = self.wake_passes.max(WAKE_PASSES - 1);
@@ -2492,7 +2837,9 @@ impl eframe::App for FlexInputApp {
         let root_may_freeze = !self.windows_must_draw(ctx) && self.wake_passes == 0;
         self.wake_passes = self.wake_passes.saturating_sub(1);
         let root_freeze_unfocused = self.freeze_unfocused_windows();
-        let root_step = self.main_window_freeze.step(&root_facts, root_may_freeze, root_freeze_unfocused);
+        let root_step =
+            self.main_window_freeze
+                .step(&root_facts, root_may_freeze, root_freeze_unfocused);
         self.root_kept_last_pass = root_step == WindowStep::KeepFrame;
         if root_step == WindowStep::KeepFrame {
             eframe::egui_wgpu::keep_frame_on_screen(egui::ViewportId::ROOT);
@@ -2504,7 +2851,10 @@ impl eframe::App for FlexInputApp {
             }
         } else {
             puffin::profile_scope!("draw_main_window");
-            if self.draw_main_window(ctx, &effective_bypass, &live_device_ids).is_break() {
+            if self
+                .draw_main_window(ctx, &effective_bypass, &live_device_ids)
+                .is_break()
+            {
                 return;
             }
         }
@@ -2516,7 +2866,11 @@ impl eframe::App for FlexInputApp {
         }
         // A link clicked this pass opens the browser once the pass ends, which
         // a pinned main window would cover.
-        if ctx.output(|o| o.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))) {
+        if ctx.output(|o| {
+            o.commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+        }) {
             crate::main_pin::release();
         }
         // The startup pin restore decided at the top of the pass, unless the
@@ -2560,8 +2914,28 @@ impl eframe::App for FlexInputApp {
         {
             puffin::profile_scope!("show_gyro_cal_overlay");
             let fps = self.overlay_fps();
-            crate::gyro_cal_overlay::show(ctx, &mut self.tabs, self.active_tab, &self.last_signals,
-                &self.spike_filter_settings, fps);
+            crate::gyro_cal_overlay::show(
+                ctx,
+                &mut self.tabs,
+                self.active_tab,
+                &self.last_signals,
+                &self.spike_filter_settings,
+                fps,
+            );
+        }
+        // Gyro warm-up: the guided capture, and the connect-time measurement
+        // of a pad whose model has one.
+        {
+            puffin::profile_scope!("show_warmup_overlay");
+            let fps = self.overlay_fps();
+            crate::warmup_overlay::show(
+                ctx,
+                &mut self.tabs,
+                self.active_tab,
+                &self.last_signals,
+                &self.spike_filter_settings,
+                fps,
+            );
         }
         // ── Real World Calibration ────────────────────────────────────────────
         // RWS Aim's calibration widgets on the config overlay (pinned from the module's
@@ -2575,7 +2949,14 @@ impl eframe::App for FlexInputApp {
         {
             puffin::profile_scope!("show_phase_overlay");
             let fps = self.overlay_fps();
-            crate::phase_overlay::show(ctx, &mut self.settings, &mut self.settings_dirty, &self.last_signals, &self.pad_cals, fps);
+            crate::phase_overlay::show(
+                ctx,
+                &mut self.settings,
+                &mut self.settings_dirty,
+                &self.last_signals,
+                &self.pad_cals,
+                fps,
+            );
         }
 
         // ── Config overlay ────────────────────────────────────────────────────
@@ -2609,7 +2990,9 @@ impl eframe::App for FlexInputApp {
         //       repaints are short-circuited, and the only request that
         //       lands is this one, which dictates the rate.
         let has_virtual = !self.active_tab_device_ids.read().unwrap().is_empty();
-        let bg_hz = self.settings.bg_repaint_hz
+        let bg_hz = self
+            .settings
+            .bg_repaint_hz
             .clamp(settings::BG_REPAINT_HZ_MIN, settings::BG_REPAINT_HZ_MAX);
         let bg_interval_ms = 1000_u64 / bg_hz as u64;
         if bg_throttle {
@@ -2624,8 +3007,10 @@ impl eframe::App for FlexInputApp {
         #[cfg(debug_assertions)]
         {
             if self.last_logged_repaint_hz != Some(bg_hz) {
-                eprintln!("[settings] bg_repaint_hz = {} (interval = {} ms)",
-                    bg_hz, bg_interval_ms);
+                eprintln!(
+                    "[settings] bg_repaint_hz = {} (interval = {} ms)",
+                    bg_hz, bg_interval_ms
+                );
                 self.last_logged_repaint_hz = Some(bg_hz);
             }
         }
@@ -2717,12 +3102,15 @@ impl eframe::App for FlexInputApp {
         // plugged in over each other. A persona attaching while the pad it
         // replaces is still live was how an Edge switch ended with neither.
         {
-            let needed: Vec<String> = self.tabs.iter()
+            let needed: Vec<String> = self
+                .tabs
+                .iter()
                 .flat_map(|t| snarl_virtual_device_ids(&t.canvas.snarl))
                 .collect();
             // A failed id whose node was removed should be retryable on re-add:
             // drop it from the failed set once it's no longer referenced.
-            self.failed_device_ids.retain(|id| needed.iter().any(|n| n == id));
+            self.failed_device_ids
+                .retain(|id| needed.iter().any(|n| n == id));
             prune_devices_async(
                 &self.shared_virtual_devices,
                 &mut self.pending_device_ids,
@@ -2788,8 +3176,7 @@ impl eframe::App for FlexInputApp {
         } else {
             // Mirror the eframe default — dark gray, ~70% alpha — so the
             // non-transparent mode looks identical to before.
-            egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180)
-                .to_normalized_gamma_f32()
+            egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
         }
     }
 }
@@ -2890,18 +3277,34 @@ pub(crate) struct NavParamSpec {
 /// the focus HUD.
 #[derive(Clone)]
 pub(crate) enum NavField {
-    Value { key: &'static str, lo: f32, hi: f32, default: f32, step: NavStep },
-    Enum  { key: &'static str, opts: &'static [&'static str] },
-    Toggle { key: &'static str },
+    Value {
+        key: &'static str,
+        lo: f32,
+        hi: f32,
+        default: f32,
+        step: NavStep,
+    },
+    Enum {
+        key: &'static str,
+        opts: &'static [&'static str],
+    },
+    Toggle {
+        key: &'static str,
+    },
     /// Writes two params at once from a chosen option (label, value_a, value_b)
     /// — for the gyro mode rows that set family+axis together.
-    EnumPair { key_a: &'static str, key_b: &'static str,
-               opts: &'static [(&'static str, &'static str, &'static str)] },
+    EnumPair {
+        key_a: &'static str,
+        key_b: &'static str,
+        opts: &'static [(&'static str, &'static str, &'static str)],
+    },
     /// A JSM Config setting, named at runtime because the fields come from the
     /// config TEXT rather than from a fixed table of params — which is also why
     /// it carries a name instead of a `&'static str` key: there is no param to
     /// write, and editing goes back through the same text rewrite a drag uses.
-    JsmValue { name: String },
+    JsmValue {
+        name: String,
+    },
     /// JSM Config's "Calibrate RWC" row. It edits nothing by itself — South
     /// opens the panel, which then owns the pad (`nav_drive_jsm_calibrate`) the
     /// way the command list does. It is a field only so the pad can FOCUS it,
@@ -2918,18 +3321,35 @@ pub(crate) struct NavFieldDef {
 
 /// How a gamepad-settings row is edited.
 pub(crate) enum GpSettingKind {
-    Toggle { key: GpSettingKey },
-    IntSlider { lo: f32, hi: f32, step: f32, key: GpSettingKey },
-    FloatSlider { lo: f32, hi: f32, step: f32, key: GpSettingKey },
+    Toggle {
+        key: GpSettingKey,
+    },
+    IntSlider {
+        lo: f32,
+        hi: f32,
+        step: f32,
+        key: GpSettingKey,
+    },
+    FloatSlider {
+        lo: f32,
+        hi: f32,
+        step: f32,
+        key: GpSettingKey,
+    },
     /// Steps through a fixed list of (value, label) pairs, stopping at the
     /// ends. The underlying value is stored as `f32` (matching IntSlider) but
     /// the display string comes from the label. Used where only some values
     /// are valid or a slider doesn't make sense (the polling and output rates).
-    Cycle { key: GpSettingKey, opts: &'static [(f32, &'static str)] },
+    Cycle {
+        key: GpSettingKey,
+        opts: &'static [(f32, &'static str)],
+    },
     /// Gamepad shortcut chord: South closes the panel and starts a chord
     /// capture for `target` (so the user can press the combo with the panel
     /// out of the way). Displays the currently-assigned combo.
-    ChordLearn { target: crate::gamepad_nav::ChordTarget },
+    ChordLearn {
+        target: crate::gamepad_nav::ChordTarget,
+    },
 }
 
 /// Log the windowing system and the display scale the compositor reports for
@@ -2942,7 +3362,9 @@ fn log_display_scale(ctx: &egui::Context, frame: &eframe::Frame) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::sync::atomic::AtomicU32;
     static LOGGED_BITS: AtomicU32 = AtomicU32::new(0);
-    let Some(scale) = ctx.input(|i| i.viewport().native_pixels_per_point) else { return };
+    let Some(scale) = ctx.input(|i| i.viewport().native_pixels_per_point) else {
+        return;
+    };
     if LOGGED_BITS.swap(scale.to_bits(), Ordering::Relaxed) == scale.to_bits() {
         return;
     }
@@ -2970,21 +3392,34 @@ impl FlexInputApp {
     #[cfg(not(windows))]
     fn raise_focused_hotkeys(&self, ctx: &egui::Context) {
         use crate::pin_hotkey::chord_pressed;
-        if self.panic_learning || self.pin_learning || self.overlay_learning
-            || self.config_overlay_learning || self.edit_overlay_learning
+        if self.panic_learning
+            || self.pin_learning
+            || self.overlay_learning
+            || self.config_overlay_learning
+            || self.edit_overlay_learning
         {
             return;
         }
         let p = &self.panic_shortcut;
         let s = &self.settings;
         ctx.input(|i| {
-            let pin = |c: &PinShortcut| chord_pressed(i, c.ctrl, c.shift, c.alt, c.win, c.key.as_deref());
+            let pin =
+                |c: &PinShortcut| chord_pressed(i, c.ctrl, c.shift, c.alt, c.win, c.key.as_deref());
             for (hit, flag) in [
-                (chord_pressed(i, p.ctrl, p.shift, p.alt, p.win, p.key.as_deref()), &self.panic_toggle_requested),
+                (
+                    chord_pressed(i, p.ctrl, p.shift, p.alt, p.win, p.key.as_deref()),
+                    &self.panic_toggle_requested,
+                ),
                 (pin(&s.pin_shortcut), &self.pin_toggle_requested),
                 (pin(&s.overlay_shortcut), &self.overlay_toggle_requested),
-                (pin(&s.config_overlay_shortcut), &self.config_overlay_toggle_requested),
-                (pin(&s.edit_overlay_shortcut), &self.edit_overlay_toggle_requested),
+                (
+                    pin(&s.config_overlay_shortcut),
+                    &self.config_overlay_toggle_requested,
+                ),
+                (
+                    pin(&s.edit_overlay_shortcut),
+                    &self.edit_overlay_toggle_requested,
+                ),
             ] {
                 if hit {
                     flag.store(true, Ordering::Relaxed);
@@ -3033,14 +3468,12 @@ impl FlexInputApp {
             if size[0] < 100.0 || size[1] < 100.0 {
                 return; // ignore degenerate/transient sizes
             }
-            let pos_changed = self
-                .settings
-                .window_pos
-                .map_or(true, |p| (p[0] - pos[0]).abs() > 1.0 || (p[1] - pos[1]).abs() > 1.0);
-            let size_changed = self
-                .settings
-                .window_size
-                .map_or(true, |s| (s[0] - size[0]).abs() > 1.0 || (s[1] - size[1]).abs() > 1.0);
+            let pos_changed = self.settings.window_pos.map_or(true, |p| {
+                (p[0] - pos[0]).abs() > 1.0 || (p[1] - pos[1]).abs() > 1.0
+            });
+            let size_changed = self.settings.window_size.map_or(true, |s| {
+                (s[0] - size[0]).abs() > 1.0 || (s[1] - size[1]).abs() > 1.0
+            });
             if pos_changed || size_changed {
                 self.settings.window_pos = Some(pos);
                 self.settings.window_size = Some(size);
@@ -3075,7 +3508,11 @@ impl FlexInputApp {
         // enables nav regardless of easy-mode / root focus.
         let config_visible = crate::config_overlay::config_overlay_visible(ctx);
         {
-            let view = if config_visible { crate::canvas::viewer::config_overlay_viewport() } else { egui::ViewportId::ROOT };
+            let view = if config_visible {
+                crate::canvas::viewer::config_overlay_viewport()
+            } else {
+                egui::ViewportId::ROOT
+            };
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::widgets::NAV_VIEW_KEY), view));
         }
         // Closing the overlay mid-edit must not leave the shared nav state
@@ -3098,8 +3535,10 @@ impl FlexInputApp {
         // whenever pin + see-through were both on, treating see-through as a
         // pass-through intent that was never implemented. That left the window
         // pinned, on top, and visible but with nav dead. Removed.
-        let focused = raw_focused || self.settings.pin_active
-            || self.gamepad_nav.alt_tab_active || config_visible;
+        let focused = raw_focused
+            || self.settings.pin_active
+            || self.gamepad_nav.alt_tab_active
+            || config_visible;
 
         // ALL nav-enabled physical gamepads drive the UI at once, merged into one
         // `NavInput` (see `merge_nav_input`): a split Joy-Con pair is one
@@ -3121,20 +3560,35 @@ impl FlexInputApp {
             // feedback loop driving the UI from our own output.
             let nav_excluded_ids = self.own_virtual_device_ids();
             // Eligible = nav-enabled, non-MIDI, not our own virtual loopback.
-            let eligible: Vec<String> = self.devices.iter()
-                .filter(|d| !matches!(d.kind,
-                    flexinput_devices::ControllerKind::MidiIn
-                    | flexinput_devices::ControllerKind::MidiOut))
+            let eligible: Vec<String> = self
+                .devices
+                .iter()
+                .filter(|d| {
+                    !matches!(
+                        d.kind,
+                        flexinput_devices::ControllerKind::MidiIn
+                            | flexinput_devices::ControllerKind::MidiOut
+                    )
+                })
                 .filter(|d| !nav_excluded_ids.contains(&d.id))
-                .filter(|d| *self.gamepad_nav.mode.entry(d.id.clone()).or_insert(nav_default))
+                .filter(|d| {
+                    *self
+                        .gamepad_nav
+                        .mode
+                        .entry(d.id.clone())
+                        .or_insert(nav_default)
+                })
                 .map(|d| d.id.clone())
                 .collect();
 
             const STICK_DZ: f32 = 0.35;
             // Buttons a gamepad shortcut is using never reach nav: the D-pad
             // of a Home+D-pad chord must not also step the selection.
-            let shortcut_owned = self.shortcut_owned.read()
-                .map(|s| s.clone()).unwrap_or_default();
+            let shortcut_owned = self
+                .shortcut_owned
+                .read()
+                .map(|s| s.clone())
+                .unwrap_or_default();
             let prev_pressed = &self.gamepad_nav.prev_pressed;
             // Each pad through its calibration (`pad_cals`), its triggers stepped against
             // their points frame to frame.
@@ -3142,58 +3596,88 @@ impl FlexInputApp {
             let stock = flexinput_engine::eval::PadCalibration::default();
             let trig_cross = &mut self.gamepad_nav.trig_cross;
             trig_cross.retain(|id, _| eligible.contains(id));
-            let inputs: Vec<(String, gn::NavInput)> = eligible.iter().map(|id| {
-                let cal = self.pad_cals.get(id).unwrap_or(&stock);
-                let triggers = trig_cross.entry(id.clone()).or_default();
-                let mut nav = gn::read_nav_input_calibrated(&self.last_signals, id, prev_pressed, cal, triggers, dt);
-                gn::mask_owned(&mut nav, id, &shortcut_owned);
-                (id.clone(), nav)
-            }).collect();
+            let inputs: Vec<(String, gn::NavInput)> = eligible
+                .iter()
+                .map(|id| {
+                    let cal = self.pad_cals.get(id).unwrap_or(&stock);
+                    let triggers = trig_cross.entry(id.clone()).or_default();
+                    let mut nav = gn::read_nav_input_calibrated(
+                        &self.last_signals,
+                        id,
+                        prev_pressed,
+                        cal,
+                        triggers,
+                        dt,
+                    );
+                    gn::mask_owned(&mut nav, id, &shortcut_owned);
+                    (id.clone(), nav)
+                })
+                .collect();
 
             // The pad that shows fresh activity becomes `active_dev`. A press
             // outranks movement, and a still-moving sticky pad keeps the role
             // over another pad's movement, so a drifting stick can't steal it.
-            let moved = |nav: &gn::NavInput| nav.lstick.length() > STICK_DZ
-                || nav.rstick.length() > STICK_DZ
-                || nav.lt_down || nav.rt_down;
-            let sticky = self.gamepad_nav.active_dev.as_ref()
+            let moved = |nav: &gn::NavInput| {
+                nav.lstick.length() > STICK_DZ
+                    || nav.rstick.length() > STICK_DZ
+                    || nav.lt_down
+                    || nav.rt_down
+            };
+            let sticky = self
+                .gamepad_nav
+                .active_dev
+                .as_ref()
                 .filter(|d| eligible.contains(d));
             let sticky_moving = sticky
                 .and_then(|d| inputs.iter().find(|(id, _)| id == d))
                 .is_some_and(|(_, nav)| moved(nav));
-            let newly_active = inputs.iter()
+            let newly_active = inputs
+                .iter()
                 .find(|(_, nav)| !nav.rising.is_empty())
-                .or_else(|| if sticky_moving { None } else {
-                    inputs.iter().find(|(_, nav)| moved(nav))
+                .or_else(|| {
+                    if sticky_moving {
+                        None
+                    } else {
+                        inputs.iter().find(|(_, nav)| moved(nav))
+                    }
                 })
                 .map(|(id, _)| id.clone());
 
             // Resolve the active pad: a newly-active one wins; else keep the
             // sticky pad if still eligible; else seed from the tab's source or
             // the first eligible pad.
-            let chosen = newly_active
-                .or_else(|| sticky.cloned())
-                .or_else(|| {
-                    // Seed: the active tab's source device if it's eligible…
-                    let src = self.tabs[self.active_tab].canvas.snarl
-                        .nodes_ids_data()
-                        .find(|(_, n)| n.value.module_id == "device.source")
-                        .and_then(|(_, n)| n.value.params.get("device_id")
-                            .and_then(|v| v.as_str()).map(|s| s.to_string()));
-                    match src {
-                        Some(s) if eligible.contains(&s) => Some(s),
-                        _ => eligible.first().cloned(),
-                    }
-                });
+            let chosen = newly_active.or_else(|| sticky.cloned()).or_else(|| {
+                // Seed: the active tab's source device if it's eligible…
+                let src = self.tabs[self.active_tab]
+                    .canvas
+                    .snarl
+                    .nodes_ids_data()
+                    .find(|(_, n)| n.value.module_id == "device.source")
+                    .and_then(|(_, n)| {
+                        n.value
+                            .params
+                            .get("device_id")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    });
+                match src {
+                    Some(s) if eligible.contains(&s) => Some(s),
+                    _ => eligible.first().cloned(),
+                }
+            });
 
             if let Some(dev) = chosen {
                 // Start from the active pad (its gyro is the one kept), then
                 // fold every other nav pad in.
-                let mut nav = inputs.iter().find(|(id, _)| *id == dev)
+                let mut nav = inputs
+                    .iter()
+                    .find(|(id, _)| *id == dev)
                     .map(|(_, n)| n.clone())
                     .expect("active nav pad is one of the eligible pads");
                 for (id, other) in &inputs {
-                    if *id != dev { gn::merge_nav_input(&mut nav, other); }
+                    if *id != dev {
+                        gn::merge_nav_input(&mut nav, other);
+                    }
                 }
                 active_dev = Some(dev);
                 active_input = Some(nav);
@@ -3255,9 +3739,15 @@ impl FlexInputApp {
             if !chords.is_empty() {
                 let signals = &self.last_signals;
                 let devs = &nav_devs;
-                let held = |chord: &[String]| devs.iter().any(|d| chord.iter().all(|p| {
-                    signals.get(&(d.clone(), p.clone())).is_some_and(|s| s.as_bool())
-                }));
+                let held = |chord: &[String]| {
+                    devs.iter().any(|d| {
+                        chord.iter().all(|p| {
+                            signals
+                                .get(&(d.clone(), p.clone()))
+                                .is_some_and(|s| s.as_bool())
+                        })
+                    })
+                };
                 self.gamepad_nav.chord_defer.apply(&mut nav, &chords, held);
             }
         }
@@ -3281,8 +3771,12 @@ impl FlexInputApp {
         // A press, a scroll or a touch takes it at once; a move only once the pad has been
         // left alone a moment, as a cursor nudged by something else - a game, a pad's mouse
         // output - moves too.
-        let pad_idle = self.gamepad_nav.last_pad_input.is_none_or(|t| t.elapsed().as_secs_f32() > 0.6);
-        if crate::widgets::pointer_pressed(ctx) || (pad_idle && crate::widgets::pointer_moved(ctx)) {
+        let pad_idle = self
+            .gamepad_nav
+            .last_pad_input
+            .is_none_or(|t| t.elapsed().as_secs_f32() > 0.6);
+        if crate::widgets::pointer_pressed(ctx) || (pad_idle && crate::widgets::pointer_moved(ctx))
+        {
             crate::widgets::note_pointer_activity(ctx);
             self.gamepad_nav.cursor_visible = false;
         }
@@ -3296,9 +3790,7 @@ impl FlexInputApp {
             self.gamepad_nav.last_pad_input = Some(std::time::Instant::now());
         }
 
-        let dt = ctx
-            .input(|i| i.stable_dt)
-            .clamp(0.001, 0.1);
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
 
         // Shortcut-chord toggles are handled entirely by the background watcher
         // (nav-only restricts them to the nav-selected pads via the published
@@ -3407,8 +3899,11 @@ impl FlexInputApp {
         // ── Press-mode picker (modal: up/down move, South apply, East cancel) ─
         if self.gamepad_nav.press_mode_open {
             let mut step_dir: Option<gn::NavDir> = None;
-            if nav.is_rising("dpad_up") { step_dir = Some(gn::NavDir::Up); }
-            else if nav.is_rising("dpad_down") { step_dir = Some(gn::NavDir::Down); }
+            if nav.is_rising("dpad_up") {
+                step_dir = Some(gn::NavDir::Up);
+            } else if nav.is_rising("dpad_down") {
+                step_dir = Some(gn::NavDir::Down);
+            }
             if step_dir.is_none() {
                 if let Some(d) = gn::stick_dir(nav.lstick) {
                     if matches!(d, gn::NavDir::Up | gn::NavDir::Down)
@@ -3443,8 +3938,12 @@ impl FlexInputApp {
         // by the Easy center panel, which owns the preset index/apply logic).
         if self.gamepad_nav.preset_nav_open {
             self.gamepad_nav.preset_nav_step = 0;
-            if nav.is_rising("dpad_up") { self.gamepad_nav.preset_nav_step = -1; }
-            if nav.is_rising("dpad_down") { self.gamepad_nav.preset_nav_step = 1; }
+            if nav.is_rising("dpad_up") {
+                self.gamepad_nav.preset_nav_step = -1;
+            }
+            if nav.is_rising("dpad_down") {
+                self.gamepad_nav.preset_nav_step = 1;
+            }
             if let Some(d) = gn::stick_dir(nav.lstick) {
                 // Discrete step per fresh deflection (no auto-repeat for a list).
                 if self.gamepad_nav.repeat_dir != Some(d) {
@@ -3493,8 +3992,13 @@ impl FlexInputApp {
         // the layout's tabs bound to the triggers wait while a card widget cycles its filter
         // with them.
         let context = self.nav_context_buttons();
-        let free = |chord: Option<&[String]>| !chord.is_some_and(|c| c.iter().any(|p| context.contains(&p.as_str())));
-        let (next, prev) = (self.settings.layout_tab_next_chord.as_deref(), self.settings.layout_tab_prev_chord.as_deref());
+        let free = |chord: Option<&[String]>| {
+            !chord.is_some_and(|c| c.iter().any(|p| context.contains(&p.as_str())))
+        };
+        let (next, prev) = (
+            self.settings.layout_tab_next_chord.as_deref(),
+            self.settings.layout_tab_prev_chord.as_deref(),
+        );
         let tab_step = if free(next) && gn::combo_rising(&nav, next) {
             1
         } else if free(prev) && gn::combo_rising(&nav, prev) {
@@ -3584,12 +4088,18 @@ impl FlexInputApp {
         let config = crate::config_overlay::config_overlay_visible(ctx);
         if config {
             let c = &mut self.tabs[self.active_tab].config;
-            let (tabs, active, selected, selection) =
-                (c.layout_tabs.len(), &mut c.active_tab, &mut c.selected_item, &mut c.selected_items);
+            let (tabs, active, selected, selection) = (
+                c.layout_tabs.len(),
+                &mut c.active_tab,
+                &mut c.selected_item,
+                &mut c.selected_items,
+            );
             if tabs < 2 {
                 return None;
             }
-            let Some(k) = crate::canvas::viewer::stepped_tab(*active, tabs, dir) else { return Some(false) };
+            let Some(k) = crate::canvas::viewer::stepped_tab(*active, tabs, dir) else {
+                return Some(false);
+            };
             *active = k;
             *selected = None;
             selection.clear();
@@ -3604,11 +4114,17 @@ impl FlexInputApp {
             if crate::easy::subpatches::pages(&tab.canvas.snarl).len() < 2 {
                 return None;
             }
-            let Some((id, k)) = crate::easy::subpatches::stepped_page(&tab.canvas.snarl, tab.easy_state.shown, dir)
+            let Some((id, k)) =
+                crate::easy::subpatches::stepped_page(&tab.canvas.snarl, tab.easy_state.shown, dir)
             else {
                 return Some(false);
             };
-            crate::easy::subpatches::show_page(&mut tab.canvas.snarl, &mut tab.easy_state.shown, id, k);
+            crate::easy::subpatches::show_page(
+                &mut tab.canvas.snarl,
+                &mut tab.easy_state.shown,
+                id,
+                k,
+            );
         }
         self.gamepad_nav.module_part = None;
         self.gamepad_nav.module_field = None;
@@ -3624,9 +4140,16 @@ impl FlexInputApp {
         let pins: HashSet<String> = if devices.is_empty() {
             HashSet::new()
         } else {
-            self.nav_context_buttons().into_iter().map(str::to_string).collect()
+            self.nav_context_buttons()
+                .into_iter()
+                .map(str::to_string)
+                .collect()
         };
-        let devices = if pins.is_empty() { HashSet::new() } else { devices.iter().cloned().collect() };
+        let devices = if pins.is_empty() {
+            HashSet::new()
+        } else {
+            devices.iter().cloned().collect()
+        };
         let want = NavClaims { devices, pins };
         if self.nav_claims.read().map(|c| *c != want).unwrap_or(true) {
             if let Ok(mut c) = self.nav_claims.write() {
@@ -3653,17 +4176,32 @@ impl FlexInputApp {
     /// On a stop of a module pinned whole (selected in the sub-patch `outer_id`, or the
     /// config overlay's focused pin): publish it - the part, the field, whether it's worked in
     /// - for the host to ring it rather than the whole widget (`module_part_focus_rect`).
-    pub(crate) fn nav_publish_module_part_focus(&self, ctx: &egui::Context, outer_id: egui_snarl::NodeId) {
-        let Some(part) = self.gamepad_nav.module_part.clone() else { return };
+    pub(crate) fn nav_publish_module_part_focus(
+        &self,
+        ctx: &egui::Context,
+        outer_id: egui_snarl::NodeId,
+    ) {
+        let Some(part) = self.gamepad_nav.module_part.clone() else {
+            return;
+        };
         let worked = self.gamepad_nav.edit_level != crate::gamepad_nav::EditLevel::Widget;
         let field = self.gamepad_nav.module_field;
         if let Some(inner) = self.nav_selected_inner_node(outer_id) {
             let pass = ctx.cumulative_pass_nr();
-            ctx.data_mut(|d| d.insert_temp(crate::canvas::viewer::module_part_focus_id(inner.0), (pass, part, field, worked)));
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    crate::canvas::viewer::module_part_focus_id(inner.0),
+                    (pass, part, field, worked),
+                )
+            });
         }
     }
 
-    pub(crate) fn nav_publish_subpatch_glow(&self, ctx: &egui::Context, outer_id: egui_snarl::NodeId) {
+    pub(crate) fn nav_publish_subpatch_glow(
+        &self,
+        ctx: &egui::Context,
+        outer_id: egui_snarl::NodeId,
+    ) {
         // On a stop of a module pinned whole, the host rings that stop.
         self.nav_publish_module_part_focus(ctx, outer_id);
         // Presence of the key means "draw the nav selection glow"; value =
@@ -3684,12 +4222,13 @@ impl FlexInputApp {
         // The mapping-card glow: the body paints it once it has rendered, from
         // the rects it publishes this pass (NOT inside the remapper body's child
         // layer — that deadlocks epaint).
-        if matches!(self.gamepad_nav.edit_level,
+        if matches!(
+            self.gamepad_nav.edit_level,
             crate::gamepad_nav::EditLevel::RemapScroll
-            | crate::gamepad_nav::EditLevel::RemapCard
-            | crate::gamepad_nav::EditLevel::RemapMove
-            | crate::gamepad_nav::EditLevel::TzCards)
-        {
+                | crate::gamepad_nav::EditLevel::RemapCard
+                | crate::gamepad_nav::EditLevel::RemapMove
+                | crate::gamepad_nav::EditLevel::TzCards
+        ) {
             self.nav_request_remap_card_glow(ctx, outer_id);
         }
     }
@@ -3710,7 +4249,9 @@ impl FlexInputApp {
 
         // Editing a row entered from one of its fields (a module pinned whole): the walk's
         // stop follows the field being edited, so it's where the walk goes on from after.
-        if self.gamepad_nav.edit_level == EditLevel::Editing && self.gamepad_nav.module_field.is_some() {
+        if self.gamepad_nav.edit_level == EditLevel::Editing
+            && self.gamepad_nav.module_field.is_some()
+        {
             self.gamepad_nav.module_field = Some(self.gamepad_nav.field_index);
         }
 
@@ -3763,8 +4304,10 @@ impl FlexInputApp {
         }
 
         // Select on a JSM fader that splits or joins: walked onto or entered, the same.
-        if matches!(self.gamepad_nav.edit_level, EditLevel::Widget | EditLevel::Editing)
-            && self.nav_jsm_pair_select(ctx, outer_id, nav)
+        if matches!(
+            self.gamepad_nav.edit_level,
+            EditLevel::Widget | EditLevel::Editing
+        ) && self.nav_jsm_pair_select(ctx, outer_id, nav)
         {
             return;
         }
@@ -3776,21 +4319,37 @@ impl FlexInputApp {
                 if let Some(step) = step {
                     let stops = self.nav_easy_stops(ctx, outer_id);
                     let cur = self.nav_easy_stop_at(outer_id, &stops);
-                    let next = cur.and_then(|c| gn::step_in_lane(
-                        &mut self.gamepad_nav.easy_lane, outer_id.0 as u64, (c, stops[c].3),
-                        stops.iter().enumerate().filter(|(j, _)| *j != c).map(|(j, s)| (j, s.3)),
-                        step,
-                    ));
+                    let next = cur.and_then(|c| {
+                        gn::step_in_lane(
+                            &mut self.gamepad_nav.easy_lane,
+                            outer_id.0 as u64,
+                            (c, stops[c].3),
+                            stops
+                                .iter()
+                                .enumerate()
+                                .filter(|(j, _)| *j != c)
+                                .map(|(j, s)| (j, s.3)),
+                            step,
+                        )
+                    });
                     // Seamless cross LEFT into the Devices panel: when already at the left-most
                     // stop (a real selection with nothing left of it) and the panel is visible,
                     // hand focus to the panel instead of staying put. Consumes this frame; the
                     // panel takes over next frame.
-                    if step == gn::NavStep::LEFT && cur.is_some() && next.is_none() && !self.easy_left_panel_collapsed {
+                    if step == gn::NavStep::LEFT
+                        && cur.is_some()
+                        && next.is_none()
+                        && !self.easy_left_panel_collapsed
+                    {
                         let targets: Vec<gn::LeftNavTarget> = ctx
-                            .data(|d| d.get_temp::<(u64, Vec<gn::LeftNavTarget>)>(gn::left_targets_id()))
+                            .data(|d| {
+                                d.get_temp::<(u64, Vec<gn::LeftNavTarget>)>(gn::left_targets_id())
+                            })
                             .map(|(_, t)| t)
                             .unwrap_or_default();
-                        if let Some(idx) = gn::nearest_target_rect_in_dir(&targets, None, NavDir::Left) {
+                        if let Some(idx) =
+                            gn::nearest_target_rect_in_dir(&targets, None, NavDir::Left)
+                        {
                             self.gamepad_nav.left_selected = Some(idx);
                             self.gamepad_nav.repeat_dir = None;
                             self.gamepad_nav.repeat_accum = 0.0;
@@ -3798,12 +4357,21 @@ impl FlexInputApp {
                         }
                     }
                     // Nothing selected yet: the top-left-most stop.
-                    let next = next.or_else(|| cur.is_none().then(|| {
-                        stops.iter().enumerate()
-                            .min_by(|a, b| (a.1.3.top(), a.1.3.left()).partial_cmp(&(b.1.3.top(), b.1.3.left()))
-                                .unwrap_or(std::cmp::Ordering::Equal))
-                            .map(|(j, _)| j)
-                    }).flatten());
+                    let next = next.or_else(|| {
+                        cur.is_none()
+                            .then(|| {
+                                stops
+                                    .iter()
+                                    .enumerate()
+                                    .min_by(|a, b| {
+                                        (a.1 .3.top(), a.1 .3.left())
+                                            .partial_cmp(&(b.1 .3.top(), b.1 .3.left()))
+                                            .unwrap_or(std::cmp::Ordering::Equal)
+                                    })
+                                    .map(|(j, _)| j)
+                            })
+                            .flatten()
+                    });
                     if let Some(j) = next {
                         let stop = stops[j].clone();
                         self.nav_select_easy_stop(outer_id, &stop);
@@ -3813,15 +4381,15 @@ impl FlexInputApp {
                 // the cursor is over (the cursor's whole point: visually pick the target). Only
                 // then do we act on it. Falls through to act on the existing selection when the
                 // cursor isn't over any stop.
-                if (nav.is_rising("btn_south") || rt_rising)
-                    && self.gamepad_nav.cursor_visible
-                {
+                if (nav.is_rising("btn_south") || rt_rising) && self.gamepad_nav.cursor_visible {
                     if let Some(stop) = self.nav_cursor_hit_stop(ctx, outer_id) {
                         self.nav_select_easy_stop(outer_id, &stop);
                     }
                 }
                 // On a section heading of a module pinned whole: South folds or unfolds it.
-                if (nav.is_rising("btn_south") || rt_rising) && self.nav_flip_section_fold(ctx, outer_id) {
+                if (nav.is_rising("btn_south") || rt_rising)
+                    && self.nav_flip_section_fold(ctx, outer_id)
+                {
                     return;
                 }
                 let kind = self.nav_selected_kind(outer_id);
@@ -3845,7 +4413,8 @@ impl FlexInputApp {
                         self.gamepad_nav.curve_dot = 0;
                         self.gamepad_nav.curve_sustain_focus = false;
                         self.gamepad_nav.edit_baseline = Some(Box::new(
-                            self.tabs[self.active_tab].canvas.snapshot_for_undo()));
+                            self.tabs[self.active_tab].canvas.snapshot_for_undo(),
+                        ));
                     }
                     let _ = lt_rising;
                 } else if matches!(kind, NavWidgetKind::Remapper) {
@@ -3882,18 +4451,23 @@ impl FlexInputApp {
                                 // Switch: toggle immediately, one undo entry.
                                 let base = self.tabs[self.active_tab].canvas.snapshot_for_undo();
                                 if self.nav_toggle_switch(outer_id) {
-                                    self.tabs[self.active_tab].canvas.commit_undo_if_changed(base);
+                                    self.tabs[self.active_tab]
+                                        .canvas
+                                        .commit_undo_if_changed(base);
                                 }
                             }
-                            NavWidgetKind::Value | NavWidgetKind::Dropdown
+                            NavWidgetKind::Value
+                            | NavWidgetKind::Dropdown
                             | NavWidgetKind::MultiField => {
                                 self.gamepad_nav.edit_level = EditLevel::Editing;
                                 self.gamepad_nav.fine_increment = false;
                                 // On a field of a module pinned whole: that field.
-                                self.gamepad_nav.field_index = self.gamepad_nav.module_field.unwrap_or(0);
+                                self.gamepad_nav.field_index =
+                                    self.gamepad_nav.module_field.unwrap_or(0);
                                 // Snapshot for a single coalesced undo entry on exit.
                                 self.gamepad_nav.edit_baseline = Some(Box::new(
-                                    self.tabs[self.active_tab].canvas.snapshot_for_undo()));
+                                    self.tabs[self.active_tab].canvas.snapshot_for_undo(),
+                                ));
                                 // Dropdown: open its real popup so all options are
                                 // visible while cycling (the pinned combo is a
                                 // custom button with an egui-memory popup flag).
@@ -3903,8 +4477,10 @@ impl FlexInputApp {
                             }
                             // Curve / Remapper / TouchZones(+Cards) are handled by
                             // the dedicated branches above; unreachable here.
-                            NavWidgetKind::Curve | NavWidgetKind::Remapper
-                            | NavWidgetKind::TouchZones | NavWidgetKind::TouchZoneCards
+                            NavWidgetKind::Curve
+                            | NavWidgetKind::Remapper
+                            | NavWidgetKind::TouchZones
+                            | NavWidgetKind::TouchZoneCards
                             | NavWidgetKind::None => {}
                         }
                     }
@@ -3930,12 +4506,16 @@ impl FlexInputApp {
                     self.gamepad_nav.edit_level = EditLevel::Widget;
                     self.nav_set_dropdown_popup(ctx, outer_id, false);
                     if let Some(baseline) = self.gamepad_nav.edit_baseline.take() {
-                        self.tabs[self.active_tab].canvas.commit_undo_if_changed(*baseline);
+                        self.tabs[self.active_tab]
+                            .canvas
+                            .commit_undo_if_changed(*baseline);
                     }
                 } else if matches!(kind, NavWidgetKind::MultiField) {
                     // Unified multi-field editor: left/right pick a field, up/down
                     // & stick edit it, West=fine, North=reset, South=cycle/toggle.
-                    self.nav_drive_fields(ctx, outer_id, nav, dt, step_dir, rt_rising, lt_rising, mag);
+                    self.nav_drive_fields(
+                        ctx, outer_id, nav, dt, step_dir, rt_rising, lt_rising, mag,
+                    );
                 } else if matches!(kind, NavWidgetKind::Dropdown) {
                     // Real Dropdown (dynamic options param): up/down or South/RT
                     // cycles; South/RT also confirm-exits to widget level.
@@ -3950,7 +4530,9 @@ impl FlexInputApp {
                         self.gamepad_nav.edit_level = EditLevel::Widget;
                         self.nav_set_dropdown_popup(ctx, outer_id, false);
                         if let Some(baseline) = self.gamepad_nav.edit_baseline.take() {
-                            self.tabs[self.active_tab].canvas.commit_undo_if_changed(*baseline);
+                            self.tabs[self.active_tab]
+                                .canvas
+                                .commit_undo_if_changed(*baseline);
                         }
                     }
                 } else {
@@ -3979,10 +4561,14 @@ impl FlexInputApp {
                         // you can feel it must be adjusted with the other one.
                         let stick = self
                             .nav_selected_element(outer_id)
-                            .and_then(|(m, e)| (m == "module.jsm")
-                                .then(|| crate::canvas::viewer::jsm_knob_name_of(&e)
-                                    .map(str::to_string))
-                                .flatten())
+                            .and_then(|(m, e)| {
+                                (m == "module.jsm")
+                                    .then(|| {
+                                        crate::canvas::viewer::jsm_knob_name_of(&e)
+                                            .map(str::to_string)
+                                    })
+                                    .flatten()
+                            })
                             .filter(|name| self.nav_tuning_takes_lstick(outer_id, name))
                             .map(|_| nav.rstick)
                             .unwrap_or(nav.lstick);
@@ -4012,22 +4598,15 @@ impl FlexInputApp {
                 self.nav_drive_remap_move(ctx, outer_id, nav, step_dir);
             }
             EditLevel::TzLines | EditLevel::TzGrab => {
-                self.nav_drive_touch_zones(ctx, outer_id, nav, dt, step_dir, rt_rising, lt_rising, mag);
+                self.nav_drive_touch_zones(
+                    ctx, outer_id, nav, dt, step_dir, rt_rising, lt_rising, mag,
+                );
             }
             EditLevel::TzCards => {
                 self.nav_drive_tz_cards(ctx, outer_id, nav, step_dir, rt_rising, lt_rising);
             }
         }
     }
-
-
-
-
-
-
-
-
-
 
     /// Enter the Alt+Tab window switcher: hold Alt and tap Tab once. Keeps
     /// Alt held while Select stays down; releasing Select commits.
@@ -4079,10 +4658,18 @@ impl FlexInputApp {
             let mag = rs.length();
             if self.gamepad_nav.rs_arrow_armed && mag > 0.6 {
                 let dir = if rs.x.abs() >= rs.y.abs() {
-                    if rs.x >= 0.0 { "arrowright" } else { "arrowleft" }
+                    if rs.x >= 0.0 {
+                        "arrowright"
+                    } else {
+                        "arrowleft"
+                    }
                 } else {
                     // Screen Y grows downward; stick +y is up.
-                    if rs.y >= 0.0 { "arrowup" } else { "arrowdown" }
+                    if rs.y >= 0.0 {
+                        "arrowup"
+                    } else {
+                        "arrowdown"
+                    }
                 };
                 if let Some(tapper) = &mut self.gamepad_nav.key_tapper {
                     tapper.tap(dir);
@@ -4108,11 +4695,26 @@ impl FlexInputApp {
     /// (face / shoulder / digital-trigger / stick-click / dpad / system). No
     /// pin is excluded — North is just as bindable as any other.
     const CHORD_PINS: &[&str] = &[
-        "btn_south", "btn_east", "btn_west", "btn_north",
-        "btn_lb", "btn_rb", "btn_lt_dig", "btn_rt_dig",
-        "btn_ls", "btn_rs", "btn_start", "btn_back",
-        "btn_guide", "btn_touchpad", "btn_mute", "btn_capture",
-        "dpad_up", "dpad_down", "dpad_left", "dpad_right",
+        "btn_south",
+        "btn_east",
+        "btn_west",
+        "btn_north",
+        "btn_lb",
+        "btn_rb",
+        "btn_lt_dig",
+        "btn_rt_dig",
+        "btn_ls",
+        "btn_rs",
+        "btn_start",
+        "btn_back",
+        "btn_guide",
+        "btn_touchpad",
+        "btn_mute",
+        "btn_capture",
+        "dpad_up",
+        "dpad_down",
+        "dpad_left",
+        "dpad_right",
     ];
 
     /// System buttons allowed to bind a shortcut ON THEIR OWN (no combo): the
@@ -4130,14 +4732,15 @@ impl FlexInputApp {
         if self.gamepad_nav.chord_learn.is_some_and(|t| t.in_app()) {
             return !draft.is_empty()
                 && draft != ["btn_east"]
-                && draft.iter().all(|p| crate::gamepad_nav::NAV_BUTTONS.contains(&p.as_str()));
+                && draft
+                    .iter()
+                    .all(|p| crate::gamepad_nav::NAV_BUTTONS.contains(&p.as_str()));
         }
         match draft.len() {
             0 => false,
             1 => {
                 let pin = draft[0].as_str();
-                Self::STANDALONE_CHORD_PINS.contains(&pin)
-                    && !self.shortcut_button_taken(pin)
+                Self::STANDALONE_CHORD_PINS.contains(&pin) && !self.shortcut_button_taken(pin)
             }
             _ => true,
         }
@@ -4146,8 +4749,9 @@ impl FlexInputApp {
     /// True when `pin` is read as a mapping input in any tab's patch (top-level
     /// or a nested sub-patch), so it shouldn't double as a standalone shortcut.
     fn shortcut_button_taken(&self, pin: &str) -> bool {
-        self.tabs.iter().any(|t|
-            crate::canvas::viewer::pin_used_as_mapping_input(&t.canvas.snarl, pin))
+        self.tabs
+            .iter()
+            .any(|t| crate::canvas::viewer::pin_used_as_mapping_input(&t.canvas.snarl, pin))
     }
 
     /// Shortcut-chord capture for the DESKTOP Settings window (mouse-started
@@ -4157,15 +4761,24 @@ impl FlexInputApp {
     fn drive_chord_learn_desktop(&mut self) {
         let excluded = self.own_virtual_device_ids();
         let mut held: Vec<String> = Vec::new();
-        for d in self.devices.iter().filter(|d| !matches!(d.kind,
-            flexinput_devices::ControllerKind::MidiIn
-            | flexinput_devices::ControllerKind::MidiOut))
+        for d in self
+            .devices
+            .iter()
+            .filter(|d| {
+                !matches!(
+                    d.kind,
+                    flexinput_devices::ControllerKind::MidiIn
+                        | flexinput_devices::ControllerKind::MidiOut
+                )
+            })
             .filter(|d| !excluded.contains(&d.id))
         {
             for pin in Self::CHORD_PINS {
-                let down = self.last_signals
+                let down = self
+                    .last_signals
                     .get(&(d.id.clone(), pin.to_string()))
-                    .map(|s| s.as_bool()).unwrap_or(false);
+                    .map(|s| s.as_bool())
+                    .unwrap_or(false);
                 if down && !held.iter().any(|q| q == pin) {
                     held.push(pin.to_string());
                 }
@@ -4173,7 +4786,9 @@ impl FlexInputApp {
         }
         let held_any = !held.is_empty();
         if !self.gamepad_nav.chord_arm_idle {
-            if !held_any { self.gamepad_nav.chord_arm_idle = true; }
+            if !held_any {
+                self.gamepad_nav.chord_arm_idle = true;
+            }
             return;
         }
         for pin in &held {
@@ -4205,7 +4820,8 @@ impl FlexInputApp {
     /// and LATCH into the target setting the moment everything releases (after
     /// at least one button was held). East aborts with no binding written.
     fn drive_gp_chord_capture(&mut self, nav: &crate::gamepad_nav::NavInput) {
-        let held: Vec<String> = Self::CHORD_PINS.iter()
+        let held: Vec<String> = Self::CHORD_PINS
+            .iter()
             .filter(|p| nav.pressed.contains(**p))
             .map(|p| p.to_string())
             .collect();
@@ -4215,7 +4831,9 @@ impl FlexInputApp {
         // since learn started — otherwise the (still-held) South that opened the
         // capture lands in the combo.
         if !self.gamepad_nav.chord_arm_idle {
-            if !held_any { self.gamepad_nav.chord_arm_idle = true; }
+            if !held_any {
+                self.gamepad_nav.chord_arm_idle = true;
+            }
             return;
         }
 
@@ -4261,7 +4879,9 @@ impl FlexInputApp {
         if single && !target.is_some_and(ChordTarget::in_app) {
             let mode = target.and_then(|t| self.settings.chord_mode_mut(t));
             if let Some(m) = mode {
-                if m == "down" { *m = "long".to_string(); }
+                if m == "down" {
+                    *m = "long".to_string();
+                }
             }
         }
         self.settings_dirty = true;
@@ -4298,7 +4918,7 @@ impl FlexInputApp {
             // magnitude (slow start, fast late when rs_exp > 1).
             let speed = rs_max * mag.clamp(0.0, 1.0).powf(rs_exp);
             let dir = rs / mag; // unit vector
-            // Stick +y is up; screen y grows down → negate y.
+                                // Stick +y is up; screen y grows down → negate y.
             gn.cursor_pos += egui::vec2(dir.x, -dir.y) * speed * dt;
             gn.cursor_visible = true;
             gn.cursor_last_move = std::time::Instant::now();
@@ -4319,8 +4939,7 @@ impl FlexInputApp {
     /// config overlay so both draw the SAME cursor. Returns a cheap handle clone.
     pub(crate) fn nav_cursor_tex(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         if self.gamepad_nav.cursor_tex.is_none() {
-            const CURSOR_SVG: &str =
-                include_str!("../../../app/assets/flair_circle_target_с.svg");
+            const CURSOR_SVG: &str = include_str!("../../../app/assets/flair_circle_target_с.svg");
             let accent = ctx.style().visuals.selection.stroke.color;
             if let Some(img) = crate::canvas::viewer::rasterize_svg_recolored(
                 CURSOR_SVG, 128, 128, "override", accent,
@@ -4346,7 +4965,9 @@ impl FlexInputApp {
         if self.nav_cursor_tex(ctx).is_none() {
             return;
         }
-        let Some(tex) = &self.gamepad_nav.cursor_tex else { return; };
+        let Some(tex) = &self.gamepad_nav.cursor_tex else {
+            return;
+        };
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::new("gp_nav_cursor_layer"),
@@ -4367,7 +4988,9 @@ impl FlexInputApp {
     /// silenced (`reset_outputs()`) immediately so a drifting axis from
     /// the old tab doesn't leak into the new tab's idle frame.
     fn set_active_tab(&mut self, idx: usize) {
-        if idx == self.active_tab { return; }
+        if idx == self.active_tab {
+            return;
+        }
         self.active_tab = idx;
         self.refresh_active_tab_device_ids();
         // Silence everything not referenced by the new active tab. The I/O
@@ -4387,9 +5010,10 @@ impl FlexInputApp {
     /// canvas. Cheap; call whenever the canvas content changes in a way
     /// that adds/removes a device.sink node.
     fn refresh_active_tab_device_ids(&self) {
-        let ids: HashSet<String> = snarl_virtual_device_ids(
-            &self.tabs[self.active_tab].canvas.snarl,
-        ).into_iter().collect();
+        let ids: HashSet<String> =
+            snarl_virtual_device_ids(&self.tabs[self.active_tab].canvas.snarl)
+                .into_iter()
+                .collect();
         // Write only when the set actually changed. This is called once per
         // frame (so a feedback-source device's id is reliably present for the
         // I/O thread's output routing — it used to be refreshed only on canvas
@@ -4493,11 +5117,13 @@ impl FlexInputApp {
                 let painter = ui.painter();
                 let card_w = 320.0_f32.min(screen.width() - 40.0);
                 let card_h = 110.0;
-                let card = egui::Rect::from_center_size(
-                    screen.center(),
-                    egui::vec2(card_w, card_h),
+                let card =
+                    egui::Rect::from_center_size(screen.center(), egui::vec2(card_w, card_h));
+                painter.rect_filled(
+                    card,
+                    egui::CornerRadius::same(10),
+                    crate::settings::tinted_gray(32),
                 );
-                painter.rect_filled(card, egui::CornerRadius::same(10), crate::settings::tinted_gray(32));
                 painter.rect_stroke(
                     card,
                     egui::CornerRadius::same(10),
@@ -4515,7 +5141,11 @@ impl FlexInputApp {
                 child.add_space(8.0);
                 child.label(egui::RichText::new(&progress.label).strong());
                 if let Some(detail) = &progress.detail {
-                    child.label(egui::RichText::new(detail).small().color(crate::settings::tinted_gray(170)));
+                    child.label(
+                        egui::RichText::new(detail)
+                            .small()
+                            .color(crate::settings::tinted_gray(170)),
+                    );
                 }
                 // Keep the spinner animating while visible.
                 ui.ctx().request_repaint();
@@ -4604,10 +5234,13 @@ impl FlexInputApp {
             self.pending_device_ids.insert(id.clone());
             self.failed_device_ids.remove(id); // give them a fresh chance
         }
-        let _ = self.device_ops.tx.send(crate::device_ops::DeviceOp::Reinstall {
-            device_ids,
-            current,
-        });
+        let _ = self
+            .device_ops
+            .tx
+            .send(crate::device_ops::DeviceOp::Reinstall {
+                device_ids,
+                current,
+            });
     }
 
     /// The "Uninstall HIDMaestro drivers" confirm dialog. On confirm, tears down
@@ -4690,7 +5323,10 @@ impl FlexInputApp {
         for id in &device_ids {
             self.pending_device_ids.remove(id);
         }
-        let _ = self.device_ops.tx.send(crate::device_ops::DeviceOp::Uninstall { current });
+        let _ = self
+            .device_ops
+            .tx
+            .send(crate::device_ops::DeviceOp::Uninstall { current });
     }
 
     /// Flip the always-on-top pin state. Sends the matching `WindowLevel`
@@ -4799,7 +5435,9 @@ impl FlexInputApp {
         self.settings_dirty = true;
         self.pin_restore_minimized = false;
         if tell_winit {
-            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                egui::WindowLevel::Normal,
+            ));
         }
         if let Some(hwnd) = self.self_hwnd {
             crate::process_list::drop_topmost(hwnd);
@@ -4819,9 +5457,6 @@ impl FlexInputApp {
     // overshoot on the taskbar edge for borderless windows. That can
     // be fixed properly later by subclassing the window proc and
     // handling WM_GETMINMAXINFO to clamp to work area.)
-
-
-
 
     /// Device ids in `self.devices` that are FlexInput's OWN virtual output
     /// pads looping back through the OS as physical gamepads. These must be
@@ -4860,16 +5495,20 @@ impl FlexInputApp {
             for d in pool.iter() {
                 let kind = match flexinput_virtual::kind_prefix(d.id()).as_str() {
                     "virtual.xinput" => Some(flexinput_devices::ControllerKind::XInput),
-                    "virtual.ds4"    => Some(flexinput_devices::ControllerKind::DualShock4),
+                    "virtual.ds4" => Some(flexinput_devices::ControllerKind::DualShock4),
                     _ => None, // virtual.hm.* handled by Tier 1
                 };
-                if let Some(k) = kind { *to_skip.entry(k).or_insert(0) += 1; }
+                if let Some(k) = kind {
+                    *to_skip.entry(k).or_insert(0) += 1;
+                }
             }
         }
         for (k, n) in to_skip.iter() {
             let mut remaining = *n;
             for i in (0..self.devices.len()).rev() {
-                if remaining == 0 { break; }
+                if remaining == 0 {
+                    break;
+                }
                 let d = &self.devices[i];
                 if d.kind == *k && !owned.contains(&d.id) {
                     owned.insert(d.id.clone());
@@ -4879,21 +5518,11 @@ impl FlexInputApp {
         }
         owned
     }
-
-
-
 }
-
-
 
 // ── Display node history update ───────────────────────────────────────────────
 
 const HISTORY_LEN: usize = 20000;
-
-
-
-
-
 
 #[cfg(test)]
 mod macro_ordering_tests {
@@ -4923,8 +5552,10 @@ mod macro_ordering_tests {
         let mut snarl: Snarl<NodeData> = Snarl::new();
         let mut mac = bare_node("module.macro");
         mac.outputs = vec![PinDescriptor::new("Ping", SignalType::Bool)];
-        mac.params.insert("output_pin_ids".into(),
-            serde_json::json!(["macro:aabbccdd"]));
+        mac.params.insert(
+            "output_pin_ids".into(),
+            serde_json::json!(["macro:aabbccdd"]),
+        );
         snarl.insert_node(egui::pos2(0.0, 0.0), mac);
         snarl.insert_node(egui::pos2(100.0, 0.0), bare_node("module.remapper"));
 
@@ -4939,7 +5570,8 @@ mod macro_ordering_tests {
         let mut snarl: Snarl<NodeData> = Snarl::new();
         let mut sp_node = bare_node("subpatch");
         let mut sp = UiSubPatch::default();
-        sp.snarl.insert_node(egui::pos2(0.0, 0.0), bare_node("module.macro"));
+        sp.snarl
+            .insert_node(egui::pos2(0.0, 0.0), bare_node("module.macro"));
         sp_node.subpatch = Some(Box::new(sp));
         snarl.insert_node(egui::pos2(0.0, 0.0), sp_node);
         snarl.insert_node(egui::pos2(100.0, 0.0), bare_node("processing.gyro_3dof"));

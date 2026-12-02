@@ -1,10 +1,10 @@
 pub mod area;
-pub mod frames;
-pub mod haptic_pcm;
-pub mod imu;
 pub mod automap;
 pub mod busmap;
 pub mod flick;
+pub mod frames;
+pub mod haptic_pcm;
+pub mod imu;
 pub mod layers;
 pub mod macros;
 pub mod media;
@@ -14,11 +14,12 @@ pub mod module;
 pub mod own_virtual;
 pub mod patch;
 pub mod paths;
+pub mod pinkey;
 pub mod raw_pad;
 pub mod sdl_db;
-pub mod pinkey;
 pub mod signal;
 pub mod touchzones;
+pub mod warmup;
 
 pub use busmap::{BusMap, BusView, PinSigs};
 pub use module::{Module, ModuleDescriptor, ModuleFactory, ModuleRegistration, PinDescriptor};

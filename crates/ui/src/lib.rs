@@ -1,55 +1,52 @@
 mod app;
 mod canvas;
 mod capture;
-mod device_led;
-mod device_ops;
+mod config_overlay;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
+mod device_led;
+mod device_ops;
 mod easy;
 mod gamepad_nav;
-mod hidhide_toggle;
-mod kbm_picker;
-mod layers;
-#[cfg(target_os = "linux")]
-mod kwin;
-mod licenses;
 mod guide_watcher;
 mod gyro_cal_overlay;
-mod rws_cal;
+mod hidhide_toggle;
+mod kbm_picker;
+#[cfg(target_os = "linux")]
+mod kwin;
+mod layers;
+mod licenses;
 mod macro_icons;
 mod main_pin;
-mod module_ui_info;
 mod menu_overlay;
+mod module_ui_info;
 mod monitors;
-mod config_overlay;
 mod overlay;
-mod phase_overlay;
 mod panels;
 mod panic_hotkey;
+mod phase_overlay;
+mod rws_cal;
 // Windows-only: times itself with GetProcessTimes and a Win32 sampler.
+pub mod model;
 #[cfg(all(test, windows))]
 mod perf_bench;
 mod pin_hotkey;
-mod raw_learn;
-mod touch;
-mod widgets;
 pub mod process_list;
+mod raw_learn;
 mod settings;
 #[cfg(target_os = "linux")]
 mod thread_cpu;
+mod touch;
+mod warmup_overlay;
+mod widgets;
 mod win_app;
 #[cfg(target_os = "linux")]
 mod xwayland;
-pub mod model;
 
 pub use app::{render_app_icon, FlexInputApp};
 pub use canvas::UiPatch;
-pub use model::{load_controller_model, ControllerModel, Mesh, Part};
-pub use settings::{
-    clear_render_attempt, read_render_attempt, startup_renderer_choice, startup_window_geometry,
-    write_render_attempt, RendererChoice, WindowGeometry,
-};
-pub use win_app::{onscreen_position, try_become_primary_instance};
+#[cfg(target_os = "linux")]
+pub use desktop_entry::install as install_desktop_entry;
 /// The Linux controller-hiding helper (this binary, run as root through
 /// pkexec): see `flexinput_devices::linux_hide`.
 #[cfg(target_os = "linux")]
@@ -57,8 +54,12 @@ pub use flexinput_devices::linux_hide::{
     open_or_private as linux_open_or_private, run_helper as run_linux_hide_helper,
     HELPER_FLAG as LINUX_HIDE_HELPER_FLAG,
 };
-#[cfg(target_os = "linux")]
-pub use desktop_entry::install as install_desktop_entry;
+pub use model::{load_controller_model, ControllerModel, Mesh, Part};
+pub use settings::{
+    clear_render_attempt, read_render_attempt, startup_renderer_choice, startup_window_geometry,
+    write_render_attempt, RendererChoice, WindowGeometry,
+};
+pub use win_app::{onscreen_position, try_become_primary_instance};
 #[cfg(target_os = "linux")]
 pub use xwayland::event_loop_hook;
 
@@ -83,12 +84,17 @@ pub const APP_ID: &str = "flexinput";
 /// hook, so every step is fallible and silently ignored on error. The log is
 /// appended (not truncated) and capped so it can't grow without bound.
 pub fn log_crash(kind: &str, detail: &str) {
-    let Some(dir) = flexinput_core::paths::app_data_dir() else { return; };
+    let Some(dir) = flexinput_core::paths::app_data_dir() else {
+        return;
+    };
     let path = dir.join("crash.log");
 
     // Cap the log: if it's grown past ~256 KiB, start fresh so a relaunch loop
     // can't fill the disk. (We can't easily rotate from a panic hook.)
-    if std::fs::metadata(&path).map(|m| m.len() > 256 * 1024).unwrap_or(false) {
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > 256 * 1024)
+        .unwrap_or(false)
+    {
         let _ = std::fs::remove_file(&path);
     }
 
@@ -101,7 +107,11 @@ pub fn log_crash(kind: &str, detail: &str) {
         .unwrap_or(0);
     let entry = format!("[unix:{secs}] {kind}\n{detail}\n\n");
 
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = f.write_all(entry.as_bytes());
     }
 }
@@ -146,7 +156,10 @@ pub fn relaunch_self_and_exit() -> ! {
             .env(GPU_RECOVERY_ENV, "1")
             .spawn()
         {
-            Ok(_) => eprintln!("Relaunched FlexInput after GPU device loss: {}", exe.display()),
+            Ok(_) => eprintln!(
+                "Relaunched FlexInput after GPU device loss: {}",
+                exe.display()
+            ),
             Err(e) => eprintln!("Failed to relaunch FlexInput after GPU device loss: {e}"),
         }
     } else {
@@ -187,7 +200,10 @@ pub fn relaunch_self_stalled_and_exit() -> ! {
             .env(GPU_STALL_ENV, "1")
             .spawn()
         {
-            Ok(_) => eprintln!("Relaunched FlexInput (stalled) after backgrounded GPU loss: {}", exe.display()),
+            Ok(_) => eprintln!(
+                "Relaunched FlexInput (stalled) after backgrounded GPU loss: {}",
+                exe.display()
+            ),
             Err(e) => eprintln!("Failed to relaunch FlexInput after backgrounded GPU loss: {e}"),
         }
     }

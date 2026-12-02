@@ -85,7 +85,7 @@ const MAX_BIAS_DPS: f32 = 10.0;
 const STALL_S: f64 = 0.3;
 /// How long a pad's spike filter gets to deliver its first captured sample
 /// before the pad falls back to its live pins.
-const CAPTURE_GRACE_S: f64 = 0.8;
+pub(crate) const CAPTURE_GRACE_S: f64 = 0.8;
 /// Gives up when the pads haven't all finished by then.
 const TIMEOUT_S: f64 = 45.0;
 /// A second press this soon after the first joins the session rather than
@@ -119,7 +119,7 @@ pub(crate) struct GyroCal {
 
 /// Where a pad's samples come from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Source {
+pub(crate) enum Source {
     /// Waiting for its spike filter's capture to deliver.
     Pending,
     /// What its spike filter is fed — every sample, spikes included.
@@ -249,11 +249,16 @@ impl PadCal {
     /// The last [`STEADY_S`] are covered (give or take a frame) and
     /// [`steady`].
     fn still(&self, now: f64) -> bool {
-        let win: Vec<Sample> = self.recent.iter()
+        let win: Vec<Sample> = self
+            .recent
+            .iter()
             .filter(|(t, _)| now - t <= STEADY_S)
             .map(|(_, s)| *s)
             .collect();
-        let covered = self.recent.iter().find(|(t, _)| now - t <= STEADY_S)
+        let covered = self
+            .recent
+            .iter()
+            .find(|(t, _)| now - t <= STEADY_S)
             .is_some_and(|(t0, _)| now - t0 >= STEADY_S * 0.6);
         covered && steady(&win)
     }
@@ -272,10 +277,18 @@ impl PadCal {
         if self.finished() || matches!(self.spikes, SpikeCheck::Analysing(_)) {
             return 1.0;
         }
-        let total = if self.source == Source::Signals { CAL_S } else { SPIKE_S };
+        let total = if self.source == Source::Signals {
+            CAL_S
+        } else {
+            SPIKE_S
+        };
         let held = self.since.map_or(0.0, |s| now - s);
         let p = (held / total).clamp(0.0, 1.0) as f32;
-        if self.gyro.is_some() { p.max(gyro_share(self.source)) } else { p }
+        if self.gyro.is_some() {
+            p.max(gyro_share(self.source))
+        } else {
+            p
+        }
     }
 
     /// Refresh the scope's spike marks while the pad is still.
@@ -292,7 +305,9 @@ impl PadCal {
         let det = spike_tune::detect(&samples);
         // The newest few have no baseline to their right yet.
         let settled = samples.len() - spike_tune::BASE_R;
-        self.marks = det.flags[..settled].iter().zip(&self.recent)
+        self.marks = det.flags[..settled]
+            .iter()
+            .zip(&self.recent)
             .filter(|(f, _)| **f)
             .map(|(_, (t, _))| *t)
             .collect();
@@ -313,19 +328,34 @@ pub(crate) fn steady(win: &[Sample]) -> bool {
         v.sort_unstable_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
         let n = v.len() - 1;
         let spread = v[n * 95 / 100] - v[n * 5 / 100];
-        spread < if a < 3 { AUTOCAL_GYRO_P2P } else { AUTOCAL_ACCEL_P2P }
+        spread
+            < if a < 3 {
+                AUTOCAL_GYRO_P2P
+            } else {
+                AUTOCAL_ACCEL_P2P
+            }
     })
 }
 
 /// The share of the ring the gyro takes.
 fn gyro_share(source: Source) -> f32 {
-    if source == Source::Signals { 1.0 } else { (CAL_S / SPIKE_S) as f32 }
+    if source == Source::Signals {
+        1.0
+    } else {
+        (CAL_S / SPIKE_S) as f32
+    }
 }
 
 fn median(v: &mut [f32]) -> f32 {
     v.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let n = v.len();
-    if n == 0 { 0.0 } else if n % 2 == 1 { v[n / 2] } else { 0.5 * (v[n / 2 - 1] + v[n / 2]) }
+    if n == 0 {
+        0.0
+    } else if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        0.5 * (v[n / 2 - 1] + v[n / 2])
+    }
 }
 
 /// The resting gyro of a still stretch: per axis, the mean of what lies
@@ -345,7 +375,11 @@ pub(crate) fn gyro_cal(stretch: &[Sample]) -> Option<GyroCal> {
         let med = median(&mut v);
         let mut dev: Vec<f32> = v.iter().map(|x| (x - med).abs()).collect();
         let keep = (OUTLIER_SIGMA * 1.4826 * median(&mut dev)).max(OUTLIER_MIN);
-        let inl: Vec<f64> = v.iter().filter(|x| (*x - med).abs() <= keep).map(|x| *x as f64).collect();
+        let inl: Vec<f64> = v
+            .iter()
+            .filter(|x| (*x - med).abs() <= keep)
+            .map(|x| *x as f64)
+            .collect();
         if inl.is_empty() {
             return None;
         }
@@ -357,7 +391,10 @@ pub(crate) fn gyro_cal(stretch: &[Sample]) -> Option<GyroCal> {
         }
         offset[a] = mean as f32;
     }
-    Some(GyroCal { offset, floor: var.sqrt() as f32 })
+    Some(GyroCal {
+        offset,
+        floor: var.sqrt() as f32,
+    })
 }
 
 /// [`gyro_cal`] over the last [`CAL_S`] of a still stretch `held` seconds
@@ -370,7 +407,8 @@ pub(crate) fn late_gyro_cal(stretch: &[Sample], held: f64) -> Option<GyroCal> {
     if held <= 0.0 || stretch.is_empty() {
         return None;
     }
-    let take = ((stretch.len() as f64 * CAL_S / held).round() as usize).clamp(MIN_SAMPLES, stretch.len());
+    let take =
+        ((stretch.len() as f64 * CAL_S / held).round() as usize).clamp(MIN_SAMPLES, stretch.len());
     gyro_cal(&stretch[stretch.len() - take..])
 }
 
@@ -424,8 +462,12 @@ impl Session {
     }
 }
 
-fn session_id() -> egui::Id { egui::Id::new("fxi_gyro_cal_session") }
-fn passthrough_id() -> egui::Id { egui::Id::new("fxi_gyro_cal_passthrough_applied") }
+fn session_id() -> egui::Id {
+    egui::Id::new("fxi_gyro_cal_session")
+}
+fn passthrough_id() -> egui::Id {
+    egui::Id::new("fxi_gyro_cal_passthrough_applied")
+}
 
 /// A Calibrate Gyro press for `devs` (the pads feeding the card). Starts a
 /// session for those that stream a gyro; while one is running, a press
@@ -438,7 +480,9 @@ pub(crate) fn request(ctx: &egui::Context, live: &LiveSignals, mut devs: Vec<Str
     devs.dedup();
     let now = ctx.input(|i| i.time);
     let has_gyro = |d: &String| live.contains_key(&(d.clone(), "gyro_x".to_string()));
-    let running = ctx.data(|d| d.get_temp::<Session>(session_id())).filter(|s| s.end.is_none());
+    let running = ctx
+        .data(|d| d.get_temp::<Session>(session_id()))
+        .filter(|s| s.end.is_none());
     let session = match running {
         Some(mut s) if now - s.started < JOIN_S => {
             for d in devs.into_iter().filter(has_gyro) {
@@ -457,7 +501,11 @@ pub(crate) fn request(ctx: &egui::Context, live: &LiveSignals, mut devs: Vec<Str
         None => {
             let pads: Vec<PadCal> = devs.into_iter().filter(has_gyro).map(PadCal::new).collect();
             let end = pads.is_empty().then_some((now, Outcome::NoGyro));
-            Session { pads, started: now, end }
+            Session {
+                pads,
+                started: now,
+                end,
+            }
         }
     };
     ctx.data_mut(|d| d.insert_temp(session_id(), session));
@@ -466,8 +514,10 @@ pub(crate) fn request(ctx: &egui::Context, live: &LiveSignals, mut devs: Vec<Str
 
 /// The six raw IMU values a pad's pins show this frame; `None` without a
 /// gyro. A pad with no accelerometer is judged still by its gyro alone.
-fn read_raw(live: &LiveSignals, dev: &str) -> Option<Sample> {
-    const PINS: [&str; 6] = ["gyro_x", "gyro_y", "gyro_z", "accel_x", "accel_y", "accel_z"];
+pub(crate) fn read_raw(live: &LiveSignals, dev: &str) -> Option<Sample> {
+    const PINS: [&str; 6] = [
+        "gyro_x", "gyro_y", "gyro_z", "accel_x", "accel_y", "accel_z",
+    ];
     let mut out = [0.0f32; 6];
     for (i, pin) in PINS.iter().enumerate() {
         match live.get(&(dev.to_string(), pin.to_string())) {
@@ -482,7 +532,9 @@ fn read_raw(live: &LiveSignals, dev: &str) -> Option<Sample> {
 /// This frame's samples for `pad`, from its capture or its pins.
 fn pull_samples(pad: &mut PadCal, live: &LiveSignals, now: f64) -> Vec<(f64, Sample)> {
     match pad.source {
-        Source::Signals => read_raw(live, &pad.dev).map(|s| vec![(now, s)]).unwrap_or_default(),
+        Source::Signals => read_raw(live, &pad.dev)
+            .map(|s| vec![(now, s)])
+            .unwrap_or_default(),
         Source::Pending | Source::Capture => {
             let (got, total) = spike::capture_read(&pad.dev, pad.cursor);
             pad.cursor = total;
@@ -505,22 +557,35 @@ fn pull_samples(pad: &mut PadCal, live: &LiveSignals, now: f64) -> Vec<(f64, Sam
 
 /// Every top-level `device.source` node for `dev`, in one tab.
 fn device_nodes(snarl: &Snarl<NodeData>, dev: &str) -> Vec<egui_snarl::NodeId> {
-    snarl.node_ids()
-        .filter(|(_, n)| n.module_id == "device.source"
-            && n.params.get("device_id").and_then(|v| v.as_str()) == Some(dev))
+    snarl
+        .node_ids()
+        .filter(|(_, n)| {
+            n.module_id == "device.source"
+                && n.params.get("device_id").and_then(|v| v.as_str()) == Some(dev)
+        })
         .map(|(id, _)| id)
         .collect()
 }
 
 /// Write a pad's gyro calibration to every `device.source` node for it, in
 /// every tab — the bias belongs to the pad, not to a patch. Gyro only.
-fn apply_gyro(ctx: &egui::Context, tabs: &mut [PatchTab], active_tab: usize, dev: &str, cal: GyroCal) {
+/// (The warm-up capture's cold soak calibrates through this too:
+/// `warmup_overlay`.)
+pub(crate) fn apply_gyro(
+    ctx: &egui::Context,
+    tabs: &mut [PatchTab],
+    active_tab: usize,
+    dev: &str,
+    cal: GyroCal,
+) {
     for (ti, tab) in tabs.iter_mut().enumerate() {
         let snarl = &mut tab.canvas.snarl;
         for id in device_nodes(snarl, dev) {
             if let Some(n) = snarl.get_node_mut(id) {
-                n.params.insert("gyro_offset".into(), serde_json::json!(cal.offset));
-                n.params.insert("gyro_noise_floor".into(), serde_json::json!(cal.floor));
+                n.params
+                    .insert("gyro_offset".into(), serde_json::json!(cal.offset));
+                n.params
+                    .insert("gyro_noise_floor".into(), serde_json::json!(cal.floor));
                 n.params.insert("gyro_calibrated".into(), Value::Bool(true));
             }
             if ti == active_tab {
@@ -532,14 +597,21 @@ fn apply_gyro(ctx: &egui::Context, tabs: &mut [PatchTab], active_tab: usize, dev
 
 /// Turn a pad's spike filter on at `(window, sensitivity)`, on its nodes in
 /// every tab and on the device right away.
-fn apply_spike_filter(tabs: &mut [PatchTab], spike_settings: &SpikeSettings, dev: &str, (window, sens): (u8, f32)) {
+fn apply_spike_filter(
+    tabs: &mut [PatchTab],
+    spike_settings: &SpikeSettings,
+    dev: &str,
+    (window, sens): (u8, f32),
+) {
     for tab in tabs.iter_mut() {
         let snarl = &mut tab.canvas.snarl;
         for id in device_nodes(snarl, dev) {
             if let Some(n) = snarl.get_node_mut(id) {
                 n.params.insert("spike_suppress".into(), Value::Bool(true));
-                n.params.insert("spike_sensitivity".into(), serde_json::json!(sens));
-                n.params.insert("spike_window".into(), Value::Number(window.into()));
+                n.params
+                    .insert("spike_sensitivity".into(), serde_json::json!(sens));
+                n.params
+                    .insert("spike_window".into(), Value::Number(window.into()));
             }
         }
     }
@@ -556,7 +628,8 @@ fn arm(tabs: &[PatchTab], active_tab: usize, spike_settings: &SpikeSettings, dev
     if let Ok(mut map) = spike_settings.write() {
         if !map.contains_key(dev) {
             let saved = tabs.get(active_tab).and_then(|t| {
-                device_nodes(&t.canvas.snarl, dev).first()
+                device_nodes(&t.canvas.snarl, dev)
+                    .first()
                     .and_then(|id| t.canvas.snarl.get_node(*id))
                     .map(|n| crate::panels::calibration::spike_params(&n.params))
             });
@@ -568,12 +641,18 @@ fn arm(tabs: &[PatchTab], active_tab: usize, spike_settings: &SpikeSettings, dev
 
 /// The pad's name as its device node shows it, and its current gyro offset.
 fn pad_info(snarl: &Snarl<NodeData>, dev: &str) -> (String, [f32; 3]) {
-    let node = device_nodes(snarl, dev).first().and_then(|id| snarl.get_node(*id));
-    let name = node.map(|n| n.display_name.clone())
+    let node = device_nodes(snarl, dev)
+        .first()
+        .and_then(|id| snarl.get_node(*id));
+    let name = node
+        .map(|n| n.display_name.clone())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| dev.to_string());
     let mut off = [0.0f32; 3];
-    if let Some(a) = node.and_then(|n| n.params.get("gyro_offset")).and_then(|v| v.as_array()) {
+    if let Some(a) = node
+        .and_then(|n| n.params.get("gyro_offset"))
+        .and_then(|v| v.as_array())
+    {
         for (i, v) in a.iter().take(3).enumerate() {
             off[i] = v.as_f64().unwrap_or(0.0) as f32;
         }
@@ -643,8 +722,14 @@ pub(crate) fn show(
         }
     };
 
-    let info: Vec<(String, [f32; 3])> = tabs.get(active_tab)
-        .map(|t| s.pads.iter().map(|p| pad_info(&t.canvas.snarl, &p.dev)).collect())
+    let info: Vec<(String, [f32; 3])> = tabs
+        .get(active_tab)
+        .map(|t| {
+            s.pads
+                .iter()
+                .map(|p| pad_info(&t.canvas.snarl, &p.dev))
+                .collect()
+        })
         .unwrap_or_default();
 
     let (overlay_pos, monitor_size) = crate::monitors::overlay_geometry(ctx);
@@ -666,7 +751,10 @@ pub(crate) fn show(
     ctx.show_viewport_immediate(viewport_id, builder, |vctx, _class| {
         // Geometry self-correction from inside the viewport (see overlay.rs).
         crate::monitors::keep_overlay_on_monitor(vctx);
-        if vctx.data(|d| d.get_temp::<bool>(passthrough_id())).is_none() {
+        if vctx
+            .data(|d| d.get_temp::<bool>(passthrough_id()))
+            .is_none()
+        {
             vctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(true));
             vctx.data_mut(|d| d.insert_temp(passthrough_id(), true));
         }
@@ -692,16 +780,29 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 pub(crate) fn tuning_summary(t: &Tuning) -> (String, Color32) {
     let found = plural(t.report.bursts, "spike", "spikes");
     match t.setting {
-        None if t.report.spikes == 0 => ("No spikes found".into(), crate::settings::tinted_gray(170)),
-        None => (format!("{found} — the spike filter can't remove them"), ORANGE),
-        Some((w, sens)) if t.left == 0 => (format!("{found} · spike filter set to window {w}, {sens:.0}%"), CYAN),
-        Some((w, sens)) => (format!("{found} · window {w}, {sens:.0}% removes most"), ORANGE),
+        None if t.report.spikes == 0 => {
+            ("No spikes found".into(), crate::settings::tinted_gray(170))
+        }
+        None => (
+            format!("{found} — the spike filter can't remove them"),
+            ORANGE,
+        ),
+        Some((w, sens)) if t.left == 0 => (
+            format!("{found} · spike filter set to window {w}, {sens:.0}%"),
+            CYAN,
+        ),
+        Some((w, sens)) => (
+            format!("{found} · window {w}, {sens:.0}% removes most"),
+            ORANGE,
+        ),
     }
 }
 
 /// What a pad's spike check found, once it has.
 fn spike_summary(p: &PadCal) -> Option<(String, Color32)> {
-    let SpikeCheck::Done(Some(t)) = &p.spikes else { return None };
+    let SpikeCheck::Done(Some(t)) = &p.spikes else {
+        return None;
+    };
     Some(tuning_summary(t))
 }
 
@@ -733,7 +834,13 @@ const SCOPE_HEAD: f32 = 18.0;
 const SCOPE_GAP: f32 = 8.0;
 
 /// The prompt card, centred a little above the middle of `screen`.
-fn paint_prompt(ui: &egui::Ui, screen: egui::Rect, s: &Session, info: &[(String, [f32; 3])], now: f64) {
+fn paint_prompt(
+    ui: &egui::Ui,
+    screen: egui::Rect,
+    s: &Session,
+    info: &[(String, [f32; 3])],
+    now: f64,
+) {
     let multi = s.pads.len() > 1;
     let head = if multi { SCOPE_HEAD } else { 0.0 };
     let w = 440.0;
@@ -744,9 +851,19 @@ fn paint_prompt(ui: &egui::Ui, screen: egui::Rect, s: &Session, info: &[(String,
     );
     let p = ui.painter();
     p.rect_filled(card, 14.0, Color32::from_rgba_unmultiplied(18, 20, 24, 228));
-    p.rect_stroke(card, 14.0, Stroke::new(1.0_f32, Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
-    p.text(egui::pos2(card.center().x, card.top() + 26.0), Align2::CENTER_CENTER,
-        flexinput_core::imu::GYRO_CAL_NAME, crate::settings::ui_font(19.0), crate::settings::tinted_gray(235));
+    p.rect_stroke(
+        card,
+        14.0,
+        Stroke::new(1.0_f32, Color32::from_white_alpha(40)),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        egui::pos2(card.center().x, card.top() + 26.0),
+        Align2::CENTER_CENTER,
+        flexinput_core::imu::GYRO_CAL_NAME,
+        crate::settings::ui_font(19.0),
+        crate::settings::tinted_gray(235),
+    );
 
     let vis = egui::pos2(card.center().x, card.top() + 98.0);
     let t = ui.input(|i| i.time);
@@ -755,15 +872,35 @@ fn paint_prompt(ui: &egui::Ui, screen: egui::Rect, s: &Session, info: &[(String,
     } else {
         s.pads.iter().map(|p| p.progress(now)).sum::<f32>() / s.pads.len() as f32
     };
-    let share = s.pads.iter().map(|p| gyro_share(p.source)).fold(0.0f32, f32::max).max(0.01);
+    let share = s
+        .pads
+        .iter()
+        .map(|p| gyro_share(p.source))
+        .fold(0.0f32, f32::max)
+        .max(0.01);
     let sampling = s.pads.iter().any(|p| p.since.is_some() && p.sampling());
-    let analysing = s.pads.iter().any(|p| matches!(p.spikes, SpikeCheck::Analysing(_)));
+    let analysing = s
+        .pads
+        .iter()
+        .any(|p| matches!(p.spikes, SpikeCheck::Analysing(_)));
     let all_down = s.pads.iter().all(|p| p.since.is_some() || !p.sampling());
-    let spike_phase = s.pads.iter().any(|p| p.since.is_some() && p.gyro.is_some() && p.sampling());
-    let moved = s.pads.iter().any(|p| p.since.is_none() && p.sampling()
-        && p.moved_at.is_some_and(|m| now - m < MOVED_NOTE_S));
-    let laid = if multi { "Lay the controllers flat and let go" } else { "Lay the controller flat and let go" };
-    let single_summary = if multi { None } else { s.pads.first().and_then(spike_summary) };
+    let spike_phase = s
+        .pads
+        .iter()
+        .any(|p| p.since.is_some() && p.gyro.is_some() && p.sampling());
+    let moved = s.pads.iter().any(|p| {
+        p.since.is_none() && p.sampling() && p.moved_at.is_some_and(|m| now - m < MOVED_NOTE_S)
+    });
+    let laid = if multi {
+        "Lay the controllers flat and let go"
+    } else {
+        "Lay the controller flat and let go"
+    };
+    let single_summary = if multi {
+        None
+    } else {
+        s.pads.first().and_then(spike_summary)
+    };
 
     let (msg, msg_col, sub, sub_col): (&str, Color32, String, Color32) = match s.end {
         Some((t_end, Outcome::Done)) => {
@@ -774,28 +911,55 @@ fn paint_prompt(ui: &egui::Ui, screen: egui::Rect, s: &Session, info: &[(String,
         }
         Some((_, Outcome::Cancelled)) => {
             cross(p, vis, crate::settings::tinted_gray(170));
-            ("Calibration cancelled", crate::settings::tinted_gray(210), String::new(), Color32::GRAY)
+            (
+                "Calibration cancelled",
+                crate::settings::tinted_gray(210),
+                String::new(),
+                Color32::GRAY,
+            )
         }
         Some((_, Outcome::TimedOut)) => {
             ring(p, vis, progress, share, None);
             cross(p, vis, ORANGE);
             let any = s.pads.iter().any(|p| p.gyro.is_some());
-            ("It didn't hold still — calibration stopped", ORANGE,
-             if any { "What finished is kept".into() } else { String::new() }, crate::settings::tinted_gray(150))
+            (
+                "It didn't hold still — calibration stopped",
+                ORANGE,
+                if any {
+                    "What finished is kept".into()
+                } else {
+                    String::new()
+                },
+                crate::settings::tinted_gray(150),
+            )
         }
         Some((_, Outcome::NoGyro)) => {
             cross(p, vis, crate::settings::tinted_gray(170));
-            ("Nothing to calibrate", crate::settings::tinted_gray(210),
-             "This controller doesn't report a gyro".into(), crate::settings::tinted_gray(150))
+            (
+                "Nothing to calibrate",
+                crate::settings::tinted_gray(210),
+                "This controller doesn't report a gyro".into(),
+                crate::settings::tinted_gray(150),
+            )
         }
         None if analysing && !sampling => {
             ring(p, vis, 1.0, share, Some(t));
-            ("Analysing spikes…", crate::settings::tinted_gray(230), String::new(), Color32::GRAY)
+            (
+                "Analysing spikes…",
+                crate::settings::tinted_gray(230),
+                String::new(),
+                Color32::GRAY,
+            )
         }
         None if sampling => {
             ring(p, vis, progress, share, Some(t));
-            p.text(vis, Align2::CENTER_CENTER, format!("{:.0}%", progress * 100.0),
-                crate::settings::ui_font(17.0), crate::settings::tinted_gray(230));
+            p.text(
+                vis,
+                Align2::CENTER_CENTER,
+                format!("{:.0}%", progress * 100.0),
+                crate::settings::ui_font(17.0),
+                crate::settings::tinted_gray(230),
+            );
             let msg = if !all_down {
                 laid
             } else if spike_phase {
@@ -803,8 +967,17 @@ fn paint_prompt(ui: &egui::Ui, screen: egui::Rect, s: &Session, info: &[(String,
             } else {
                 "Calibrating gyro — keep it still"
             };
-            let sub = if !all_down { "Calibrating the ones lying still" } else { "" };
-            (msg, crate::settings::tinted_gray(230), sub.into(), crate::settings::tinted_gray(150))
+            let sub = if !all_down {
+                "Calibrating the ones lying still"
+            } else {
+                ""
+            };
+            (
+                msg,
+                crate::settings::tinted_gray(230),
+                sub.into(),
+                crate::settings::tinted_gray(150),
+            )
         }
         None => {
             lay_down(ui, p, vis, t);
@@ -816,28 +989,59 @@ fn paint_prompt(ui: &egui::Ui, screen: egui::Rect, s: &Session, info: &[(String,
             } else {
                 "Starts once it's still · press again to cancel"
             };
-            (laid, crate::settings::tinted_gray(230), sub.into(), crate::settings::tinted_gray(150))
+            (
+                laid,
+                crate::settings::tinted_gray(230),
+                sub.into(),
+                crate::settings::tinted_gray(150),
+            )
         }
     };
-    p.text(egui::pos2(card.center().x, card.top() + 164.0), Align2::CENTER_CENTER,
-        msg, crate::settings::ui_font(16.0), msg_col);
+    p.text(
+        egui::pos2(card.center().x, card.top() + 164.0),
+        Align2::CENTER_CENTER,
+        msg,
+        crate::settings::ui_font(16.0),
+        msg_col,
+    );
     if !sub.is_empty() {
-        p.text(egui::pos2(card.center().x, card.top() + 187.0), Align2::CENTER_CENTER,
-            sub, crate::settings::ui_font(13.0), sub_col);
+        p.text(
+            egui::pos2(card.center().x, card.top() + 187.0),
+            Align2::CENTER_CENTER,
+            sub,
+            crate::settings::ui_font(13.0),
+            sub_col,
+        );
     }
 
     let mut y = card.top() + TOP_H;
     for (i, pad) in s.pads.iter().enumerate() {
-        let (name, offset) = info.get(i).cloned().unwrap_or_else(|| (pad.dev.clone(), [0.0; 3]));
+        let (name, offset) = info
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| (pad.dev.clone(), [0.0; 3]));
         if multi {
-            p.text(egui::pos2(card.left() + 22.0, y + SCOPE_HEAD * 0.5), Align2::LEFT_CENTER,
-                &name, crate::settings::ui_font(13.0), crate::settings::tinted_gray(220));
+            p.text(
+                egui::pos2(card.left() + 22.0, y + SCOPE_HEAD * 0.5),
+                Align2::LEFT_CENTER,
+                &name,
+                crate::settings::ui_font(13.0),
+                crate::settings::tinted_gray(220),
+            );
             let (status, col) = pad_status(pad, now);
-            p.text(egui::pos2(card.right() - 22.0, y + SCOPE_HEAD * 0.5), Align2::RIGHT_CENTER,
-                status, crate::settings::ui_font(12.0), col);
+            p.text(
+                egui::pos2(card.right() - 22.0, y + SCOPE_HEAD * 0.5),
+                Align2::RIGHT_CENTER,
+                status,
+                crate::settings::ui_font(12.0),
+                col,
+            );
             y += SCOPE_HEAD;
         }
-        let rect = egui::Rect::from_min_size(egui::pos2(card.left() + 18.0, y), egui::vec2(w - 36.0, SCOPE_H));
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(card.left() + 18.0, y),
+            egui::vec2(w - 36.0, SCOPE_H),
+        );
         scope(p, rect, pad, offset);
         y += SCOPE_H + SCOPE_GAP;
     }
@@ -849,11 +1053,18 @@ fn paint_prompt(ui: &egui::Ui, screen: egui::Rect, s: &Session, info: &[(String,
 /// the filter removes show here too.
 fn scope(p: &egui::Painter, rect: egui::Rect, pad: &PadCal, offset: [f32; 3]) {
     p.rect_filled(rect, 5.0, crate::settings::tinted_gray(12));
-    p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, crate::settings::tinted_gray(48)), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        5.0,
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(48)),
+        egui::StrokeKind::Inside,
+    );
     let plot = rect.shrink2(egui::vec2(8.0, 9.0));
     let mid = plot.center().y;
-    p.line_segment([egui::pos2(plot.left(), mid), egui::pos2(plot.right(), mid)],
-        Stroke::new(1.0_f32, crate::settings::tinted_gray(40)));
+    p.line_segment(
+        [egui::pos2(plot.left(), mid), egui::pos2(plot.right(), mid)],
+        Stroke::new(1.0_f32, crate::settings::tinted_gray(40)),
+    );
 
     let n = pad.recent.len();
     let small = crate::settings::ui_font(10.0);
@@ -862,19 +1073,31 @@ fn scope(p: &egui::Painter, rect: egui::Rect, pad: &PadCal, offset: [f32; 3]) {
         Source::Signals => "gyro",
         Source::Pending => "gyro · connecting…",
     };
-    p.text(egui::pos2(rect.left() + 6.0, rect.bottom() - 3.0), Align2::LEFT_BOTTOM,
-        label, small.clone(), crate::settings::tinted_gray(100));
+    p.text(
+        egui::pos2(rect.left() + 6.0, rect.bottom() - 3.0),
+        Align2::LEFT_BOTTOM,
+        label,
+        small.clone(),
+        crate::settings::tinted_gray(100),
+    );
     if n < 2 {
         return;
     }
-    let peak = pad.recent.iter()
+    let peak = pad
+        .recent
+        .iter()
         .flat_map(|(_, s)| (0..3).map(move |a| (s[a] - offset[a]).abs()))
         .fold(0.0f32, f32::max);
     // ±5 °/s at the least, so a quiet pad's noise doesn't fill the strip.
     let range = (peak * 1.15).max(5.0 / GYRO_REF_DPS);
     let k = plot.height() * 0.5 / range;
-    p.text(egui::pos2(rect.right() - 6.0, rect.top() + 3.0), Align2::RIGHT_TOP,
-        format!("±{:.0} °/s", range * GYRO_REF_DPS), small, crate::settings::tinted_gray(100));
+    p.text(
+        egui::pos2(rect.right() - 6.0, rect.top() + 3.0),
+        Align2::RIGHT_TOP,
+        format!("±{:.0} °/s", range * GYRO_REF_DPS),
+        small,
+        crate::settings::tinted_gray(100),
+    );
 
     let x_of = |i: usize| plot.left() + plot.width() * i as f32 / (n - 1) as f32;
     let y_of = |v: f32| (mid - v * k).clamp(plot.top(), plot.bottom());
@@ -889,7 +1112,11 @@ fn scope(p: &egui::Painter, rect: egui::Rect, pad: &PadCal, offset: [f32; 3]) {
             let mut pts = Vec::with_capacity(cols * 2);
             for c in 0..cols {
                 let (i0, i1) = (c * n / cols, ((c + 1) * n / cols).max(c * n / cols + 1));
-                let (lo, hi) = (i0..i1.min(n)).map(v).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                let (lo, hi) = (i0..i1.min(n))
+                    .map(v)
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
+                        (lo.min(x), hi.max(x))
+                    });
                 let x = plot.left() + c as f32;
                 let (a0, a1) = if c % 2 == 0 { (lo, hi) } else { (hi, lo) };
                 pts.push(egui::pos2(x, y_of(a0)));
@@ -905,8 +1132,13 @@ fn scope(p: &egui::Painter, rect: egui::Rect, pad: &PadCal, offset: [f32; 3]) {
             let x = x_of(i);
             let tip = egui::pos2(x, rect.top() + 9.0);
             p.add(egui::Shape::convex_polygon(
-                vec![tip, egui::pos2(x - 4.0, rect.top() + 2.0), egui::pos2(x + 4.0, rect.top() + 2.0)],
-                SPIKE_RED, Stroke::NONE,
+                vec![
+                    tip,
+                    egui::pos2(x - 4.0, rect.top() + 2.0),
+                    egui::pos2(x + 4.0, rect.top() + 2.0),
+                ],
+                SPIKE_RED,
+                Stroke::NONE,
             ));
         }
     }
@@ -917,30 +1149,47 @@ const RING_R: f32 = 38.0;
 /// Progress ring filling clockwise from the top: orange through the gyro's
 /// `share`, cyan through the spike check after it. With `spin` (the clock) a
 /// short comet circles inside it while it works.
-fn ring(p: &egui::Painter, c: Pos2, progress: f32, share: f32, spin: Option<f64>) {
+pub(crate) fn ring(p: &egui::Painter, c: Pos2, progress: f32, share: f32, spin: Option<f64>) {
     use std::f32::consts::{FRAC_PI_2, TAU};
-    p.circle_stroke(c, RING_R, Stroke::new(6.0_f32, Color32::from_white_alpha(28)));
+    p.circle_stroke(
+        c,
+        RING_R,
+        Stroke::new(6.0_f32, Color32::from_white_alpha(28)),
+    );
     let arc = |r: f32, a0: f32, sweep: f32| -> Vec<Pos2> {
         let n = ((sweep.abs() / TAU) * 72.0).ceil().max(2.0) as usize;
-        (0..=n).map(|k| {
-            let a = a0 + sweep * k as f32 / n as f32;
-            egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
-        }).collect()
+        (0..=n)
+            .map(|k| {
+                let a = a0 + sweep * k as f32 / n as f32;
+                egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
+            })
+            .collect()
     };
     let top = -FRAC_PI_2;
     let gyro_end = progress.min(share);
     if gyro_end > 0.001 {
-        p.add(egui::Shape::line(arc(RING_R, top, gyro_end * TAU), Stroke::new(6.0_f32, ORANGE)));
+        p.add(egui::Shape::line(
+            arc(RING_R, top, gyro_end * TAU),
+            Stroke::new(6.0_f32, ORANGE),
+        ));
     }
     if progress > share + 0.001 {
-        p.add(egui::Shape::line(arc(RING_R, top + share * TAU, (progress - share) * TAU), Stroke::new(6.0_f32, CYAN)));
+        p.add(egui::Shape::line(
+            arc(RING_R, top + share * TAU, (progress - share) * TAU),
+            Stroke::new(6.0_f32, CYAN),
+        ));
     }
     if share < 0.999 {
         // Where the spike check starts.
         let a = top + share * TAU;
         let (i, o) = (RING_R - 5.0, RING_R + 5.0);
-        p.line_segment([egui::pos2(c.x + i * a.cos(), c.y + i * a.sin()), egui::pos2(c.x + o * a.cos(), c.y + o * a.sin())],
-            Stroke::new(1.5_f32, Color32::from_white_alpha(90)));
+        p.line_segment(
+            [
+                egui::pos2(c.x + i * a.cos(), c.y + i * a.sin()),
+                egui::pos2(c.x + o * a.cos(), c.y + o * a.sin()),
+            ],
+            Stroke::new(1.5_f32, Color32::from_white_alpha(90)),
+        );
     }
     if let Some(t) = spin {
         const SEGS: usize = 14;
@@ -950,14 +1199,21 @@ fn ring(p: &egui::Painter, c: Pos2, progress: f32, share: f32, spin: Option<f64>
         for k in 0..SEGS {
             let a0 = head - 0.09 * k as f32;
             let fade = 1.0 - k as f32 / SEGS as f32;
-            p.add(egui::Shape::line(arc(r, a0, -0.09), Stroke::new(2.5_f32, col.gamma_multiply(fade * 0.8))));
+            p.add(egui::Shape::line(
+                arc(r, a0, -0.09),
+                Stroke::new(2.5_f32, col.gamma_multiply(fade * 0.8)),
+            ));
         }
     }
 }
 
 /// A check drawn in over `k` 0..1.
-fn check(p: &egui::Painter, c: Pos2, k: f32) {
-    let pts = [egui::pos2(c.x - 16.0, c.y + 1.0), egui::pos2(c.x - 5.0, c.y + 12.0), egui::pos2(c.x + 17.0, c.y - 11.0)];
+pub(crate) fn check(p: &egui::Painter, c: Pos2, k: f32) {
+    let pts = [
+        egui::pos2(c.x - 16.0, c.y + 1.0),
+        egui::pos2(c.x - 5.0, c.y + 12.0),
+        egui::pos2(c.x + 17.0, c.y - 11.0),
+    ];
     let l0 = pts[0].distance(pts[1]);
     let l1 = pts[1].distance(pts[2]);
     let mut len = k * (l0 + l1);
@@ -974,41 +1230,62 @@ fn check(p: &egui::Painter, c: Pos2, k: f32) {
     }
 }
 
-fn cross(p: &egui::Painter, c: Pos2, col: Color32) {
+pub(crate) fn cross(p: &egui::Painter, c: Pos2, col: Color32) {
     let d = 13.0;
     let st = Stroke::new(4.5_f32, col);
-    p.line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], st);
-    p.line_segment([egui::pos2(c.x - d, c.y + d), egui::pos2(c.x + d, c.y - d)], st);
+    p.line_segment(
+        [egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)],
+        st,
+    );
+    p.line_segment(
+        [egui::pos2(c.x - d, c.y + d), egui::pos2(c.x + d, c.y - d)],
+        st,
+    );
 }
 
 /// The pad art (`gamepad_flat_front.svg`, a pad lying flat seen from the
 /// front), rasterized at `px` pixels square.
-fn pad_texture(ctx: &egui::Context, px: u32) -> Option<egui::TextureHandle> {
+pub(crate) fn pad_texture(ctx: &egui::Context, px: u32) -> Option<egui::TextureHandle> {
     let key = egui::Id::new(("gyro_cal_pad_svg", px));
     if let Some(h) = crate::widgets::tex_cache::get(ctx, key) {
         return Some(h);
     }
     let text = std::str::from_utf8(PAD_SVG).ok()?;
-    let img = crate::canvas::viewer::rasterize_svg_recolored(text, px, px, "override", Color32::TRANSPARENT)?;
-    let h = ctx.load_texture(format!("gyro_cal_pad_{px}"), img, egui::TextureOptions::LINEAR);
+    let img = crate::canvas::viewer::rasterize_svg_recolored(
+        text,
+        px,
+        px,
+        "override",
+        Color32::TRANSPARENT,
+    )?;
+    let h = ctx.load_texture(
+        format!("gyro_cal_pad_{px}"),
+        img,
+        egui::TextureOptions::LINEAR,
+    );
     crate::widgets::tex_cache::put(ctx, key, h.clone());
     Some(h)
 }
 
 /// The pad's bottom edge in its art, as a fraction of the square below its
 /// centre (the art spans 34–66 % of its height).
-const PAD_ART_BOTTOM: f32 = 0.161;
+pub(crate) const PAD_ART_BOTTOM: f32 = 0.161;
 /// Side of the art's square, points.
-const PAD_ART_SIZE: f32 = 150.0;
+pub(crate) const PAD_ART_SIZE: f32 = 150.0;
 
 /// The pad settling onto a table, on a loop: it lowers, lands, and a ripple
 /// spreads from where it rests.
-fn lay_down(ui: &egui::Ui, p: &egui::Painter, c: Pos2, t: f64) {
+pub(crate) fn lay_down(ui: &egui::Ui, p: &egui::Painter, c: Pos2, t: f64) {
     const PERIOD: f64 = 2.0;
     let ph = (t / PERIOD).fract() as f32;
     let table_y = c.y + 26.0;
-    p.line_segment([egui::pos2(c.x - 82.0, table_y), egui::pos2(c.x + 82.0, table_y)],
-        Stroke::new(2.0_f32, Color32::from_white_alpha(70)));
+    p.line_segment(
+        [
+            egui::pos2(c.x - 82.0, table_y),
+            egui::pos2(c.x + 82.0, table_y),
+        ],
+        Stroke::new(2.0_f32, Color32::from_white_alpha(70)),
+    );
 
     // Lower over the first half (ease-out), rest for the second.
     let fall = (ph / 0.5).min(1.0);
@@ -1019,7 +1296,12 @@ fn lay_down(ui: &egui::Ui, p: &egui::Painter, c: Pos2, t: f64) {
         let centre = egui::pos2(c.x, table_y - 2.0 - PAD_ART_SIZE * PAD_ART_BOTTOM - lift);
         let rect = egui::Rect::from_center_size(centre, egui::vec2(PAD_ART_SIZE, PAD_ART_SIZE));
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        p.image(tex.id(), rect, uv, crate::settings::tinted_gray(225).gamma_multiply(fade_in));
+        p.image(
+            tex.id(),
+            rect,
+            uv,
+            crate::settings::tinted_gray(225).gamma_multiply(fade_in),
+        );
     }
 
     // Landed: a ripple along the table.
@@ -1027,8 +1309,20 @@ fn lay_down(ui: &egui::Ui, p: &egui::Painter, c: Pos2, t: f64) {
         let k = (ph - 0.5) / 0.5;
         let r = 40.0 + k * 60.0;
         let st = Stroke::new(2.0_f32, ORANGE.gamma_multiply((1.0 - k) * 0.6));
-        p.line_segment([egui::pos2(c.x - r, table_y + 5.0), egui::pos2(c.x - r + 14.0, table_y + 5.0)], st);
-        p.line_segment([egui::pos2(c.x + r - 14.0, table_y + 5.0), egui::pos2(c.x + r, table_y + 5.0)], st);
+        p.line_segment(
+            [
+                egui::pos2(c.x - r, table_y + 5.0),
+                egui::pos2(c.x - r + 14.0, table_y + 5.0),
+            ],
+            st,
+        );
+        p.line_segment(
+            [
+                egui::pos2(c.x + r - 14.0, table_y + 5.0),
+                egui::pos2(c.x + r, table_y + 5.0),
+            ],
+            st,
+        );
     }
 }
 
@@ -1054,7 +1348,12 @@ mod tests {
     }
 
     /// Feed `secs` of samples at 250 Hz, one 60 fps frame at a time.
-    fn run(pad: &mut PadCal, from: f64, secs: f64, sample: impl Fn(usize) -> Option<Sample>) -> f64 {
+    fn run(
+        pad: &mut PadCal,
+        from: f64,
+        secs: f64,
+        sample: impl Fn(usize) -> Option<Sample>,
+    ) -> f64 {
         let n = (secs / DT).round() as usize;
         let mut batch = Vec::new();
         let mut frame_end = from + 1.0 / 60.0;
@@ -1089,7 +1388,10 @@ mod tests {
     fn a_pad_lying_still_calibrates_to_its_resting_rate() {
         let mut p = pad(Source::Capture);
         let t = run(&mut p, 0.0, STEADY_S + CAL_S - 0.5, |k| Some(rest(k)));
-        assert!(p.gyro.is_none(), "not before the stillness and the sampling");
+        assert!(
+            p.gyro.is_none(),
+            "not before the stillness and the sampling"
+        );
         run(&mut p, t, 0.8, |k| Some(rest(k)));
         let cal = p.gyro.expect("calibrated");
         for i in 0..3 {
@@ -1149,7 +1451,9 @@ mod tests {
         let cal = p.gyro.expect("settles despite the spikes");
         assert!((cal.offset[2] - BIAS[2]).abs() < 1e-5, "{:?}", cal.offset);
         wait_for_spikes(&mut p, t);
-        let SpikeCheck::Done(Some(tuning)) = &p.spikes else { panic!("{:?}", p.spikes) };
+        let SpikeCheck::Done(Some(tuning)) = &p.spikes else {
+            panic!("{:?}", p.spikes)
+        };
         assert!(tuning.report.bursts >= 10, "{tuning:?}");
         assert_eq!((tuning.setting.map(|(w, _)| w), tuning.left), (Some(3), 0));
         assert!(p.finished());
@@ -1160,7 +1464,9 @@ mod tests {
         let mut p = pad(Source::Capture);
         let t = run(&mut p, 0.0, STEADY_S + SPIKE_S + 0.3, |k| Some(rest(k)));
         wait_for_spikes(&mut p, t);
-        let SpikeCheck::Done(Some(tuning)) = &p.spikes else { panic!("{:?}", p.spikes) };
+        let SpikeCheck::Done(Some(tuning)) = &p.spikes else {
+            panic!("{:?}", p.spikes)
+        };
         assert_eq!((tuning.report.spikes, tuning.setting), (0, None));
     }
 
@@ -1210,7 +1516,9 @@ mod tests {
     #[test]
     fn a_frozen_stream_mid_turn_is_not_a_bias() {
         let mut p = pad(Source::Capture);
-        run(&mut p, 0.0, 6.0, |_| Some([0.0, 0.0, 0.02, 0.0, 0.0, 0.125]));
+        run(&mut p, 0.0, 6.0, |_| {
+            Some([0.0, 0.0, 0.02, 0.0, 0.0, 0.125])
+        });
         assert!(p.gyro.is_none());
     }
 

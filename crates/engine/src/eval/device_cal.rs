@@ -9,10 +9,14 @@ use super::*;
 
 /// Stick pin IDs — deadzone applies only here, not to triggers/gyro/accel/buttons.
 pub(crate) fn is_stick_pin(pin_id: &str) -> bool {
-    matches!(pin_id,
-        "left_stick" | "right_stick"
-        | "left_stick_x" | "left_stick_y"
-        | "right_stick_x" | "right_stick_y"
+    matches!(
+        pin_id,
+        "left_stick"
+            | "right_stick"
+            | "left_stick_x"
+            | "left_stick_y"
+            | "right_stick_x"
+            | "right_stick_y"
     )
 }
 
@@ -41,12 +45,12 @@ pub const DEFAULT_STICK_DEADZONE: f32 = 0.1;
 /// All fields are no-ops when uncalibrated (centers=0, scales=1, ranges=identity).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DeviceCal {
-    gyro_offset:   [f32; 3], // [x, y, z] — subtracted from gyro_x/y/z
-    accel_offset:  [f32; 3], // [x, y, z] — subtracted from accel_x/y/z
+    gyro_offset: [f32; 3],  // [x, y, z] — subtracted from gyro_x/y/z
+    accel_offset: [f32; 3], // [x, y, z] — subtracted from accel_x/y/z
     /// Per-axis output sign for gyro_{x,y,z}. +1.0 = pass-through, -1.0 = inverted.
-    gyro_sign:     [f32; 3],
+    gyro_sign: [f32; 3],
     /// Per-axis output sign for accel_{x,y,z}.
-    accel_sign:    [f32; 3],
+    accel_sign: [f32; 3],
     /// 3×3 orientation matrix (row-major) applied to the (offset-removed)
     /// gyro and accel vectors before per-axis sign flip. Compensates for
     /// IMU chips that aren't perfectly aligned with the controller's body
@@ -69,7 +73,7 @@ pub(crate) struct DeviceCal {
     /// diagonal rotations don't get per-axis steps. 0.0 = disabled. Effective
     /// value = measured `gyro_noise_floor` × user `gyro_dz_width`, gated by
     /// `gyro_dz_enabled` (all written by the Calibration window).
-    gyro_dz:  f32,
+    gyro_dz: f32,
     /// Dynamic accel deadzone: deviations from a per-device frozen baseline
     /// below this emit the baseline (noise suppressed); larger deviations
     /// re-anchor it, so the baseline follows real rotation with error
@@ -85,8 +89,8 @@ pub(crate) struct DeviceCal {
     rstick_radial: [f32; STICK_RADIAL_BUCKETS],
     // Trigger calibration: raw_min/raw_max define the usable range; output
     // is renormalised to 0..1 across it. Defaults (0.0, 1.0) = no-op.
-    ltrig_range:   (f32, f32),
-    rtrig_range:   (f32, f32),
+    ltrig_range: (f32, f32),
+    rtrig_range: (f32, f32),
     /// "Digital triggers" opt-in (device.source `digital_triggers` param).
     /// When set, each analog trigger becomes a thresholded snap: it outputs
     /// full deflection once the calibrated value crosses the per-side
@@ -112,20 +116,18 @@ pub(crate) struct DeviceCal {
 }
 
 /// Default digital-trigger threshold, the Calibration window's too.
-pub(crate) const TRIG_DIGITAL_THRESHOLD_DEFAULT: f32 = flexinput_core::automap::TRIGGER_DIGITAL_THRESHOLD;
+pub(crate) const TRIG_DIGITAL_THRESHOLD_DEFAULT: f32 =
+    flexinput_core::automap::TRIGGER_DIGITAL_THRESHOLD;
 
-pub(crate) const IDENTITY_M3: [f32; 9] = [
-    1.0, 0.0, 0.0,
-    0.0, 1.0, 0.0,
-    0.0, 0.0, 1.0,
-];
+pub(crate) const IDENTITY_M3: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 /// Per-device frozen baseline for the dynamic accel noise-floor deadzone
 /// (see `DeviceCal::accel_dz`). Keyed by device id; entries are only touched
 /// while the feature is enabled, so a stale entry after a device swap just
 /// re-anchors on the first over-floor deviation.
-pub(crate) static ACCEL_DZ_BASELINE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, [f32; 3]>>> =
-    std::sync::OnceLock::new();
+pub(crate) static ACCEL_DZ_BASELINE: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, [f32; 3]>>,
+> = std::sync::OnceLock::new();
 
 /// Exponential ease out of a noise-floor deadzone border: 0 inside the
 /// border, then `1 − e^−((v−dz)/dz)` above it — ~63 % one border-width out,
@@ -135,37 +137,41 @@ pub(crate) static ACCEL_DZ_BASELINE: std::sync::OnceLock<std::sync::Mutex<HashMa
 /// view (which must match what the engine does).
 #[inline]
 pub fn gyro_dz_ease(v: f32, dz: f32) -> f32 {
-    if dz <= 0.0 { return 1.0; }
-    if v <= dz { return 0.0; }
+    if dz <= 0.0 {
+        return 1.0;
+    }
+    if v <= dz {
+        return 0.0;
+    }
     1.0 - (-(v - dz) / dz).exp()
 }
 
 impl Default for DeviceCal {
     fn default() -> Self {
         Self {
-            gyro_offset:   [0.0; 3],
-            accel_offset:  [0.0; 3],
-            gyro_sign:     [1.0; 3],
-            accel_sign:    [1.0; 3],
+            gyro_offset: [0.0; 3],
+            accel_offset: [0.0; 3],
+            gyro_sign: [1.0; 3],
+            accel_sign: [1.0; 3],
             orient_matrix: IDENTITY_M3,
             orient_active: false,
             // Identity quaternion, inactive: an uncalibrated device passes its
             // world-referenced pose straight through.
             orient_baseline: [0.0, 0.0, 0.0, 1.0],
             orient_baseline_active: false,
-            gyro_dz:  0.0,
+            gyro_dz: 0.0,
             accel_dz: 0.0,
             lstick_center: [0.0; 2],
             rstick_center: [0.0; 2],
             lstick_radial: [1.0; STICK_RADIAL_BUCKETS],
             rstick_radial: [1.0; STICK_RADIAL_BUCKETS],
-            ltrig_range:   (0.0, 1.0),
-            rtrig_range:   (0.0, 1.0),
+            ltrig_range: (0.0, 1.0),
+            rtrig_range: (0.0, 1.0),
             digital_triggers: false,
-            ltrig_threshold:  TRIG_DIGITAL_THRESHOLD_DEFAULT,
-            rtrig_threshold:  TRIG_DIGITAL_THRESHOLD_DEFAULT,
-            trig_hysteresis:  flexinput_core::automap::TRIGGER_HYSTERESIS,
-            trig_debounce:    flexinput_core::automap::trigger_debounce_secs(None),
+            ltrig_threshold: TRIG_DIGITAL_THRESHOLD_DEFAULT,
+            rtrig_threshold: TRIG_DIGITAL_THRESHOLD_DEFAULT,
+            trig_hysteresis: flexinput_core::automap::TRIGGER_HYSTERESIS,
+            trig_debounce: flexinput_core::automap::trigger_debounce_secs(None),
             rstick_dz: None,
             trackpads: None,
         }
@@ -173,30 +179,53 @@ impl Default for DeviceCal {
 }
 
 pub(crate) fn read_arr3(params: &HashMap<String, Value>, key: &str) -> [f32; 3] {
-    params.get(key).and_then(|v| v.as_array()).and_then(|a| {
-        if a.len() < 3 { return None; }
-        Some([
-            a[0].as_f64()? as f32,
-            a[1].as_f64()? as f32,
-            a[2].as_f64()? as f32,
-        ])
-    }).unwrap_or([0.0; 3])
+    params
+        .get(key)
+        .and_then(|v| v.as_array())
+        .and_then(|a| {
+            if a.len() < 3 {
+                return None;
+            }
+            Some([
+                a[0].as_f64()? as f32,
+                a[1].as_f64()? as f32,
+                a[2].as_f64()? as f32,
+            ])
+        })
+        .unwrap_or([0.0; 3])
 }
 pub(crate) fn read_arr2(params: &HashMap<String, Value>, key: &str) -> [f32; 2] {
-    params.get(key).and_then(|v| v.as_array()).and_then(|a| {
-        if a.len() < 2 { return None; }
-        Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])
-    }).unwrap_or([0.0; 2])
+    params
+        .get(key)
+        .and_then(|v| v.as_array())
+        .and_then(|a| {
+            if a.len() < 2 {
+                return None;
+            }
+            Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])
+        })
+        .unwrap_or([0.0; 2])
 }
-pub(crate) fn read_radial(params: &HashMap<String, Value>, key: &str) -> [f32; STICK_RADIAL_BUCKETS] {
+pub(crate) fn read_radial(
+    params: &HashMap<String, Value>,
+    key: &str,
+) -> [f32; STICK_RADIAL_BUCKETS] {
     let mut out = [1.0_f32; STICK_RADIAL_BUCKETS];
-    let Some(arr) = params.get(key).and_then(|v| v.as_array()) else { return out; };
+    let Some(arr) = params.get(key).and_then(|v| v.as_array()) else {
+        return out;
+    };
     for i in 0..STICK_RADIAL_BUCKETS.min(arr.len()) {
-        if let Some(v) = arr[i].as_f64() { out[i] = v as f32; }
+        if let Some(v) = arr[i].as_f64() {
+            out[i] = v as f32;
+        }
     }
     out
 }
-pub(crate) fn read_range(params: &HashMap<String, Value>, key_min: &str, key_max: &str) -> (f32, f32) {
+pub(crate) fn read_range(
+    params: &HashMap<String, Value>,
+    key_min: &str,
+    key_max: &str,
+) -> (f32, f32) {
     let mn = params.get(key_min).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let mx = params.get(key_max).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
     (mn, mx)
@@ -204,7 +233,9 @@ pub(crate) fn read_range(params: &HashMap<String, Value>, key_min: &str, key_max
 
 pub(crate) fn read_sign3(params: &HashMap<String, Value>, key: &str) -> [f32; 3] {
     let mut out = [1.0_f32; 3];
-    let Some(arr) = params.get(key).and_then(|v| v.as_array()) else { return out; };
+    let Some(arr) = params.get(key).and_then(|v| v.as_array()) else {
+        return out;
+    };
     for i in 0..3.min(arr.len()) {
         if let Some(b) = arr[i].as_bool() {
             out[i] = if b { -1.0 } else { 1.0 };
@@ -220,16 +251,23 @@ pub(crate) fn read_orient_matrix(params: &HashMap<String, Value>, key: &str) -> 
     let Some(arr) = params.get(key).and_then(|v| v.as_array()) else {
         return (IDENTITY_M3, false);
     };
-    if arr.len() < 9 { return (IDENTITY_M3, false); }
+    if arr.len() < 9 {
+        return (IDENTITY_M3, false);
+    }
     let mut m = IDENTITY_M3;
     for i in 0..9 {
-        if let Some(v) = arr[i].as_f64() { m[i] = v as f32; }
+        if let Some(v) = arr[i].as_f64() {
+            m[i] = v as f32;
+        }
     }
     // Active if any element differs from identity by more than ~0.5°
     // worth of rotation (≈ 0.01).
     let mut active = false;
     for i in 0..9 {
-        if (m[i] - IDENTITY_M3[i]).abs() > 0.01 { active = true; break; }
+        if (m[i] - IDENTITY_M3[i]).abs() > 0.01 {
+            active = true;
+            break;
+        }
     }
     (m, active)
 }
@@ -263,40 +301,68 @@ pub(crate) fn load_device_cal(params: &HashMap<String, Value>) -> DeviceCal {
         .unwrap_or([0.0, 0.0, 0.0, 1.0]);
     let baseline_active =
         (baseline[0].powi(2) + baseline[1].powi(2) + baseline[2].powi(2) + baseline[3].powi(2))
-            .sqrt() > 0.5;
-    let dz_on = params.get("gyro_dz_enabled").and_then(|v| v.as_bool()).unwrap_or(false);
-    let dz_w  = params.get("gyro_dz_width").and_then(|v| v.as_f64()).unwrap_or(2.0) as f32;
+            .sqrt()
+            > 0.5;
+    let dz_on = params
+        .get("gyro_dz_enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let dz_w = params
+        .get("gyro_dz_width")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(2.0) as f32;
     let floor = |key: &str| -> f32 {
-        if !dz_on { return 0.0; }
+        if !dz_on {
+            return 0.0;
+        }
         (params.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32 * dz_w).max(0.0)
     };
     DeviceCal {
-        gyro_offset:   read_arr3(params, "gyro_offset"),
-        accel_offset:  read_arr3(params, "accel_offset"),
-        gyro_sign:     read_sign3(params, "gyro_invert"),
-        accel_sign:    read_sign3(params, "accel_invert"),
+        gyro_offset: read_arr3(params, "gyro_offset"),
+        accel_offset: read_arr3(params, "accel_offset"),
+        gyro_sign: read_sign3(params, "gyro_invert"),
+        accel_sign: read_sign3(params, "accel_invert"),
         orient_matrix,
         orient_active,
         orient_baseline: baseline,
         orient_baseline_active: baseline_active,
-        gyro_dz:  floor("gyro_noise_floor"),
+        gyro_dz: floor("gyro_noise_floor"),
         accel_dz: floor("accel_noise_floor"),
         lstick_center: read_arr2(params, "lstick_center"),
         rstick_center: read_arr2(params, "rstick_center"),
         lstick_radial: read_radial(params, "lstick_radial"),
         rstick_radial: read_radial(params, "rstick_radial"),
-        ltrig_range:   read_range(params, "ltrig_min", "ltrig_max"),
-        rtrig_range:   read_range(params, "rtrig_min", "rtrig_max"),
-        digital_triggers: params.get("digital_triggers").and_then(|v| v.as_bool()).unwrap_or(false),
-        ltrig_threshold: params.get("ltrig_digital_threshold").and_then(|v| v.as_f64())
-            .map(|v| v as f32).unwrap_or(TRIG_DIGITAL_THRESHOLD_DEFAULT),
-        rtrig_threshold: params.get("rtrig_digital_threshold").and_then(|v| v.as_f64())
-            .map(|v| v as f32).unwrap_or(TRIG_DIGITAL_THRESHOLD_DEFAULT),
-        trig_hysteresis: params.get("trig_hysteresis").and_then(|v| v.as_f64())
-            .map(|v| v as f32).unwrap_or(flexinput_core::automap::TRIGGER_HYSTERESIS),
+        ltrig_range: read_range(params, "ltrig_min", "ltrig_max"),
+        rtrig_range: read_range(params, "rtrig_min", "rtrig_max"),
+        digital_triggers: params
+            .get("digital_triggers")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        ltrig_threshold: params
+            .get("ltrig_digital_threshold")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .unwrap_or(TRIG_DIGITAL_THRESHOLD_DEFAULT),
+        rtrig_threshold: params
+            .get("rtrig_digital_threshold")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .unwrap_or(TRIG_DIGITAL_THRESHOLD_DEFAULT),
+        trig_hysteresis: params
+            .get("trig_hysteresis")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .unwrap_or(flexinput_core::automap::TRIGGER_HYSTERESIS),
         trig_debounce: flexinput_core::automap::trigger_debounce_secs(
-            params.get("trig_debounce_ms").and_then(|v| v.as_f64()).map(|v| v as f32)),
-        rstick_dz: params.get("deadzone_r").and_then(|v| v.as_f64()).map(|v| v as f32),
+            params
+                .get("trig_debounce_ms")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32),
+        ),
+        rstick_dz: params
+            .get("deadzone_r")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32),
         trackpads: {
             let pads = ["l", "r"].map(|side| TrackpadCal::from_params(params, side));
             pads.iter().any(|p| !p.is_identity()).then_some(pads)
@@ -307,25 +373,57 @@ pub(crate) fn load_device_cal(params: &HashMap<String, Value>) -> DeviceCal {
 /// Scale a centered stick reading (x, y) so that the magnitude reaches 1.0
 /// along every direction, using a per-bucket radial scale profile. Buckets
 /// linearly-interpolate so the correction is smooth between sample angles.
-pub(crate) fn apply_stick_scale(x: f32, y: f32, profile: &[f32; STICK_RADIAL_BUCKETS]) -> (f32, f32) {
+pub(crate) fn apply_stick_scale(
+    x: f32,
+    y: f32,
+    profile: &[f32; STICK_RADIAL_BUCKETS],
+) -> (f32, f32) {
     let r = (x * x + y * y).sqrt();
-    if r < 1e-5 { return (x, y); }
+    if r < 1e-5 {
+        return (x, y);
+    }
     let theta = y.atan2(x); // -π..π
     let norm = (theta / std::f32::consts::TAU + 1.0) % 1.0; // 0..1
     let fpos = norm * STICK_RADIAL_BUCKETS as f32;
     let i0 = fpos.floor() as usize % STICK_RADIAL_BUCKETS;
     let i1 = (i0 + 1) % STICK_RADIAL_BUCKETS;
-    let t  = fpos - fpos.floor();
-    let s  = profile[i0] * (1.0 - t) + profile[i1] * t;
+    let t = fpos - fpos.floor();
+    let s = profile[i0] * (1.0 - t) + profile[i1] * t;
     (x * s, y * s)
 }
 
 /// A gyro triple through its calibration: offset, orientation matrix, per-axis sign, then
 /// the noise-floor deadzone. Not the gyro multiplier, which is applied per pin after.
 pub(crate) fn calibrate_gyro(cal: &DeviceCal, g: [f32; 3]) -> [f32; 3] {
-    let v = [g[0] - cal.gyro_offset[0], g[1] - cal.gyro_offset[1], g[2] - cal.gyro_offset[2]];
-    let v = if cal.orient_active { mat3_apply(&cal.orient_matrix, v) } else { v };
-    let out = [v[0] * cal.gyro_sign[0], v[1] * cal.gyro_sign[1], v[2] * cal.gyro_sign[2]];
+    calibrate_gyro_off(cal, g, None)
+}
+
+/// [`calibrate_gyro`] with the offset overridden — the warm-up model's
+/// cold→warm lerp replaces the node's static `gyro_offset` for pads that have
+/// a capture (see `eval::warmup`). `None` uses the node's own offset, so an
+/// unregistered pad is calibrated exactly as before.
+///
+/// The noise-floor deadzone keeps the node's `gyro_dz`: the floor drifts with
+/// temperature too, but it's a fraction of the bias's size, and the capture's
+/// own floors gate the model's movement detection, where a floor that's
+/// slightly stale only widens the gate.
+pub(crate) fn calibrate_gyro_off(
+    cal: &DeviceCal,
+    g: [f32; 3],
+    offset: Option<[f32; 3]>,
+) -> [f32; 3] {
+    let o = offset.unwrap_or(cal.gyro_offset);
+    let v = [g[0] - o[0], g[1] - o[1], g[2] - o[2]];
+    let v = if cal.orient_active {
+        mat3_apply(&cal.orient_matrix, v)
+    } else {
+        v
+    };
+    let out = [
+        v[0] * cal.gyro_sign[0],
+        v[1] * cal.gyro_sign[1],
+        v[2] * cal.gyro_sign[2],
+    ];
     // Noise-floor deadzone: gate on the MAGNITUDE of the triple so a slow diagonal rotation
     // never steps per axis. Below the floor the whole vector is noise → zero it (this is what
     // stops the 3D-orientation drift and lean bias at rest). Crossing the border eases in
@@ -352,7 +450,10 @@ pub struct PadCalibration {
 
 impl Default for PadCalibration {
     fn default() -> Self {
-        Self { deadzone: DEFAULT_STICK_DEADZONE, cal: DeviceCal::default() }
+        Self {
+            deadzone: DEFAULT_STICK_DEADZONE,
+            cal: DeviceCal::default(),
+        }
     }
 }
 
@@ -363,7 +464,10 @@ impl PadCalibration {
             .get("deadzone")
             .and_then(|v| v.as_f64())
             .map_or(DEFAULT_STICK_DEADZONE, |v| v as f32);
-        Self { deadzone, cal: load_device_cal(params) }
+        Self {
+            deadzone,
+            cal: load_device_cal(params),
+        }
     }
 
     /// A stick, the right or the left: through its centre, its radial scale and its deadzone
@@ -378,7 +482,14 @@ impl PadCalibration {
 
     /// A trigger's travel within its calibrated range, 0 to 1.
     pub fn trigger(&self, right: bool, v: f32) -> f32 {
-        apply_trigger_range(v, if right { self.cal.rtrig_range } else { self.cal.ltrig_range })
+        apply_trigger_range(
+            v,
+            if right {
+                self.cal.rtrig_range
+            } else {
+                self.cal.ltrig_range
+            },
+        )
     }
 
     /// Where a trigger presses as a button - its point, but no nearer rest than `least` of its
@@ -388,7 +499,11 @@ impl PadCalibration {
     /// at exactly zero, so a pad resting a hair off it, or a finger resting on the trigger,
     /// would hold it down for good: what wants a deliberate pull - navigation, shortcuts -
     /// asks for one with `least`.
-    pub fn trigger_edges(&self, right: bool, least: f32) -> (flexinput_core::automap::TriggerEdges, f32) {
+    pub fn trigger_edges(
+        &self,
+        right: bool,
+        least: f32,
+    ) -> (flexinput_core::automap::TriggerEdges, f32) {
         use flexinput_core::automap::{trigger_band_width, trigger_edges};
         let (point, range) = if right {
             (self.cal.rtrig_threshold, self.cal.rtrig_range)
@@ -396,7 +511,11 @@ impl PadCalibration {
             (self.cal.ltrig_threshold, self.cal.ltrig_range)
         };
         let point = point.max(least);
-        let edges = trigger_edges(point, (0.0, 1.0), trigger_band_width(self.cal.trig_hysteresis, range));
+        let edges = trigger_edges(
+            point,
+            (0.0, 1.0),
+            trigger_band_width(self.cal.trig_hysteresis, range),
+        );
         (edges, self.cal.trig_debounce)
     }
 
@@ -409,7 +528,9 @@ impl PadCalibration {
 
 /// Renormalise a trigger reading from [raw_min, raw_max] to [0, 1] clamped.
 pub(crate) fn apply_trigger_range(v: f32, (mn, mx): (f32, f32)) -> f32 {
-    if (mx - mn).abs() < 1e-4 { return v; }
+    if (mx - mn).abs() < 1e-4 {
+        return v;
+    }
     ((v - mn) / (mx - mn)).clamp(0.0, 1.0)
 }
 
@@ -431,12 +552,24 @@ pub(crate) fn post_process_device_pin(
 ) -> Signal {
     // 1. Calibration. Offsets first, then optional axis sign flip.
     let sig = match (pin_id, sig) {
-        ("gyro_x",  Signal::Float(v)) if !imu_pre_applied => Signal::Float((v - cal.gyro_offset[0])  * cal.gyro_sign[0]),
-        ("gyro_y",  Signal::Float(v)) if !imu_pre_applied => Signal::Float((v - cal.gyro_offset[1])  * cal.gyro_sign[1]),
-        ("gyro_z",  Signal::Float(v)) if !imu_pre_applied => Signal::Float((v - cal.gyro_offset[2])  * cal.gyro_sign[2]),
-        ("accel_x", Signal::Float(v)) if !imu_pre_applied => Signal::Float((v - cal.accel_offset[0]) * cal.accel_sign[0]),
-        ("accel_y", Signal::Float(v)) if !imu_pre_applied => Signal::Float((v - cal.accel_offset[1]) * cal.accel_sign[1]),
-        ("accel_z", Signal::Float(v)) if !imu_pre_applied => Signal::Float((v - cal.accel_offset[2]) * cal.accel_sign[2]),
+        ("gyro_x", Signal::Float(v)) if !imu_pre_applied => {
+            Signal::Float((v - cal.gyro_offset[0]) * cal.gyro_sign[0])
+        }
+        ("gyro_y", Signal::Float(v)) if !imu_pre_applied => {
+            Signal::Float((v - cal.gyro_offset[1]) * cal.gyro_sign[1])
+        }
+        ("gyro_z", Signal::Float(v)) if !imu_pre_applied => {
+            Signal::Float((v - cal.gyro_offset[2]) * cal.gyro_sign[2])
+        }
+        ("accel_x", Signal::Float(v)) if !imu_pre_applied => {
+            Signal::Float((v - cal.accel_offset[0]) * cal.accel_sign[0])
+        }
+        ("accel_y", Signal::Float(v)) if !imu_pre_applied => {
+            Signal::Float((v - cal.accel_offset[1]) * cal.accel_sign[1])
+        }
+        ("accel_z", Signal::Float(v)) if !imu_pre_applied => {
+            Signal::Float((v - cal.accel_offset[2]) * cal.accel_sign[2])
+        }
         // Absolute orientation, re-referenced to the captured baseline.
         ("orientation", Signal::Vec4(v)) if cal.orient_baseline_active => {
             let b = glam::Quat::from_xyzw(
@@ -453,11 +586,11 @@ pub(crate) fn post_process_device_pin(
             let rel = (b.inverse() * cur).normalize();
             Signal::Vec4(glam::Vec4::new(rel.x, rel.y, rel.z, rel.w))
         }
-        ("left_stick_x", Signal::Float(v))  => Signal::Float(v - cal.lstick_center[0]),
-        ("left_stick_y", Signal::Float(v))  => Signal::Float(v - cal.lstick_center[1]),
+        ("left_stick_x", Signal::Float(v)) => Signal::Float(v - cal.lstick_center[0]),
+        ("left_stick_y", Signal::Float(v)) => Signal::Float(v - cal.lstick_center[1]),
         ("right_stick_x", Signal::Float(v)) => Signal::Float(v - cal.rstick_center[0]),
         ("right_stick_y", Signal::Float(v)) => Signal::Float(v - cal.rstick_center[1]),
-        ("left_stick",  Signal::Vec2(v)) => {
+        ("left_stick", Signal::Vec2(v)) => {
             let cx = v.x - cal.lstick_center[0];
             let cy = v.y - cal.lstick_center[1];
             let (sx, sy) = apply_stick_scale(cx, cy, &cal.lstick_radial);
@@ -469,15 +602,23 @@ pub(crate) fn post_process_device_pin(
             let (sx, sy) = apply_stick_scale(cx, cy, &cal.rstick_radial);
             Signal::Vec2(Vec2::new(sx, sy))
         }
-        ("left_trigger",  Signal::Float(v)) => Signal::Float(apply_trigger_range(v, cal.ltrig_range)),
-        ("right_trigger", Signal::Float(v)) => Signal::Float(apply_trigger_range(v, cal.rtrig_range)),
+        ("left_trigger", Signal::Float(v)) => {
+            Signal::Float(apply_trigger_range(v, cal.ltrig_range))
+        }
+        ("right_trigger", Signal::Float(v)) => {
+            Signal::Float(apply_trigger_range(v, cal.rtrig_range))
+        }
         (_, s) => s,
     };
 
     // 2 + 3. Gyro × multiplier, then stick deadzone — the right stick's own
     // when it has one.
     if is_stick_pin(pin_id) {
-        let dz = if pin_id.starts_with("right_") { cal.rstick_dz.unwrap_or(dz) } else { dz };
+        let dz = if pin_id.starts_with("right_") {
+            cal.rstick_dz.unwrap_or(dz)
+        } else {
+            dz
+        };
         apply_deadzone(sig, dz)
     } else if is_gyro_pin(pin_id) && (gm - 1.0).abs() > f32::EPSILON {
         match sig {
@@ -509,17 +650,33 @@ pub(crate) fn device_params(graph: &ProcessingGraph) -> &DeviceParams {
     graph.device_params.get_or_init(|| {
         let mut by_dev = HashMap::new();
         for snap in &graph.nodes {
-            if snap.module_id != "device.source" { continue; }
-            let Some(dev_id) = snap.device_id.as_deref() else { continue; };
-            let dz = snap.params.get("deadzone").and_then(|v| v.as_f64())
-                .map(|v| v as f32).unwrap_or(DEFAULT_STICK_DEADZONE);
-            let gm = snap.params.get("gyro_multiplier").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+            if snap.module_id != "device.source" {
+                continue;
+            }
+            let Some(dev_id) = snap.device_id.as_deref() else {
+                continue;
+            };
+            let dz = snap
+                .params
+                .get("deadzone")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(DEFAULT_STICK_DEADZONE);
+            let gm = snap
+                .params
+                .get("gyro_multiplier")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0) as f32;
             let cal = load_device_cal(&snap.params);
             by_dev.insert(dev_id.to_string(), (dz, gm, cal));
         }
-        let preprocessing_has_state = by_dev.values()
+        let preprocessing_has_state = by_dev
+            .values()
             .any(|(_, _, cal)| cal.accel_dz > 0.0 || cal.digital_triggers);
-        DeviceParams { by_dev, preprocessing_has_state }
+        DeviceParams {
+            by_dev,
+            preprocessing_has_state,
+        }
     })
 }
 
@@ -534,7 +691,13 @@ pub(crate) fn preprocess_dev_sigs<S: std::hash::BuildHasher>(
     dev_sigs: &HashMap<(String, String), Signal, S>,
 ) -> BusMap {
     let mut out = BusMap::default();
-    preprocess_dev_sigs_into(graph, dev_sigs, &mut out, &mut DigitalTriggers::default(), 0.0);
+    preprocess_dev_sigs_into(
+        graph,
+        dev_sigs,
+        &mut out,
+        &mut DigitalTriggers::default(),
+        0.0,
+    );
     out
 }
 
@@ -570,12 +733,45 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
     for (dev_id, (_, _, cal)) in params {
         let read_f = |pin: &str| -> Option<f32> {
             dev_sigs.get_pin(&dev_id, &pin).and_then(|s| {
-                if let Signal::Float(v) = s { Some(*v) } else { None }
+                if let Signal::Float(v) = s {
+                    Some(*v)
+                } else {
+                    None
+                }
             })
         };
         let gxyz = (read_f("gyro_x"), read_f("gyro_y"), read_f("gyro_z"));
+        // The warm-up model, if this pad has one: where its thermal state is
+        // now, and the offset that says to subtract. The pad's own movement
+        // is judged from the gyro, and from the analog controls the gyro
+        // can't see: a thumb working a stick, a trigger pulled with the pad
+        // held still.
+        let warm_off = match gxyz {
+            (Some(gx), Some(gy), Some(gz)) => {
+                use flexinput_core::warmup::{moved_stick, moved_trigger};
+                let moved_stick_pin = |pin: &str| -> bool {
+                    dev_sigs
+                        .get_pin(&dev_id, &pin)
+                        .and_then(|s| {
+                            if let Signal::Vec2(v) = s {
+                                Some([v.x, v.y])
+                            } else {
+                                None
+                            }
+                        })
+                        .is_some_and(|[x, y]| moved_stick(x, y))
+                };
+                let moved_trig = |pin: &str| -> bool { read_f(pin).is_some_and(moved_trigger) };
+                let extra = moved_stick_pin("left_stick")
+                    || moved_stick_pin("right_stick")
+                    || moved_trig("left_trigger")
+                    || moved_trig("right_trigger");
+                warmup_tick(dev_id, [gx, gy, gz], extra, dt)
+            }
+            _ => None,
+        };
         if let (Some(gx), Some(gy), Some(gz)) = gxyz {
-            let out = calibrate_gyro(cal, [gx, gy, gz]);
+            let out = calibrate_gyro_off(cal, [gx, gy, gz], warm_off);
             imu_override.set_pin(&dev_id, "gyro_x", Signal::Float(out[0]));
             imu_override.set_pin(&dev_id, "gyro_y", Signal::Float(out[1]));
             imu_override.set_pin(&dev_id, "gyro_z", Signal::Float(out[2]));
@@ -587,7 +783,11 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
                 ay - cal.accel_offset[1],
                 az - cal.accel_offset[2],
             ];
-            let v = if cal.orient_active { mat3_apply(&cal.orient_matrix, v) } else { v };
+            let v = if cal.orient_active {
+                mat3_apply(&cal.orient_matrix, v)
+            } else {
+                v
+            };
             let mut out = [
                 v[0] * cal.accel_sign[0],
                 v[1] * cal.accel_sign[1],
@@ -607,10 +807,12 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
                 let d = ((out[0] - base[0]).powi(2)
                     + (out[1] - base[1]).powi(2)
                     + (out[2] - base[2]).powi(2))
-                    .sqrt();
+                .sqrt();
                 let s = gyro_dz_ease(d, cal.accel_dz);
                 if s > 0.0 {
-                    for i in 0..3 { base[i] += (out[i] - base[i]) * s; }
+                    for i in 0..3 {
+                        base[i] += (out[i] - base[i]) * s;
+                    }
                 }
                 out = *base;
             }
@@ -632,9 +834,10 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
         // that we pre-processed; the per-pin function will still apply
         // gyro_multiplier (gyro only) but skip its own offset + sign.
         let src = imu_override.get(key).copied().unwrap_or(*sig);
-        let is_imu = matches!(key.1.as_str(),
-            "gyro_x" | "gyro_y" | "gyro_z" |
-            "accel_x" | "accel_y" | "accel_z");
+        let is_imu = matches!(
+            key.1.as_str(),
+            "gyro_x" | "gyro_y" | "gyro_z" | "accel_x" | "accel_y" | "accel_z"
+        );
         out.set_pin(
             &key.0,
             &key.1,
@@ -660,26 +863,53 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
     imu_override.clear();
     IMU_SCRATCH.with(|s| *s.borrow_mut() = imu_override);
     for (dev_id, (_, _, cal)) in params {
-        if !cal.digital_triggers { continue; }
+        if !cal.digital_triggers {
+            continue;
+        }
         if !snaps.contains_key(dev_id) {
             snaps.insert(dev_id.clone(), Default::default());
         }
-        let Some(crossing) = snaps.get_mut(dev_id) else { continue };
+        let Some(crossing) = snaps.get_mut(dev_id) else {
+            continue;
+        };
         for (side, (analog_pin, dig_pin, thr, range)) in [
-            ("left_trigger",  "btn_lt_dig", cal.ltrig_threshold, cal.ltrig_range),
-            ("right_trigger", "btn_rt_dig", cal.rtrig_threshold, cal.rtrig_range),
-        ].into_iter().enumerate() {
-            let Some(Signal::Float(v)) = out.get_pin(dev_id, analog_pin).copied() else { continue };
+            (
+                "left_trigger",
+                "btn_lt_dig",
+                cal.ltrig_threshold,
+                cal.ltrig_range,
+            ),
+            (
+                "right_trigger",
+                "btn_rt_dig",
+                cal.rtrig_threshold,
+                cal.rtrig_range,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let Some(Signal::Float(v)) = out.get_pin(dev_id, analog_pin).copied() else {
+                continue;
+            };
             // Down at the threshold from rest, up once under the band around it
             // for the debounce, so an unsteady pull at the point doesn't flicker
             // it (`TriggerCrossing::step`). A threshold at rest fires on any
             // movement off it. The band is a share of the full travel, so on
             // this calibrated value it's as much wider as the range is narrower.
             use flexinput_core::automap::{trigger_band_width, trigger_edges};
-            let edges = trigger_edges(thr, (0.0, 1.0), trigger_band_width(cal.trig_hysteresis, range));
+            let edges = trigger_edges(
+                thr,
+                (0.0, 1.0),
+                trigger_band_width(cal.trig_hysteresis, range),
+            );
             crossing[side].step(&edges, v, dt, cal.trig_debounce);
             let over = crossing[side].down();
-            out.set_pin(dev_id, analog_pin, Signal::Float(if over { 1.0 } else { 0.0 }));
+            out.set_pin(
+                dev_id,
+                analog_pin,
+                Signal::Float(if over { 1.0 } else { 0.0 }),
+            );
             out.set_pin(&dev_id, &dig_pin, Signal::Bool(over));
         }
     }
@@ -695,17 +925,25 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
 }
 
 pub(crate) fn apply_deadzone(sig: Signal, dz: f32) -> Signal {
-    if dz <= 0.0 { return sig; }
+    if dz <= 0.0 {
+        return sig;
+    }
     match sig {
         Signal::Float(v) => {
             let av = v.abs();
-            if av < dz { Signal::Float(0.0) }
-            else { Signal::Float(v.signum() * (av - dz) / (1.0 - dz).max(f32::EPSILON)) }
+            if av < dz {
+                Signal::Float(0.0)
+            } else {
+                Signal::Float(v.signum() * (av - dz) / (1.0 - dz).max(f32::EPSILON))
+            }
         }
         Signal::Vec2(v) => {
             let len = v.length();
-            if len < dz { Signal::Vec2(Vec2::ZERO) }
-            else { Signal::Vec2(v / len * (len - dz) / (1.0 - dz).max(f32::EPSILON)) }
+            if len < dz {
+                Signal::Vec2(Vec2::ZERO)
+            } else {
+                Signal::Vec2(v / len * (len - dz) / (1.0 - dz).max(f32::EPSILON))
+            }
         }
         other => other,
     }
@@ -750,7 +988,11 @@ pub struct TrackpadCal {
 
 impl Default for TrackpadCal {
     fn default() -> Self {
-        Self { radial: [1.0; STICK_RADIAL_BUCKETS], deadzone: 0.0, shift: 0.0 }
+        Self {
+            radial: [1.0; STICK_RADIAL_BUCKETS],
+            deadzone: 0.0,
+            shift: 0.0,
+        }
     }
 }
 
@@ -761,8 +1003,12 @@ pub const TRACKPAD_OFFSET_MAX: f32 = 0.4;
 impl TrackpadCal {
     /// A side's (`"l"` / `"r"`) calibration as a device.source's params hold it.
     pub fn from_params(params: &HashMap<String, Value>, side: &str) -> Self {
-        let share = |key: &str, max: f32| params.get(&format!("tpad_{side}_{key}"))
-            .and_then(|v| v.as_f64()).map_or(0.0, |v| (v as f32).clamp(0.0, max));
+        let share = |key: &str, max: f32| {
+            params
+                .get(&format!("tpad_{side}_{key}"))
+                .and_then(|v| v.as_f64())
+                .map_or(0.0, |v| (v as f32).clamp(0.0, max))
+        };
         let offset = share("offset", TRACKPAD_OFFSET_MAX);
         Self {
             radial: read_radial(params, &format!("tpad_{side}_radial")),
@@ -822,22 +1068,34 @@ pub struct TrackpadTouches {
 /// tick: a touch in the outer deadzone that doesn't count reads as no touch and
 /// presses nothing, and one that does as the calibrated point through the
 /// deadzone and offset.
-pub(crate) fn filter_trackpads(graph: &ProcessingGraph, sigs: &mut BusMap, st: &mut TrackpadTouches) {
+pub(crate) fn filter_trackpads(
+    graph: &ProcessingGraph,
+    sigs: &mut BusMap,
+    st: &mut TrackpadTouches,
+) {
     for (dev, (_, _, cal)) in &device_params(graph).by_dev {
         let Some(pads) = &cal.trackpads else { continue };
         if !st.counted.contains_key(dev) {
             st.counted.insert(dev.clone(), [false; 2]);
         }
-        let Some(counted) = st.counted.get_mut(dev) else { continue };
+        let Some(counted) = st.counted.get_mut(dev) else {
+            continue;
+        };
         for (i, (pad, [px, py, pa])) in pads.iter().zip(TRACKPAD_FIELDS).enumerate() {
             if !matches!(sigs.get_pin(dev, pa), Some(Signal::Bool(true))) {
                 counted[i] = false;
                 continue;
             }
-            let (Some(Signal::Float(x)), Some(Signal::Float(y))) =
-                (sigs.get_pin(dev, px).copied(), sigs.get_pin(dev, py).copied()) else { continue };
+            let (Some(Signal::Float(x)), Some(Signal::Float(y))) = (
+                sigs.get_pin(dev, px).copied(),
+                sigs.get_pin(dev, py).copied(),
+            ) else {
+                continue;
+            };
             let p = pad.calibrated(x, y);
-            let clicked = TRACKPAD_CLICKS[i].iter().any(|c| matches!(sigs.get_pin(dev, c), Some(Signal::Bool(true))));
+            let clicked = TRACKPAD_CLICKS[i]
+                .iter()
+                .any(|c| matches!(sigs.get_pin(dev, c), Some(Signal::Bool(true))));
             counted[i] = pad.touch_counts(p, counted[i], clicked);
             if !counted[i] {
                 sigs.set_pin(dev, pa, Signal::Bool(false));
@@ -862,11 +1120,14 @@ pub(crate) fn touch_vectors(sigs: &mut BusMap) {
     use flexinput_core::automap::{known_index, TOUCH_VECTOR_PINS};
     static SLOTS: std::sync::OnceLock<[[usize; 4]; 2]> = std::sync::OnceLock::new();
     let slots = SLOTS.get_or_init(|| {
-        TOUCH_VECTOR_PINS.map(|pins| pins.map(|p| known_index(p).expect("a touch pin is on the bus")))
+        TOUCH_VECTOR_PINS
+            .map(|pins| pins.map(|p| known_index(p).expect("a touch pin is on the bus")))
     });
     for bus in 0..sigs.bus_count() {
         for &[xy, x, y, active] in slots {
-            let Some(Signal::Bool(on)) = sigs.at(bus, active) else { continue };
+            let Some(Signal::Bool(on)) = sigs.at(bus, active) else {
+                continue;
+            };
             let v = match (on, sigs.at(bus, x), sigs.at(bus, y)) {
                 (true, Some(Signal::Float(x)), Some(Signal::Float(y))) => Vec2::new(x, y),
                 _ => Vec2::ZERO,
@@ -881,7 +1142,11 @@ mod trackpad_tests {
     use super::*;
 
     fn pad(radial: f32, deadzone: f32, shift: f32) -> TrackpadCal {
-        TrackpadCal { radial: [radial; STICK_RADIAL_BUCKETS], deadzone, shift }
+        TrackpadCal {
+            radial: [radial; STICK_RADIAL_BUCKETS],
+            deadzone,
+            shift,
+        }
     }
 
     fn close(a: Vec2, b: Vec2) -> bool {
@@ -893,7 +1158,11 @@ mod trackpad_tests {
         let p = pad(1.25, 0.0, 0.0);
         assert!(close(p.calibrated(0.8, 0.0), Vec2::new(1.0, 0.0)));
         assert!(close(p.calibrated(0.4, -0.4), Vec2::new(0.5, -0.5)));
-        assert_eq!(p.calibrated(0.9, 0.0), Vec2::new(1.0, 0.0), "clamped to the pad");
+        assert_eq!(
+            p.calibrated(0.9, 0.0),
+            Vec2::new(1.0, 0.0),
+            "clamped to the pad"
+        );
     }
 
     #[test]
@@ -912,14 +1181,35 @@ mod trackpad_tests {
         params.insert("tpad_l_offset".to_string(), Value::from(0.1));
         params.insert("tpad_l_deadzone".to_string(), Value::from(0.2));
         params.insert("tpad_r_offset".to_string(), Value::from(0.1));
-        let (l, r) = (TrackpadCal::from_params(&params, "l"), TrackpadCal::from_params(&params, "r"));
-        assert!(close(Vec2::from_slice(&l.live()[..2]), Vec2::new(-0.7, 0.9)), "{:?}", l.live());
-        assert!(close(l.deadzoned(Vec2::new(0.1, 0.0)), Vec2::ZERO), "the middle moved right");
-        assert_eq!(l.deadzoned(Vec2::new(-0.75, 0.0)).x, -1.0, "the grip side's edge sooner");
+        let (l, r) = (
+            TrackpadCal::from_params(&params, "l"),
+            TrackpadCal::from_params(&params, "r"),
+        );
+        assert!(
+            close(Vec2::from_slice(&l.live()[..2]), Vec2::new(-0.7, 0.9)),
+            "{:?}",
+            l.live()
+        );
+        assert!(
+            close(l.deadzoned(Vec2::new(0.1, 0.0)), Vec2::ZERO),
+            "the middle moved right"
+        );
+        assert_eq!(
+            l.deadzoned(Vec2::new(-0.75, 0.0)).x,
+            -1.0,
+            "the grip side's edge sooner"
+        );
         assert!(close(l.deadzoned(Vec2::new(0.1, 0.4)), Vec2::new(0.0, 0.5)));
         // With no deadzone to move into, the far side stays at the pad's edge.
-        assert!(close(Vec2::from_slice(&r.live()[..2]), Vec2::new(-1.0, 0.9)), "{:?}", r.live());
-        assert!(close(r.deadzoned(Vec2::new(-1.0, 0.0)), Vec2::new(-1.0, 0.0)));
+        assert!(
+            close(Vec2::from_slice(&r.live()[..2]), Vec2::new(-1.0, 0.9)),
+            "{:?}",
+            r.live()
+        );
+        assert!(close(
+            r.deadzoned(Vec2::new(-1.0, 0.0)),
+            Vec2::new(-1.0, 0.0)
+        ));
         assert!(close(r.deadzoned(Vec2::new(0.9, 0.0)), Vec2::new(1.0, 0.0)));
     }
 }
@@ -1048,12 +1338,30 @@ pub(crate) fn filter_stick_rebound(
     let t = st.clock;
     let mut done: HashSet<&str> = HashSet::new();
     for snap in &graph.nodes {
-        if snap.module_id != "device.source" { continue; }
-        let Some(dev) = snap.device_id.as_deref() else { continue };
-        if !snap.params.get("stick_rebound_enabled").and_then(|v| v.as_bool()).unwrap_or(false) { continue; }
-        if !done.insert(dev) { continue; }
-        let ms = snap.params.get("stick_rebound_ms").and_then(|v| v.as_f64())
-            .map(|v| v as f32).unwrap_or(STICK_REBOUND_MS_DEFAULT).clamp(0.0, 1000.0);
+        if snap.module_id != "device.source" {
+            continue;
+        }
+        let Some(dev) = snap.device_id.as_deref() else {
+            continue;
+        };
+        if !snap
+            .params
+            .get("stick_rebound_enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if !done.insert(dev) {
+            continue;
+        }
+        let ms = snap
+            .params
+            .get("stick_rebound_ms")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .unwrap_or(STICK_REBOUND_MS_DEFAULT)
+            .clamp(0.0, 1000.0);
         let window_s = ms as f64 / 1000.0;
         for stick in ["left_stick", "right_stick"] {
             let key = |pin: String| (dev.to_string(), pin);
@@ -1069,9 +1377,15 @@ pub(crate) fn filter_stick_rebound(
             let r = st.sticks.entry((dev.to_string(), stick)).or_default();
             let q = r.step(p, t, window_s);
             if q != p {
-                if sigs.contains_key(&vec_key) { sigs.insert(vec_key, Signal::Vec2(q)); }
-                if sigs.contains_key(&x_key) { sigs.insert(x_key, Signal::Float(q.x)); }
-                if sigs.contains_key(&y_key) { sigs.insert(y_key, Signal::Float(q.y)); }
+                if sigs.contains_key(&vec_key) {
+                    sigs.insert(vec_key, Signal::Vec2(q));
+                }
+                if sigs.contains_key(&x_key) {
+                    sigs.insert(x_key, Signal::Float(q.x));
+                }
+                if sigs.contains_key(&y_key) {
+                    sigs.insert(y_key, Signal::Float(q.y));
+                }
             }
         }
     }
@@ -1083,7 +1397,12 @@ mod stick_rebound_tests {
 
     // 1 ms ticks: a stick held right, let go, overshooting left and settling.
     fn run(r: &mut StickRebound, t: &mut f64, p: Vec2, ms: usize, window_s: f64) -> Vec<Vec2> {
-        (0..ms).map(|_| { *t += 0.001; r.step(p, *t, window_s) }).collect()
+        (0..ms)
+            .map(|_| {
+                *t += 0.001;
+                r.step(p, *t, window_s)
+            })
+            .collect()
     }
 
     #[test]
@@ -1096,7 +1415,10 @@ mod stick_rebound_tests {
         assert!(bounce.iter().all(|v| *v == Vec2::ZERO), "{bounce:?}");
         // The window over, a stick still pushed left is a real input.
         run(&mut r, &mut t, Vec2::new(-0.5, 0.0), 30, 0.04);
-        assert_eq!(r.step(Vec2::new(-0.5, 0.0), t + 0.001, 0.04), Vec2::new(-0.5, 0.0));
+        assert_eq!(
+            r.step(Vec2::new(-0.5, 0.0), t + 0.001, 0.04),
+            Vec2::new(-0.5, 0.0)
+        );
     }
 
     #[test]
@@ -1106,13 +1428,23 @@ mod stick_rebound_tests {
         run(&mut r, &mut t, Vec2::new(0.05, 0.0), 3, 0.04);
         run(&mut r, &mut t, Vec2::new(-0.4, 0.0), 30, 0.04);
         // Past the window, still ringing inside the centre, both ways.
-        for p in [Vec2::new(0.08, 0.0), Vec2::new(-0.06, 0.02), Vec2::new(0.03, 0.0)] {
+        for p in [
+            Vec2::new(0.08, 0.0),
+            Vec2::new(-0.06, 0.02),
+            Vec2::new(0.03, 0.0),
+        ] {
             let out = run(&mut r, &mut t, p, 20, 0.04);
             assert!(out.iter().all(|v| *v == Vec2::ZERO), "{p:?} → {out:?}");
         }
         // A real move out of the centre passes, and ends the settling.
-        assert_eq!(run(&mut r, &mut t, Vec2::new(0.2, 0.0), 1, 0.04)[0], Vec2::new(0.2, 0.0));
-        assert_eq!(run(&mut r, &mut t, Vec2::new(0.05, 0.0), 1, 0.04)[0], Vec2::new(0.05, 0.0));
+        assert_eq!(
+            run(&mut r, &mut t, Vec2::new(0.2, 0.0), 1, 0.04)[0],
+            Vec2::new(0.2, 0.0)
+        );
+        assert_eq!(
+            run(&mut r, &mut t, Vec2::new(0.05, 0.0), 1, 0.04)[0],
+            Vec2::new(0.05, 0.0)
+        );
     }
 
     #[test]
@@ -1153,27 +1485,54 @@ mod stick_rebound_tests {
         };
         let sigs_at = |x: f32| -> BusMap {
             [
-                (("pad".into(), "right_stick".into()), Signal::Vec2(Vec2::new(x, 0.0))),
+                (
+                    ("pad".into(), "right_stick".into()),
+                    Signal::Vec2(Vec2::new(x, 0.0)),
+                ),
                 (("pad".into(), "right_stick_x".into()), Signal::Float(x)),
                 (("pad".into(), "right_stick_y".into()), Signal::Float(0.0)),
-            ].into_iter().collect()
+            ]
+            .into_iter()
+            .collect()
         };
         let drive = |graph: &ProcessingGraph| {
             let mut st = StickReboundState::default();
-            for _ in 0..50 { filter_stick_rebound(graph, &mut sigs_at(1.0), &mut st, 0.001); }
+            for _ in 0..50 {
+                filter_stick_rebound(graph, &mut sigs_at(1.0), &mut st, 0.001);
+            }
             filter_stick_rebound(graph, &mut sigs_at(0.0), &mut st, 0.001);
             let mut bounce = sigs_at(-0.4);
             filter_stick_rebound(graph, &mut bounce, &mut st, 0.001);
             bounce
         };
-        let off = drive(&ProcessingGraph { nodes: vec![snap.clone()], ..Default::default() });
-        assert_eq!(off[&("pad".to_string(), "right_stick_x".to_string())], Signal::Float(-0.4), "off by default");
+        let off = drive(&ProcessingGraph {
+            nodes: vec![snap.clone()],
+            ..Default::default()
+        });
+        assert_eq!(
+            off[&("pad".to_string(), "right_stick_x".to_string())],
+            Signal::Float(-0.4),
+            "off by default"
+        );
 
-        snap.params.insert("stick_rebound_enabled".into(), Value::Bool(true));
-        let on = drive(&ProcessingGraph { nodes: vec![snap], ..Default::default() });
-        assert_eq!(on[&("pad".to_string(), "right_stick".to_string())], Signal::Vec2(Vec2::ZERO));
-        assert_eq!(on[&("pad".to_string(), "right_stick_x".to_string())], Signal::Float(0.0));
-        assert_eq!(on[&("pad".to_string(), "right_stick_y".to_string())], Signal::Float(0.0));
+        snap.params
+            .insert("stick_rebound_enabled".into(), Value::Bool(true));
+        let on = drive(&ProcessingGraph {
+            nodes: vec![snap],
+            ..Default::default()
+        });
+        assert_eq!(
+            on[&("pad".to_string(), "right_stick".to_string())],
+            Signal::Vec2(Vec2::ZERO)
+        );
+        assert_eq!(
+            on[&("pad".to_string(), "right_stick_x".to_string())],
+            Signal::Float(0.0)
+        );
+        assert_eq!(
+            on[&("pad".to_string(), "right_stick_y".to_string())],
+            Signal::Float(0.0)
+        );
     }
 }
 
@@ -1240,7 +1599,10 @@ mod orientation_baseline_tests {
         let cal = cal_with(Some([base.x, base.y, base.z, base.w]));
         let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let out = orient(&cal, base * turn);
-        assert!((out.dot(turn).abs() - 1.0).abs() < 1e-5, "{out:?} != {turn:?}");
+        assert!(
+            (out.dot(turn).abs() - 1.0).abs() < 1e-5,
+            "{out:?} != {turn:?}"
+        );
     }
 
     /// A zero-length baseline is not a rotation. Normalising it would produce
