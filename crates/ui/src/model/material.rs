@@ -126,6 +126,61 @@ impl MaterialGroup {
         }
     }
 
+    /// Every group, in the order their discriminants run (= a [`Scheme`]'s
+    /// indices). The enum is `repr(usize)` and contiguous, so an index-to-group
+    /// lookup is a table and not a cast.
+    pub const ALL: [MaterialGroup; N_GROUPS] = [
+        MaterialGroup::ShellMain,
+        MaterialGroup::ShellSecondary,
+        MaterialGroup::Led,
+        MaterialGroup::Touchpad,
+        MaterialGroup::FaceA,
+        MaterialGroup::FaceB,
+        MaterialGroup::FaceX,
+        MaterialGroup::FaceY,
+        MaterialGroup::Dpad,
+        MaterialGroup::Menu,
+        MaterialGroup::Bumper,
+        MaterialGroup::Trigger,
+        MaterialGroup::LeftDome,
+        MaterialGroup::LeftCap,
+        MaterialGroup::LeftRim,
+        MaterialGroup::RightDome,
+        MaterialGroup::RightCap,
+        MaterialGroup::RightRim,
+        MaterialGroup::Logo,
+        MaterialGroup::Mic,
+    ];
+
+    /// The group with the given scheme index.
+    pub fn from_index(i: usize) -> Self {
+        Self::ALL[i.min(N_GROUPS - 1)]
+    }
+
+    /// The groups that ARE inputs — everything an x-ray ghost can be drawn for.
+    /// The shells, the LED strip and the mic are not inputs: they never light as
+    /// a press (the LED relays the device's own lightbar, which is not a
+    /// highlight the user's accent owns), so a colour for them would be a
+    /// setting that can never do anything.
+    pub const INPUT_GROUPS: &'static [MaterialGroup] = &[
+        MaterialGroup::Touchpad,
+        MaterialGroup::FaceA,
+        MaterialGroup::FaceB,
+        MaterialGroup::FaceX,
+        MaterialGroup::FaceY,
+        MaterialGroup::Dpad,
+        MaterialGroup::Menu,
+        MaterialGroup::Logo,
+        MaterialGroup::Bumper,
+        MaterialGroup::Trigger,
+        MaterialGroup::LeftDome,
+        MaterialGroup::LeftCap,
+        MaterialGroup::LeftRim,
+        MaterialGroup::RightDome,
+        MaterialGroup::RightCap,
+        MaterialGroup::RightRim,
+    ];
+
     /// Stable param key for persisting a per-group override.
     pub fn key(self) -> &'static str {
         match self {
@@ -241,6 +296,247 @@ pub fn xray_object_for_part(name: &str, part_index: usize) -> u32 {
         RightDome | RightCap | RightRim => u32::MAX - 1,
         _ => part_index as u32,
     }
+}
+
+// ── X-ray ghost styling ───────────────────────────────────────────────────────
+
+/// An input **class**, used to style an x-ray ghost so occluded inputs of
+/// different kinds stay distinguishable. The scheme colours cannot do it: the
+/// highlight blends a part's ALBEDO toward one shared accent, so at full glow a
+/// bumper and a trigger converge on the same colour and two overlapping
+/// occluded face buttons merge into one blob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum InputClass {
+    Other = 0,
+    /// An analog trigger — an axis, not a button.
+    Trigger = 1,
+    Bumper = 2,
+    Face = 3,
+    Dpad = 4,
+    Stick = 5,
+    Menu = 6,
+    Logo = 7,
+    Touchpad = 8,
+    Shell = 9,
+}
+
+impl InputClass {
+    /// The class of a part's material group.
+    pub fn for_group(group: MaterialGroup) -> Self {
+        use MaterialGroup::*;
+        match group {
+            Trigger => InputClass::Trigger,
+            Bumper => InputClass::Bumper,
+            FaceA | FaceB | FaceX | FaceY => InputClass::Face,
+            Dpad => InputClass::Dpad,
+            LeftDome | LeftCap | LeftRim | RightDome | RightCap | RightRim => InputClass::Stick,
+            Menu => InputClass::Menu,
+            Logo => InputClass::Logo,
+            Touchpad => InputClass::Touchpad,
+            ShellMain | ShellSecondary | Led | Mic => InputClass::Shell,
+        }
+    }
+
+    /// The class of a part, by its `.obj` name.
+    pub fn for_part(name: &str) -> Self {
+        Self::for_group(group_for_part(name))
+    }
+
+    /// The class's hue offset from the highlight colour: a signed angle in
+    /// degrees (positive = toward violet, negative = toward orange/red).
+    ///
+    /// Applied as a hue rotation, which preserves the accent's saturation and
+    /// lightness, so the palette the user picked (the style's `accent`) sets the
+    /// look and every class stays a relative of it — the ghosts read as a
+    /// family, and any accent keeps working.
+    ///
+    /// The ten offsets below sit on a 30° grid with the four face buttons
+    /// (which share the `Face` class and are spread by [`Self::face_extra_deg`])
+    /// taking 0/90/180/270, so **no two classes can land within 30° of each
+    /// other** — the test `every_ghost_class_gets_a_distinct_hue` checks that,
+    /// because a palette that only looks spread on paper is worth nothing.
+    ///
+    /// A trigger and a bumper sit shoulder to shoulder at the top of the pad and
+    /// are the pair most likely to be occluded together, so they are exactly
+    /// opposite (180°).
+    pub fn hue_offset_deg(self) -> f32 {
+        match self {
+            InputClass::Trigger => 210.0,
+            InputClass::Bumper => 30.0,
+            // The four faces rotate from this by 90° each.
+            InputClass::Face => 0.0,
+            InputClass::Dpad => 60.0,
+            InputClass::Stick => 120.0,
+            InputClass::Menu => 240.0,
+            InputClass::Logo => 300.0,
+            InputClass::Touchpad => 330.0,
+            // Shells and the mic are never active, so never ghosted; the
+            // identity keeps them the accent if that ever changes.
+            InputClass::Shell | InputClass::Other => 0.0,
+        }
+    }
+
+    /// Extra rotation for the four face buttons, which share one class (and so
+    /// one offset) but are the parts whose outlines overlap most: A/B/X/Y on a
+    /// pad seen from the front all sit on top of one another.
+    pub fn face_extra_deg(group: MaterialGroup) -> f32 {
+        match group {
+            MaterialGroup::FaceB => 90.0,
+            MaterialGroup::FaceX => 180.0,
+            MaterialGroup::FaceY => 270.0,
+            _ => 0.0,
+        }
+    }
+
+    /// This class's hatch frequency, in screen pixels per dash cycle. Distinct
+    /// per class (see the shader): a coarse stripe against a fine one reads as
+    /// "two things" where the same stripe over the same stripe reads as one.
+    /// The 1.35 ratio is comfortably visible at a 96 px node width.
+    pub fn hatch_freq_px(self) -> f32 {
+        match self {
+            InputClass::Trigger => 26.0,
+            InputClass::Bumper => 19.0,
+            InputClass::Face => 14.0,
+            InputClass::Dpad => 10.5,
+            InputClass::Stick => 8.0,
+            InputClass::Menu => 6.0,
+            InputClass::Logo => 4.5,
+            InputClass::Touchpad => 34.0,
+            InputClass::Shell => 48.0,
+            InputClass::Other => 22.0,
+        }
+    }
+
+    /// This class's drift period in seconds — how fast its dashes march.
+    ///
+    /// Distinct per class, like [`Self::hatch_freq_px`], and for the same
+    /// reason: two overlapping ghosts at one speed and one spacing are one
+    /// stripe, while 14 px against 19 px reads as two. The trigger is the
+    /// fastest: its pull already drives the highlight's intensity, so a fast
+    /// pulse on top of a pull-scaled glow marks a lever being moved, where a
+    /// bumper's press is binary.
+    pub fn hatch_speed(self) -> f32 {
+        match self {
+            InputClass::Trigger => 0.5,
+            InputClass::Bumper => 1.0,
+            InputClass::Face => 1.5,
+            InputClass::Dpad => 2.5,
+            InputClass::Stick => 3.5,
+            InputClass::Menu => 4.5,
+            InputClass::Logo => 5.5,
+            InputClass::Touchpad => 7.0,
+            InputClass::Shell => 9.0,
+            InputClass::Other => 6.0,
+        }
+    }
+}
+
+/// Seed colours for the per-group X-ray ghost palette, keyed by [`MaterialGroup`].
+///
+/// The defaults ARE the class hues the effect was built on, read off `accent` —
+/// the colour the viewer's ghosts are actually rotated from, so the editor shows
+/// the colour a group will fall back to and not a stock one the user's accent has
+/// already moved. A trigger at −150° from the stock amber and a bumper at +150°
+/// come out teal and magenta, which is what made the two distinguishable in the
+/// first place. Seeding the editor with them means a user sees the separation the
+/// effect promises and can retune it, rather than starting from a flat field of
+/// the accent and wondering why nothing looks different.
+pub fn xray_color_defaults(accent: [f32; 3]) -> Scheme {
+    let mut s = [[0u8; 4]; N_GROUPS];
+    for g in 0..N_GROUPS {
+        let g = MaterialGroup::from_index(g);
+        let c = hue_rotate(accent, ghost_hue_deg(InputClass::for_group(g), g));
+        s[g as usize] = [
+            (c[0] * 255.0).round() as u8,
+            (c[1] * 255.0).round() as u8,
+            (c[2] * 255.0).round() as u8,
+            255,
+        ];
+    }
+    s
+}
+
+/// Build an [`XrayColours`](crate::model::XrayColours) from a
+/// `"group" → [r, g, b(, a)]` map (the shape of the node's `xray_colors` param
+/// and of a pin's override).
+pub fn xray_colors_from_map(
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> crate::model::XrayColours {
+    let mut out = crate::model::XrayColours::default();
+    for g in MaterialGroup::ALL {
+        if let Some(arr) = map.get(g.key()).and_then(|v| v.as_array()) {
+            if arr.len() >= 3 {
+                let c = [
+                    arr[0].as_f64().unwrap_or(0.0) as u8,
+                    arr[1].as_f64().unwrap_or(0.0) as u8,
+                    arr[2].as_f64().unwrap_or(0.0) as u8,
+                ];
+                out.set[g as usize] = true;
+                out.colour[g as usize] = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
+            }
+        }
+    }
+    out
+}
+
+/// The ghost's class hue: the class's offset plus the extra rotation that
+/// spreads the four face buttons, which share one class and overlap on screen
+/// more than any other parts do.
+///
+/// A part's class comes from its material group and nothing else. It must not
+/// be inferred from which analog signal is currently strongest: pressing a
+/// bumper while squeezing a trigger would then repaint the bumper's ghost in
+/// the trigger's colour, which is the opposite of the separation this is for.
+pub fn ghost_hue_deg(class: InputClass, group: MaterialGroup) -> f32 {
+    class.hue_offset_deg() + InputClass::face_extra_deg(group)
+}
+
+/// Rotate `c` (0..1 RGB) around the hue axis by `deg`, leaving lightness and
+/// saturation exactly as they were.
+///
+/// Through HSL, deliberately: a hue-rotation matrix (the YIQ form) preserves
+/// luminance only while no channel leaves the gamut, and its coefficients are
+/// fiddly enough that a transposed row silently shifts brightness by a third.
+/// Here the lightness `l` and the chroma half-span `a` are read off the input
+/// and handed straight back to the same HSL→RGB formula with only `h` changed,
+/// so "the accent's brightness survives every class" is true by construction
+/// and needs no clamp — `l ± a` is always in range.
+///
+/// The one real limitation: a **grey** accent has no hue, so every class
+/// rotates to the same colour and the hue cue collapses. That is why the effect
+/// bundles the contour and the per-class dashing, which separate classes with
+/// no colour at all.
+pub fn hue_rotate(c: [f32; 3], deg: f32) -> [f32; 3] {
+    if deg.abs() < 1e-3 {
+        return c;
+    }
+    let max = c[0].max(c[1]).max(c[2]);
+    let min = c[0].min(c[1]).min(c[2]);
+    let d = max - min;
+    let l = (max + min) * 0.5;
+    // Achromatic: no hue to turn.
+    if d < 1e-6 {
+        return c;
+    }
+    // Standard hue sectors, in degrees.
+    let h = if max == c[0] {
+        ((c[1] - c[2]) / d + if c[1] < c[2] { 6.0 } else { 0.0 }) * 60.0
+    } else if max == c[1] {
+        ((c[2] - c[0]) / d + 2.0) * 60.0
+    } else {
+        ((c[0] - c[1]) / d + 4.0) * 60.0
+    };
+    let h = (h + deg).rem_euclid(360.0);
+    // HSL → RGB (the CSS form). `a = s·min(l, 1−l)` reduces to `d/2` for the
+    // s derived from this same max/min pair, which is why the chroma carries
+    // over untouched.
+    let a = d * 0.5;
+    let f = |n: f32| {
+        let k = (n + h / 30.0) % 12.0;
+        l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+    };
+    [f(0.0), f(8.0), f(4.0)].map(|v| v.clamp(0.0, 1.0))
 }
 
 /// Neutral distinct-grey palette used when a model has no tuned default.
@@ -441,6 +737,7 @@ fn apply_fxcol_map(scheme: &mut Scheme, map: &serde_json::Map<String, serde_json
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::callback::XrayStyle;
 
     #[test]
     fn part_names_map_to_expected_groups() {
@@ -491,6 +788,284 @@ mod tests {
         assert_eq!(xray_object_for_part("top_shell", 6), 6);
         assert_eq!(xray_object_for_part("dpad_up", 7), 7);
         assert_ne!(xray_object_for_part("top_shell", 6), l[0]);
+    }
+
+    #[test]
+    fn ghost_classes_split_the_shoulders_and_the_faces() {
+        // The pair that sits shoulder to shoulder at the top of the pad, and
+        // the four that overlap in a cluster — the two the effect is for.
+        assert_eq!(InputClass::for_part("left_trigger"), InputClass::Trigger);
+        assert_eq!(InputClass::for_part("right_trigger"), InputClass::Trigger);
+        assert_eq!(InputClass::for_part("left_bumper"), InputClass::Bumper);
+        // Rail paddles share the bumper's material group, so they share its class.
+        assert_eq!(InputClass::for_part("paddle1"), InputClass::Bumper);
+        for (n, c) in [
+            ("a_button", InputClass::Face),
+            ("b_button", InputClass::Face),
+            ("x_button", InputClass::Face),
+            ("y_button", InputClass::Face),
+            ("dpad_up", InputClass::Dpad),
+            ("left_stick", InputClass::Stick),
+            ("left_cap", InputClass::Stick),
+            ("start_button", InputClass::Menu),
+            ("guide_button", InputClass::Logo),
+            ("top_shell", InputClass::Shell),
+        ] {
+            assert_eq!(InputClass::for_part(n), c, "{n}");
+        }
+    }
+
+    /// The whole point: no two classes that can be ghosted at once may share a
+    /// hue, and the closest pair in the set must still be far enough apart to
+    /// see at a small node size.
+    #[test]
+    fn every_ghost_class_gets_a_distinct_hue() {
+        let groups = [
+            MaterialGroup::Trigger,
+            MaterialGroup::Bumper,
+            MaterialGroup::FaceA,
+            MaterialGroup::FaceB,
+            MaterialGroup::FaceX,
+            MaterialGroup::FaceY,
+            MaterialGroup::Dpad,
+            MaterialGroup::LeftDome,
+            MaterialGroup::Menu,
+            MaterialGroup::Logo,
+            MaterialGroup::Touchpad,
+        ];
+        let hue = |g: MaterialGroup| {
+            ghost_hue_deg(InputClass::for_group(g), g).rem_euclid(360.0)
+        };
+        // No duplicates, including among the four faces (which share a class and
+        // are separated only by `face_extra_deg`).
+        for i in 0..groups.len() {
+            for j in (i + 1)..groups.len() {
+                let d = (hue(groups[i]) - hue(groups[j])).abs().min(360.0 - (hue(groups[i]) - hue(groups[j])).abs());
+                assert!(
+                    d >= 25.0,
+                    "{} and {} are only {d:.0}° apart",
+                    groups[i].key(),
+                    groups[j].key()
+                );
+            }
+        }
+        // Trigger against bumper: the pair most often occluded together, so the
+        // widest separation available.
+        let tb = (hue(MaterialGroup::Trigger) - hue(MaterialGroup::Bumper)).abs();
+        assert!(
+            tb.rem_euclid(360.0).min(360.0 - tb.rem_euclid(360.0)) >= 150.0,
+            "a trigger's ghost must read opposite a bumper's"
+        );
+    }
+
+    #[test]
+    fn ghost_hatch_settings_differ_per_class() {
+        // Two overlapping ghosts separated by dashing alone need different
+        // frequencies AND different drift speeds.
+        for a in [
+            InputClass::Trigger,
+            InputClass::Bumper,
+            InputClass::Face,
+            InputClass::Dpad,
+            InputClass::Stick,
+        ] {
+            for b in [
+                InputClass::Trigger,
+                InputClass::Bumper,
+                InputClass::Face,
+                InputClass::Dpad,
+                InputClass::Stick,
+            ] {
+                if a == b {
+                    continue;
+                }
+                let fa = a.hatch_freq_px();
+                let fb = b.hatch_freq_px();
+                let ratio = fa.max(fb) / fa.min(fb);
+                assert!(ratio >= 1.25, "{a:?} and {b:?} hatch at {fa}/{fb} px");
+                assert_ne!(a.hatch_speed(), b.hatch_speed(), "{a:?} / {b:?} drift");
+            }
+        }
+    }
+
+    /// Lightness = `(max+min)/2`, saturation span = `max−min`. The rotation is
+    /// allowed to move neither: the whole point is that the user's accent sets
+    /// the look and every class is one of its equals.
+    #[test]
+    fn hue_rotation_keeps_lightness_and_saturation() {
+        let light = |c: [f32; 3]| (c[0].max(c[1]).max(c[2]) + c[0].min(c[1]).min(c[2])) * 0.5;
+        let span = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+        let bases = [
+            [1.0, 0.77, 0.35], // the node's default accent
+            [0.0, 0.0, 0.0],   // black: achromatic
+            [1.0, 1.0, 1.0],   // white: achromatic
+            [0.5, 0.5, 0.5],   // grey: no hue to turn
+            [0.9, 0.05, 0.05], // saturated
+            [0.2, 0.3, 0.45],  // dark and cool
+            [0.85, 0.86, 0.4],
+            [0.02, 0.02, 0.03], // near-black, the worst case for the division
+        ];
+        let angles = [-210.0, -150.0, 0.0, 30.0, 90.0, 120.0, 180.0, 270.0, 330.0, 359.9];
+        for base in bases {
+            assert_eq!(hue_rotate(base, 0.0), base, "0° must be the identity");
+            for deg in angles {
+                let r = hue_rotate(base, deg);
+                for ch in r {
+                    assert!(
+                        (0.0..=1.0).contains(&ch),
+                        "{base:?} @ {deg}° left the gamut: {r:?}"
+                    );
+                }
+                assert!(
+                    (light(r) - light(base)).abs() < 1e-5,
+                    "{base:?} @ {deg}° = {r:?} shifted lightness"
+                );
+                assert!(
+                    (span(r) - span(base)).abs() < 1e-5,
+                    "{base:?} @ {deg}° = {r:?} shifted saturation"
+                );
+            }
+        }
+    }
+
+    /// A rotation must actually move a chromatic colour — otherwise every class
+    /// ghost is the accent and the hue cue does nothing — and must not move an
+    /// achromatic one.
+    #[test]
+    fn hue_rotation_moves_a_hue_and_only_a_hue() {
+        let r = hue_rotate([1.0, 0.77, 0.35], 180.0);
+        assert!(
+            (r[0] - 1.0).abs() > 0.1,
+            "180° must move a saturated accent, got {r:?}"
+        );
+        for grey in [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]] {
+            assert_eq!(hue_rotate(grey, 210.0), grey, "a grey has no hue to turn");
+        }
+    }
+
+    #[test]
+    fn xray_styles_map_to_stable_params_and_zero_the_stock_one() {
+        // The param index is what lands in a saved patch, so ALL's order is
+        // load-bearing, and `Solid` must leave the shader on its old path.
+        assert_eq!(XrayStyle::Solid.outline(), 0.0);
+        assert_eq!(XrayStyle::Solid.hatch(), 0.0);
+        assert_eq!(XrayStyle::Outline.outline(), 1.0);
+        assert_eq!(XrayStyle::Outline.hatch(), 0.0);
+        assert_eq!(XrayStyle::OutlineHatch.outline(), 1.0);
+        assert_eq!(XrayStyle::OutlineHatch.hatch(), 1.0);
+        for (i, s) in XrayStyle::ALL.iter().enumerate() {
+            assert_eq!(s.param(), i as f64, "ALL order must match the param index");
+        }
+    }
+
+    #[test]
+    fn the_fill_styles_keep_the_fill_and_number_after_the_shipped_ones() {
+        // 0/1/2 shipped in 0.18.3; the fill variants take 3..5 and must not
+        // move them, and a "fill" style must keep the outline term at 0 (the
+        // hollow contour is the `outline` style's, not this one's).
+        assert_eq!(XrayStyle::FillHatch.param(), 3.0);
+        assert_eq!(XrayStyle::FillContour.param(), 4.0);
+        assert_eq!(XrayStyle::FillContourHatch.param(), 5.0);
+        for s in [
+            XrayStyle::Solid,
+            XrayStyle::FillHatch,
+            XrayStyle::FillContour,
+            XrayStyle::FillContourHatch,
+        ] {
+            assert_eq!(s.outline(), 0.0, "{} keeps the fill", s.label());
+        }
+        assert_eq!(XrayStyle::FillContour.contour(), 1.0);
+        assert_eq!(XrayStyle::FillContourHatch.contour(), 1.0);
+        assert_eq!(XrayStyle::FillContour.hatch(), 0.0);
+        assert_eq!(XrayStyle::FillContourHatch.hatch(), 1.0);
+        // The styles that shipped before the contour exists must not light it.
+        for s in [
+            XrayStyle::Solid,
+            XrayStyle::Outline,
+            XrayStyle::OutlineHatch,
+            XrayStyle::FillHatch,
+        ] {
+            assert_eq!(s.contour(), 0.0, "{} has no contour", s.label());
+        }
+    }
+
+    #[test]
+    fn all_and_from_index_agree_on_the_group_table() {
+        for (i, g) in MaterialGroup::ALL.iter().enumerate() {
+            assert_eq!(MaterialGroup::from_index(i), *g);
+            assert_eq!(*g as usize, i, "the enum must stay contiguous and ordered");
+        }
+        // A caller can hand an out-of-range index (a scheme built by an older
+        // app); it clamps rather than panics.
+        assert_eq!(MaterialGroup::from_index(N_GROUPS * 4), MaterialGroup::Mic);
+    }
+
+    #[test]
+    fn the_xray_opacity_range_floors_ceils_orders_and_fades_out() {
+        use crate::model::XrayOpacity;
+        let op = XrayOpacity { min: 0.25, max: 0.60 };
+        // A light pull and above sits on the line between the floor and the
+        // ceiling; the fade is 1 there.
+        assert!((op.alpha(0.5) - 0.425).abs() < 1e-6, "mid-activity: {}", op.alpha(0.5));
+        assert!((op.alpha(1.0) - 0.60).abs() < 1e-6);
+        // A min dragged past the max cannot invert the range.
+        let flipped = XrayOpacity { min: 0.8, max: 0.2 };
+        assert!(flipped.alpha(1.0) >= flipped.alpha(0.5));
+        // The whole point of the floor, and the point of the fade with it: a
+        // light pull reads, and a release fades to nothing (no snap-to-floor
+        // then a hard cut).
+        let d = XrayOpacity::default();
+        assert!(d.alpha(0.35) > 0.2, "a third of a pull must read: {}", d.alpha(0.35));
+        assert!(d.alpha(0.03) < 0.05, "a releasing part fades out: {}", d.alpha(0.03));
+        assert!(d.alpha(0.10) < d.alpha(0.20), "the fade is monotonic through the tail");
+        assert_eq!(d.alpha(0.0), 0.0, "nothing at all at no activity");
+        // Clamped at both ends.
+        assert_eq!(d.alpha(-1.0), 0.0);
+        assert!((d.alpha(2.0) - 0.60).abs() < 1e-6);
+    }
+
+    #[test]
+    fn xray_colours_only_answer_for_groups_that_are_set() {
+        use crate::model::XrayColours;
+        let mut c = XrayColours::default();
+        assert_eq!(c.get(MaterialGroup::Trigger as usize), None);
+        c.set[MaterialGroup::Trigger as usize] = true;
+        c.colour[MaterialGroup::Trigger as usize] = [0.0, 1.0, 0.0];
+        assert_eq!(c.get(MaterialGroup::Trigger as usize), Some([0.0, 1.0, 0.0]));
+        assert_eq!(c.get(MaterialGroup::Bumper as usize), None);
+        assert_eq!(c.get(N_GROUPS + 5), None, "an out-of-range group is unset");
+    }
+
+    #[test]
+    fn xray_colour_defaults_separate_the_classes() {
+        let amber = [1.0f32, 196.0 / 255.0, 90.0 / 255.0];
+        let s = xray_color_defaults(amber);
+        assert_eq!(s.len(), N_GROUPS);
+        // A trigger's seed and a bumper's are the effect's headline separation:
+        // they must be far apart in hue, and neither a grey (a grey carries no
+        // hue cue and the effect's whole point is the hue).
+        let t = s[MaterialGroup::Trigger as usize];
+        let b = s[MaterialGroup::Bumper as usize];
+        let spread = |c: [u8; 4]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+        assert!(spread(t) > 40 && spread(b) > 40, "seeds must carry hue: {t:?} {b:?}");
+        let d = |x: [u8; 4], y: [u8; 4]| {
+            ((x[0] as i32 - y[0] as i32).pow(2)
+                + (x[1] as i32 - y[1] as i32).pow(2)
+                + (x[2] as i32 - y[2] as i32).pow(2)) as f32
+        };
+        assert!(d(t, b) > 90.0f32.powi(2), "trigger {t:?} and bumper {b:?} read alike");
+    }
+
+    #[test]
+    fn xray_colours_read_the_param_map_by_group_key() {
+        let mut map = serde_json::Map::new();
+        map.insert("trigger".into(), serde_json::json!([0, 255, 0]));
+        map.insert("bumper".into(), serde_json::json!([255, 0, 0, 255]));
+        map.insert("not_a_group".into(), serde_json::json!([1, 2, 3]));
+        let c = xray_colors_from_map(&map);
+        assert_eq!(c.get(MaterialGroup::Trigger as usize), Some([0.0, 1.0, 0.0]));
+        assert_eq!(c.get(MaterialGroup::Bumper as usize), Some([1.0, 0.0, 0.0]));
+        assert_eq!(c.get(MaterialGroup::FaceA as usize), None);
     }
 
     #[test]

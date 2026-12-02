@@ -82,7 +82,7 @@ pub(crate) const PAD_CLICK_GLOW: f32 = 0.5;
 /// Live input state that animates the model: touch dots, stick tilt, trigger
 /// pull and button presses. Built each frame from the resolved device's live
 /// signals (see `controller3d_live` in the viewer).
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ControllerLive {
     /// Normalized `[0,1]` touch positions (x = left→right, y = top→bottom);
     /// `None` = that finger is up.
@@ -117,6 +117,12 @@ pub struct ControllerLive {
     /// Highlight colour (0..1 RGB) for active inputs — from the pinned item's
     /// style `accent` (or the default accent on the node body).
     pub highlight: [f32; 3],
+    /// The accent's alpha (0..1), kept separate from [`Self::highlight`] because
+    /// the highlight is a colour and the alpha is a setting: how far the
+    /// highlight is allowed to bleed onto the part's original colour. It scales
+    /// the visible glow AND the x-ray ghost's opacity, so one control fades both
+    /// sides. 1 = the stock behaviour.
+    pub highlight_alpha: f32,
     /// Momentary slide of the whole model from the pad's linear motion, in
     /// model radii along the renderer's world axes (see `c3d_motion_offset`).
     /// Zero = in place.
@@ -125,6 +131,253 @@ pub struct ControllerLive {
     /// once less than this share of its facing surface is in view, 0 = never.
     /// `None` = the stock [`GHOST_VIS_LOW`].
     pub xray_visible: Option<f32>,
+    /// How an x-ray ghost is drawn — [`XrayStyle`]. Outlining (rather than
+    /// filling) keeps each occluded input's own contour, so overlapping face
+    /// buttons and a trigger beside a bumper stay separable.
+    pub xray_style: XrayStyle,
+    /// Per-material-group ghost colours ([`XrayColours`]). A group with no entry
+    /// keeps the accent hue-rotated by its input class.
+    pub xray_colors: XrayColours,
+    /// Apply the per-group ghost colours to the **visible** highlight of those
+    /// groups too, overriding [`Self::highlight`] for them.
+    pub xray_colors_on_visible: bool,
+    /// The ghost's opacity floor and ceiling across a part's activity.
+    pub xray_opacity: XrayOpacity,
+    /// The trigger pull's exponent for its highlight: `glow = pull^gamma`.
+    /// Below 1 lifts small pulls (a tenth of a travel reads as a third), which
+    /// is what a lever's first part matters most in; 1 = linear (the stock
+    /// picture), above 1 softens the low end. Applied to the pull BEFORE the
+    /// tail-off smoothing, so the visible glow, the x-ray ghost's opacity and
+    /// the part's press animation all follow the same curve.
+    pub trigger_gamma: f32,
+    /// Animation clock, seconds, for the ghost hatch drift. A monotonic wall
+    /// clock rather than a frame counter, so the drift runs at the same speed at
+    /// any frame rate. 0 = frozen (a static hatch).
+    ///
+    /// f64, and wrapped before it reaches the shader: this is a
+    /// seconds-since-startup counter in an overlay app that may run for days,
+    /// and f32's spacing passes a frame's worth of drift (1/60 s) after about
+    /// eleven and a half days, which would quantise the march to a stutter.
+    pub fx_time: f64,
+}
+
+/// How an x-ray ghost is drawn.
+///
+/// The ghost pass has no depth writes and draws far → near, so a filled ghost is
+/// a flat silhouette: two occluded inputs that overlap on screen merge into one
+/// shape and read as a single press. The `outline` styles fix that by hollowing
+/// the fill; the `fill + contour` variants keep the body and burn a sharpened
+/// emissive ring into its edge, which stays legible at a small node size where a
+/// hollow contour becomes a hairline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XrayStyle {
+    /// Fill the occluded part — the look before the outline effect existed.
+    /// Restores it for a patch that wants the old picture.
+    Solid,
+    /// Keep only the part's silhouette (rim-lit contour), with a dim interior.
+    Outline,
+    /// Silhouette + a drifting screen-space hatch, its frequency and speed set
+    /// by the input's class. The dashing is what marks a shape as "a ghost"
+    /// rather than "a button at the back of the pad", and it keeps two
+    /// overlapping ghosts separable when their class hues are close.
+    OutlineHatch,
+    /// Fill + the per-class hatch: the body of the old fill, striped so two
+    /// ghosts of one class and two classes both read as dashing.
+    FillHatch,
+    /// Fill + the pronounced contour ring.
+    FillContour,
+    /// Fill + pronounced contour + hatch.
+    FillContourHatch,
+}
+
+/// The default is the fullest outline effect, not [`XrayStyle::Solid`]: the
+/// reason the setting exists at all is that a filled ghost turned two occluded
+/// inputs into one blob. `Solid` remains one click away for a patch that wants
+/// the old look.
+impl Default for XrayStyle {
+    fn default() -> Self {
+        XrayStyle::OutlineHatch
+    }
+}
+
+impl XrayStyle {
+    /// Ghost outline strength 0..1 (the shader's `fx.x`).
+    pub fn outline(self) -> f32 {
+        match self {
+            XrayStyle::Solid | XrayStyle::FillHatch | XrayStyle::FillContour | XrayStyle::FillContourHatch => 0.0,
+            XrayStyle::Outline | XrayStyle::OutlineHatch => 1.0,
+        }
+    }
+    /// Ghost hatch strength 0..1 (the shader's `fx.y`).
+    pub fn hatch(self) -> f32 {
+        match self {
+            XrayStyle::OutlineHatch | XrayStyle::FillHatch | XrayStyle::FillContourHatch => 1.0,
+            XrayStyle::Solid | XrayStyle::Outline | XrayStyle::FillContour => 0.0,
+        }
+    }
+    /// Pronounced-contour strength 0..1 (the shader's `fx2.x`).
+    pub fn contour(self) -> f32 {
+        match self {
+            XrayStyle::FillContour | XrayStyle::FillContourHatch => 1.0,
+            _ => 0.0,
+        }
+    }
+    /// The style a given part's ghost uses. A finger dot always ghosts FILLED:
+    /// it is a small sphere, and the outline styles keep a fragment only where
+    /// its normal turns edge-on, so seen from behind the pad its front-facing
+    /// fragments (`rim ≈ 0`) drop to the outline's dim floor and the dot — the
+    /// one mark saying WHERE the finger is — vanishes at exactly the moment its
+    /// pad faces away. The pad's own ghost keeps the style and shows the shape.
+    pub fn ghost_style(self, is_dot: bool) -> XrayStyle {
+        if is_dot {
+            XrayStyle::Solid
+        } else {
+            self
+        }
+    }
+    /// Stable node param value (persisted in the patch).
+    ///
+    /// 0/1/2 are the three styles as they shipped in 0.18.3 and MUST NOT be
+    /// renumbered: they are numbers in saved patches. The fill variants were
+    /// added after and take 3..5, which is also why [`Self::ALL`] is in this
+    /// order rather than grouped by fill-vs-outline.
+    pub fn param(self) -> f64 {
+        match self {
+            XrayStyle::Solid => 0.0,
+            XrayStyle::Outline => 1.0,
+            XrayStyle::OutlineHatch => 2.0,
+            XrayStyle::FillHatch => 3.0,
+            XrayStyle::FillContour => 4.0,
+            XrayStyle::FillContourHatch => 5.0,
+        }
+    }
+    /// All styles, in the order the picker lists them and the order
+    /// [`Self::param`] numbers them.
+    pub const ALL: [XrayStyle; 6] = [
+        XrayStyle::Solid,
+        XrayStyle::Outline,
+        XrayStyle::OutlineHatch,
+        XrayStyle::FillHatch,
+        XrayStyle::FillContour,
+        XrayStyle::FillContourHatch,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            XrayStyle::Solid => "fill",
+            XrayStyle::Outline => "outline",
+            XrayStyle::OutlineHatch => "outline + hatch",
+            XrayStyle::FillHatch => "fill + hatch",
+            XrayStyle::FillContour => "fill + contour",
+            XrayStyle::FillContourHatch => "fill + contour + hatch",
+        }
+    }
+}
+
+/// Per-material-group x-ray ghost colours, as the viewer's node params / pin
+/// override store them. A group with no entry falls back to the highlight accent
+/// rotated by that group's input class ([`crate::model::material::ghost_hue_deg`]).
+#[derive(Debug, Clone, Default)]
+pub struct XrayColours {
+    /// Which groups the user set a colour for.
+    pub set: [bool; crate::model::material::N_GROUPS],
+    /// Their colours, 0..1 RGB, indexed by group.
+    pub colour: [[f32; 3]; crate::model::material::N_GROUPS],
+}
+
+impl XrayColours {
+    /// The set colour for a material group, if any.
+    pub fn get(&self, group: usize) -> Option<[f32; 3]> {
+        self.set.get(group).copied().filter(|on| *on).map(|_| {
+            self.colour
+                .get(group)
+                .copied()
+                .unwrap_or([1.0, 0.6, 0.6])
+        })
+    }
+}
+
+/// The x-ray ghost's opacity floor and ceiling, over a part's activity
+/// (`0..1` glow): the ghost's alpha is `min + (max - min) * activity`.
+///
+/// The floor is the point. With it at 0 the old behaviour, a trigger pulled a
+/// tenth reads as a tenth of the ghost's alpha, which is nothing at a small node
+/// size — the effect was barely visible on a light pull. A floor makes even the
+/// lightest activity draw a ghost you can see, while the ceiling keeps the range
+/// meaningful so a full pull still reads harder.
+#[derive(Debug, Clone, Copy)]
+pub struct XrayOpacity {
+    pub min: f32,
+    pub max: f32,
+}
+
+impl Default for XrayOpacity {
+    /// A floor of 0.25 so a light trigger pull shows, and a ceiling of 0.60 —
+    /// enough to read a full pull through the shell without the ghost turning
+    /// into a solid blob. Both are user settings; the full 0..1 range is allowed.
+    fn default() -> Self {
+        XrayOpacity { min: 0.25, max: 0.60 }
+    }
+}
+
+impl XrayOpacity {
+    /// The ghost alpha for an activity level `glow` (0..1), clamped and ordered.
+    ///
+    /// The floor is the point: a trigger pulled a tenth used to draw a tenth of
+    /// the alpha, which is nothing at a node's usual size. The floor rides a
+    /// `fade` that runs to 0 as the input deactivates (below), so a press fades
+    /// its ghost out clean rather than stepping to the floor and then cutting.
+    pub fn alpha(self, glow: f32) -> f32 {
+        let lo = self.min.clamp(0.0, 1.0);
+        let hi = self.max.clamp(lo, 1.0);
+        (lo + (hi - lo) * glow.clamp(0.0, 1.0)) * Self::fade(glow)
+    }
+
+    /// A deactivation fade: 1 through the part of the range where the input is
+    /// "on" (a light pull and above), easing to 0 over the last sliver before
+    /// the renderer stops drawing the ghost at all (`xg > 0.02`). Without it a
+    /// floor makes a releasing part snap from `min` to gone; with it the ghost
+    /// fades to invisible, like the visible highlight's own tail-off decay.
+    fn fade(glow: f32) -> f32 {
+        // Smoothstep(0.02, 0.16, glow): 0 at the draw cutoff, 1 by a light pull.
+        let t = ((glow - 0.02) / 0.14).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+impl Default for ControllerLive {
+    /// Hand-written rather than derived: `highlight_alpha` must default to
+    /// 1.0 (an accent with no alpha cap = the stock look). A derived `Default`
+    /// gives `0.0` for an `f32`, which would silently paint no highlight at all
+    /// for every caller that builds a live state with `..Default::default()`
+    /// (the gyro preview, the tests).
+    fn default() -> Self {
+        Self {
+            touch: [None; 2],
+            touch_pressure: [None; 2],
+            left_stick: glam::Vec2::ZERO,
+            right_stick: glam::Vec2::ZERO,
+            left_trigger: 0.0,
+            right_trigger: 0.0,
+            left_stick_press: 0.0,
+            right_stick_press: 0.0,
+            buttons: Default::default(),
+            led: None,
+            glow: Default::default(),
+            highlight: [0.0, 0.0, 0.0],
+            highlight_alpha: 1.0,
+            offset: glam::Vec3::ZERO,
+            xray_visible: None,
+            xray_style: XrayStyle::default(),
+            xray_colors: XrayColours::default(),
+            xray_colors_on_visible: false,
+            xray_opacity: XrayOpacity::default(),
+            // A tenth of a pull reads as about a third of the glow, the point
+            // of the setting. A caller that wants the linear picture sets 1.0.
+            trigger_gamma: 0.5,
+            fx_time: 0.0,
+        }
+    }
 }
 
 impl ControllerLive {
@@ -719,19 +972,24 @@ pub struct MeshRenderState {
 /// X-ray draw lists, computed in `prepare` and consumed in `paint` via the
 /// shared `CallbackResources` (the same single-model slot the GPU buffers
 /// use). `ghosts` are the off-view active parts in painter's order (farthest
-/// first — the ghost pass has no depth writes). `restore` are ALL highlighted
-/// parts, re-drawn after the ghosts with depth LessEqual so their visible
-/// surfaces reclaim their pixels — a ghost pierces the inert shell but never
-/// covers a nearer highlighted input (z-order among highlighted objects).
-/// `translucent` are the parts whose material alpha < 1, excluded from the
-/// opaque pass and drawn far→near with blending (depth-tested, no writes).
-/// `dots` are the touched finger dots, drawn last of all with blending: a
-/// dot is see-through by its press, so it composites over its pad, over any
-/// ghost, and once only (a second draw would thicken it).
+/// first — the ghost pass has no depth writes). `translucent` are the parts
+/// whose material alpha < 1, excluded from the opaque pass and drawn far→near
+/// with blending (depth-tested, no writes). `dots` are the touched finger
+/// dots, drawn last of all with blending: a dot is see-through by its press,
+/// so it composites over its pad, over any ghost, and once only (a second
+/// draw would thicken it).
+///
+/// Ghosts are drawn OVER the parts in front of them, active ones included:
+/// 0.18.3 re-drew a highlighted part over the ghosts (a `restore` pass) so a
+/// ghost never covered a nearer highlighted input, and that read as an active
+/// stick swallowing an active face button behind it. Two inputs you are
+/// pressing are worth more screen than that z-order rule: the front one keeps
+/// its highlight and the hidden one's ghost blends over it, so both read.
+/// The SHELL still occludes as before — it is not active, and ghosting through
+/// inert plastic is the effect's whole point.
 #[derive(Default)]
 struct XrayOrder {
     ghosts: Vec<usize>,
-    restore: Vec<usize>,
     translucent: Vec<usize>,
     dots: Vec<usize>,
 }
@@ -1196,8 +1454,41 @@ impl CallbackTrait for MeshRenderState {
 
         let tp = self.model.touch_point_parts;
         let surfs = self.model.touch_surfaces;
+        // The style accent's alpha is the user's cap on how far the highlight
+        // bleeds into the original colour: the shader's glow is a mix toward the
+        // accent, so scaling the mix amount by the alpha leaves an alpha-0 accent
+        // painting nothing and an alpha-1 accent behaving as it always did. The
+        // same cap scales the ghost's alpha (below), so a faded accent fades
+        // BOTH sides, not just the visible one.
         let hl = self.live.highlight;
+        let hl_cap = self.live.highlight_alpha.clamp(0.0, 1.0);
         let hl4 = [hl[0], hl[1], hl[2], 1.0];
+        let sty = self.live.xray_style;
+        // The colour a group's ghost draws in: a colour the user picked for the
+        // group, else the highlight rotated by the group's input class (a
+        // trigger against a bumper at opposite hues). This is the ONE definition
+        // of "the x-ray colour", shared by the ghost and — when the viewer asks
+        // for it — by the visible highlight of the same group, so switching
+        // `xray as highlights` on makes a pressed trigger in plain view wear the
+        // very colour its ghost has. Non-input groups (shell, LED, mic) have no
+        // class hue to rotate, so they keep the highlight unchanged.
+        let xray_tint = |g: usize| -> [f32; 3] {
+            self.live.xray_colors.get(g).unwrap_or_else(|| {
+                let group = crate::model::material::MaterialGroup::from_index(g);
+                crate::model::material::hue_rotate(
+                    hl,
+                    crate::model::material::ghost_hue_deg(
+                        crate::model::material::InputClass::for_group(group),
+                        group,
+                    ),
+                )
+            })
+        };
+        // The per-group x-ray colours, applied to the VISIBLE highlight of the
+        // same groups when the viewer asks for it.
+        let vis_tint = |g: usize| -> Option<[f32; 3]> {
+            self.live.xray_colors_on_visible.then(|| xray_tint(g))
+        };
         let cam_pos4 = [cam.x, cam.y, cam.z, 1.0]; // w unused (matte is a blit pass)
         // Latest measured per-part visibility (occlusion queries, ~3 frames
         // behind). Missing data (first frames / new model) = fully visible,
@@ -1211,7 +1502,6 @@ impl CallbackTrait for MeshRenderState {
             .unwrap_or_default();
         let center_radius4 = [center.x, center.y, center.z, radius];
         let mut ghosts: Vec<(usize, f32)> = Vec::new(); // (part idx, camera distance)
-        let mut restore: Vec<usize> = Vec::new(); // highlighted parts (re-drawn after ghosts)
         // Parts with a translucent material (scheme alpha < 1): excluded from
         // the opaque pass and re-drawn sorted far→near with blending.
         let mut translucent: Vec<(usize, f32)> = Vec::new();
@@ -1256,7 +1546,8 @@ impl CallbackTrait for MeshRenderState {
                             * Mat4::from_translation(-rest)
                             * part_tf;
                         let a = touch_dot_alpha(self.live.touch_pressure[k]);
-                        (m, [hl[0], hl[1], hl[2], a], hl4, 0.6)
+                        // A dot is a highlight, so the accent's alpha caps it too.
+                        (m, [hl[0], hl[1], hl[2], a], hl4, 0.6 * hl_cap)
                     }
                     // Hidden: collapse to a zero-area point (draws nothing).
                     _ => (Mat4::from_scale(Vec3::splat(0.0)), [0.0; 4], [0.0; 4], 0.0),
@@ -1275,6 +1566,9 @@ impl CallbackTrait for MeshRenderState {
                         // The live LED blends ADDITIVELY into the base strip
                         // colour (cloudy grey plastic lit from within), so an
                         // unlit relay (0,0,0) shows the base colour — not black.
+                        // The accent's alpha cap deliberately does NOT touch
+                        // this: it is the device's own lightbar colour, not a
+                        // highlight the user's accent owns.
                         (true, Some(c)) => {
                             let b = [
                                 (base[0] + c[0]).min(1.0),
@@ -1292,8 +1586,20 @@ impl CallbackTrait for MeshRenderState {
                         _ => {
                             // Highlight active inputs (albedo shifts toward the
                             // style accent; shading is preserved in the shader).
-                            let g = self.live.glow.get(name).copied().unwrap_or(0.0);
-                            (model_m, base, hl4, g)
+                            // The accent's alpha caps how far that shift goes.
+                            //
+                            // `g` is the shadowed group index here (the
+                            // `part_xform`/LED arms above read it the same way);
+                            // the activity is its own binding so the two never
+                            // trade places.
+                            let amt = self.live.glow.get(name).copied().unwrap_or(0.0);
+                            // With the per-class colours applied to the visible
+                            // side, a group that has one highlights in it.
+                            let tint = match vis_tint(g) {
+                                Some(c) => [c[0], c[1], c[2], 1.0],
+                                None => hl4,
+                            };
+                            (model_m, base, tint, amt * hl_cap)
                         }
                     }
                 }
@@ -1308,6 +1614,8 @@ impl CallbackTrait for MeshRenderState {
                 _pad0: [0.0; 2],
                 cam_pos: cam_pos4,
                 center_radius: center_radius4,
+                fx: [0.0; 4],
+                fx2: [0.0; 4],
             };
             gpu_part.update_uniforms(queue, &uniforms);
             // Same matrix the draw uses, kept for the visibility test so its
@@ -1336,14 +1644,18 @@ impl CallbackTrait for MeshRenderState {
                     .map(|p| self.live.glow.get(&p.name).copied().unwrap_or(0.0))
                     .unwrap_or(0.0),
             };
+            // A dot measures like any other mesh: seen from behind the pad, its
+            // sphere has samples facing the camera, they are all behind the pad's
+            // body, and the fraction goes to 0. What hid it from the viewer was
+            // the ghost STYLE, not the measurement (see the fill rule below).
             let ghosted = xg > 0.02 && ghost_hidden.get(i).copied().unwrap_or(false);
-            if touch_slot.is_some() {
-                // A dot is drawn after the ghosts anyway, so it needs no restore.
-                if xg > 0.02 {
+            if xg > 0.02 {
+                // The dot draws last, blended over its pad and any ghost, once.
+                // An active visible part needs no re-draw: ghosts are drawn over
+                // nearer active inputs on purpose (see `XrayOrder`), so both read.
+                if touch_slot.is_some() {
                     dots.push(i);
                 }
-            } else if xg > 0.02 {
-                restore.push(i);
             }
             let dist = part
                 .map(|p| {
@@ -1355,18 +1667,57 @@ impl CallbackTrait for MeshRenderState {
                 translucent.push((i, dist));
             }
             if ghosted {
+                // Class-styled ghost. A ghost draws only where the part is
+                // COVERED, so every stylistic cue has to live in the fragment:
+                // there is no depth ordering among ghosts (no depth writes), and
+                // once a part is fully hidden the shell's own colour is all that
+                // was behind it. So the cues are hue (which class), contour
+                // (which shape) and dashing (that it IS a ghost, and which of two
+                // overlapping ghosts is which).
+                let group = crate::model::material::group_for_part(name);
+                let class = crate::model::material::InputClass::for_group(group);
+                // A finger dot ghosts FILLED, whatever the style (see
+                // `XrayStyle::ghost_style`): a small sphere has no silhouette to
+                // keep, and the outline styles cut its ghost to the dim floor.
+                let sty_ghost = sty.ghost_style(touch_slot.is_some());
+                // The ghost colour, the same one the visible side uses when the
+                // toggle is on: a picked colour, else the accent rotated by the
+                // class (the 0.18.3 behaviour).
+                let tint = xray_tint(g);
+                // The opacity floor is the point of the min/max range: a trigger
+                // pulled a tenth used to draw a tenth of the ghost's alpha, which
+                // at a small node size is nothing. `alpha` fades to 0 as the part
+                // deactivates, so a release fades the ghost out.
+                let alpha = self.live.xray_opacity.alpha(xg) * hl_cap;
                 let ghost = Uniforms {
                     mvp: view_proj.to_cols_array_2d(),
                     model: model_m.to_cols_array_2d(),
-                    // Strong ghost: high alpha + full emissive so it cuts
-                    // through the shell colour instead of blending dirty.
-                    base_color: [hl[0], hl[1], hl[2], 0.9 * xg],
-                    glow_color: hl4,
+                    // Full emissive so it cuts through the shell colour instead
+                    // of blending dirty.
+                    base_color: [tint[0], tint[1], tint[2], alpha],
+                    glow_color: [tint[0], tint[1], tint[2], 1.0],
                     glow: 0.85,
                     global_alpha: 1.0,
                     _pad0: [0.0; 2],
                     cam_pos: cam_pos4,
                     center_radius: center_radius4,
+                    fx: [
+                        sty_ghost.outline(),
+                        sty_ghost.hatch(),
+                        // Drift phase, per class speed. Wrapped into one turn in
+                        // f64 first: `fx_time` is seconds since startup and
+                        // unbounded, so the value that reaches the shader's f32
+                        // is always small.
+                        if sty_ghost.hatch() > 0.0 {
+                            let period = f64::from(class.hatch_speed().max(0.05));
+                            let turns = self.live.fx_time.rem_euclid(period) / period;
+                            (turns * std::f64::consts::TAU) as f32
+                        } else {
+                            0.0
+                        },
+                        class.hatch_freq_px(),
+                    ],
+                    fx2: [sty_ghost.contour(), 0.0, 0.0, 0.0],
                 };
                 gpu_part.update_xray_uniforms(queue, &ghost);
                 ghosts.push((i, dist));
@@ -1377,7 +1728,6 @@ impl CallbackTrait for MeshRenderState {
         translucent.sort_by(|a, b| b.1.total_cmp(&a.1));
         let order = XrayOrder {
             ghosts: ghosts.into_iter().map(|(i, _)| i).collect(),
-            restore,
             translucent: translucent.into_iter().map(|(i, _)| i).collect(),
             dots,
         };
@@ -1770,12 +2120,13 @@ impl CallbackTrait for MeshRenderState {
 /// Record the model's draws into `pass`, in the order [`XrayOrder`] lays out.
 /// The opaque parts first; then the translucent materials, far → near over
 /// the opaque depth. Then the x-ray pass re-draws active off-view parts where
-/// they are OCCLUDED (depth Greater) as accent ghosts, far → near, and the
-/// highlighted VISIBLE parts re-draw their front surfaces (LessEqual + bias),
-/// so a ghost pierces the inert shell but never covers a nearer highlighted
-/// input. The finger dots go last, blended over their pads and any ghost; the
-/// depth test still hides a dot on an away-facing pad, which shows as its
-/// ghost alone.
+/// they are OCCLUDED (depth Greater) as accent ghosts, far → near. The ghosts
+/// go over anything in front of them, active inputs included — 0.18.3 re-drew
+/// the highlighted VISIBLE parts after the ghosts (a `restore` pass) so a
+/// ghost never covered a nearer highlighted input, and that read as an active
+/// stick swallowing an active face button behind it. The finger dots go last,
+/// blended over their pads and any ghost; the depth test still hides a dot on
+/// an away-facing pad, which shows as its ghost alone.
 fn draw_model(pass: &mut wgpu::RenderPass<'_>, pipeline: &ControllerPipeline, parts: &[PartBuffers], order: &XrayOrder) {
     fn each<'a>(parts: &'a [PartBuffers], list: &'a [usize]) -> impl Iterator<Item = &'a PartBuffers> + 'a {
         list.iter().filter_map(move |&i| parts.get(i))
@@ -1796,10 +2147,6 @@ fn draw_model(pass: &mut wgpu::RenderPass<'_>, pipeline: &ControllerPipeline, pa
         pass.set_pipeline(&pipeline.xray);
         for part in each(parts, &order.ghosts) {
             part.draw_xray(pass);
-        }
-        pass.set_pipeline(&pipeline.restore);
-        for part in each(parts, &order.restore) {
-            part.draw(pass);
         }
     }
     if !order.dots.is_empty() {
@@ -1911,6 +2258,18 @@ mod vis_tests {
             depth[py * res + px] = depth[py * res + px].min(ndc.z);
         }
         depth
+    }
+
+    /// A finger dot ghosts filled in every style: the outline styles keep only
+    /// edge-on fragments, and a small sphere seen through the pad from behind
+    /// presents none, so the dot — the mark saying where the finger is — would
+    /// disappear exactly when the pad faces away.
+    #[test]
+    fn a_touch_dot_always_ghosts_filled() {
+        for sty in XrayStyle::ALL {
+            assert_eq!(sty.ghost_style(true), XrayStyle::Solid, "{sty:?} ghosts a dot filled");
+            assert_eq!(sty.ghost_style(false), sty, "a pad keeps the chosen style");
+        }
     }
 
     #[test]
@@ -2201,10 +2560,11 @@ mod touch_dot_tests {
     }
 
     /// The dots leave the opaque pass with the translucent parts, to be drawn
-    /// once, last.
+    /// once, last. (Nothing re-draws over the ghosts: an active part in front
+    /// lets a hidden active part's ghost blend over it, so both read.)
     #[test]
     fn dots_are_drawn_late() {
-        let order = XrayOrder { translucent: vec![1], dots: vec![3], restore: vec![2], ..Default::default() };
+        let order = XrayOrder { translucent: vec![1], dots: vec![3], ghosts: vec![2], ..Default::default() };
         assert_eq!(order.drawn_late(5), vec![false, true, false, true, false]);
     }
 

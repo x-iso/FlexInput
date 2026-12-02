@@ -239,24 +239,125 @@ pub(crate) fn render_controller3d_core(
 /// default amber so the style swatches agree with what renders).
 pub(crate) const C3D_DEFAULT_ACCENT: [u8; 4] = [255, 196, 90, 255];
 
-/// Resolve `(bg, outline, outline_w, highlight_rgb)` for a 3D viewer from its
+/// Resolve `(bg, outline, outline_w, highlight_rgba)` for a 3D viewer from its
 /// per-pin style override, falling back to the node body's defaults when unset.
 /// (Model colours live in the per-node material scheme, not here; the highlight
-/// is the style `accent`, returned as shader-space 0..1 RGB.)
+/// is the style `accent`, returned with its alpha: the shader-space 0..1 RGB is
+/// the colour and the alpha is the cap on how far it bleeds onto the part's own
+/// colour — see [`crate::model::ControllerLive::highlight_alpha`].)
 pub(crate) fn controller3d_style(
     ov: Option<&crate::canvas::node::IvStyleOverride>,
-) -> (egui::Color32, egui::Color32, f32, [f32; 3]) {
+    body_accent: [u8; 4],
+) -> (egui::Color32, egui::Color32, f32, [u8; 4]) {
     let c = |a: [u8; 4]| egui::Color32::from_rgba_unmultiplied(a[0], a[1], a[2], a[3]);
-    let hl = |a: [u8; 4]| [a[0] as f32 / 255.0, a[1] as f32 / 255.0, a[2] as f32 / 255.0];
     match ov {
-        Some(o) => (c(o.bg), c(o.outline), o.outline_px, hl(o.accent)),
+        Some(o) => (c(o.bg), c(o.outline), o.outline_px, o.accent),
         None => (
             egui::Color32::TRANSPARENT,          // bg: none, so the pad stands on whatever is behind it
             egui::Color32::from_rgb(70, 70, 75), // outline colour (only if width > 0)
             0.0,                                 // outline width (none by default)
-            hl(C3D_DEFAULT_ACCENT),
+            body_accent,
         ),
     }
+}
+
+/// The node body's highlight accent (`highlight_color`, an `[r,g,b,a]` param),
+/// falling back to [`C3D_DEFAULT_ACCENT`]. The alpha is a setting (the
+/// highlight's opacity cap), not decoration, so it is carried through.
+pub(crate) fn c3d_body_accent(snarl: &Snarl<NodeData>, node_id: NodeId) -> [u8; 4] {
+    snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("highlight_color"))
+        .and_then(|v| v.as_array())
+        .and_then(|a| {
+            if a.len() >= 3 {
+                Some([
+                    a[0].as_u64()? as u8,
+                    a[1].as_u64()? as u8,
+                    a[2].as_u64()? as u8,
+                    a.get(3).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                ])
+            } else {
+                None
+            }
+        })
+        .unwrap_or(C3D_DEFAULT_ACCENT)
+}
+
+/// The node's raw per-group X-ray colour map, as stored (`"trigger"` → `[r,g,b]`).
+/// A pinned viewer merges its own override into this group by group, so a pin
+/// that tints one button keeps the module's colours for the rest.
+pub(crate) fn c3d_xray_colors_map(snarl: &Snarl<NodeData>, node_id: NodeId) -> serde_json::Map<String, serde_json::Value> {
+    snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("xray_colors"))
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// The node's per-group X-ray ghost colours (`xray_colors`, an object keyed
+/// like `materials`: `"trigger"` → `[r,g,b]`). A group with no entry falls back
+/// to the accent hue-rotated by its input class.
+pub(crate) fn c3d_xray_colors(snarl: &Snarl<NodeData>, node_id: NodeId) -> crate::model::XrayColours {
+    crate::model::material::xray_colors_from_map(&c3d_xray_colors_map(snarl, node_id))
+}
+
+/// The node's "use the X-ray colours as the highlight colours too" switch
+/// (`xray_colors_visible`). Default off: it overrides the user's global accent
+/// for the groups that have an X-ray colour, which is a deliberate opt-in.
+pub(crate) fn c3d_xray_colors_visible(snarl: &Snarl<NodeData>, node_id: NodeId) -> bool {
+    snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("xray_colors_visible"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// The node's X-ray ghost opacity floor and ceiling (`xray_opacity_min` /
+/// `xray_opacity_max`, 0..1). Unset = the stock [`crate::model::XrayOpacity`].
+pub(crate) fn c3d_xray_opacity(snarl: &Snarl<NodeData>, node_id: NodeId) -> crate::model::XrayOpacity {
+    let get = |k: &str| {
+        snarl
+            .get_node(node_id)
+            .and_then(|n| n.params.get(k).and_then(|v| v.as_f64()))
+            .map(|v| v as f32)
+    };
+    crate::model::XrayOpacity {
+        min: get("xray_opacity_min").unwrap_or(crate::model::XrayOpacity::default().min),
+        max: get("xray_opacity_max").unwrap_or(crate::model::XrayOpacity::default().max),
+    }
+}
+
+/// The node's trigger-pull exponent (`trigger_gamma`, 0.2..3.0, default 0.5):
+/// the trigger's highlight reads `pull^gamma`, so a small pull shows. 1.0 is
+/// the linear picture the viewer had before.
+pub(crate) fn c3d_trigger_gamma(snarl: &Snarl<NodeData>, node_id: NodeId) -> f32 {
+    snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("trigger_gamma").and_then(|v| v.as_f64()))
+        .map(|v| v as f32)
+        .unwrap_or(C3D_DEFAULT_TRIGGER_GAMMA)
+}
+
+/// The node's "show the pads as the graph sees them" switch (`calibrated`):
+/// sticks centred, radially scaled and deadzoned, and triggers remapped to
+/// their calibrated travel, read through each pad's `PadCalibration` rather
+/// than raw. Off = the stock raw reading.
+pub(crate) fn c3d_calibrated(snarl: &Snarl<NodeData>, node_id: NodeId) -> bool {
+    snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("calibrated").and_then(|v| v.as_bool()))
+        .unwrap_or(false)
+}
+
+/// The live pad calibrations the app publishes each frame (see `app.rs`), as a
+/// snapshot. Empty (no app, tests, the first frame) = every pad reads stock,
+/// which is what `controller3d_live` falls back to per device.
+pub(crate) fn pad_cals_now(ctx: &egui::Context) -> std::collections::HashMap<String, flexinput_engine::eval::PadCalibration> {
+    let shared = ctx.data(|d| d.get_temp::<std::sync::Arc<std::sync::RwLock<std::collections::HashMap<String, flexinput_engine::eval::PadCalibration>>>>(egui::Id::new("fxi_pad_cals")));
+    shared
+        .and_then(|s| s.read().ok().map(|c| c.clone()))
+        .unwrap_or_default()
 }
 
 /// Build the per-node material scheme (per-model default + per-group param
@@ -264,6 +365,11 @@ pub(crate) fn controller3d_style(
 /// the shader's 0..1 RGB; the fixed Mic colour is left at its default.
 /// Default camera elevation (degrees above horizontal) — a 3/4 overhead view.
 pub(crate) const C3D_DEFAULT_PITCH_DEG: f32 = 38.0;
+
+/// Default trigger-pull exponent. A tenth of a pull reads as about a third of
+/// the glow: the first part of a lever's travel is where it matters, and on the
+/// linear scale it is nearly invisible.
+pub(crate) const C3D_DEFAULT_TRIGGER_GAMMA: f32 = 0.5;
 
 /// The node's effective u8 colour scheme: per-model default with the node's
 /// `materials` param overrides applied. Shared by the shader-space converter
@@ -346,6 +452,14 @@ pub(crate) fn controller3d_scheme_with(
     (out, alpha.clamp(0.0, 1.0), cam_pitch.to_radians())
 }
 
+/// The trigger pull's highlight response: `pull ^ gamma`, clamped. `gamma` 1 is
+/// linear (the raw pull); below 1 lifts the low end, so a tenth of a lever's
+/// travel reads as a third of the glow — the part of a pull where a lever first
+/// matters, and what the linear scale made nearly invisible.
+pub(crate) fn c3d_trigger_glow(pull: f32, gamma: f32) -> f32 {
+    pull.clamp(0.0, 1.0).powf(gamma.max(0.05))
+}
+
 /// Smoothed highlight for one part: snaps up instantly, fades to zero over
 /// roughly `tailoff` seconds. State is cached in egui temp memory per node+key.
 pub(crate) fn c3d_glow(ctx: &egui::Context, node_uid: usize, key: &str, target: f32, tailoff: f32) -> f32 {
@@ -371,6 +485,11 @@ pub(crate) fn c3d_glow(ctx: &egui::Context, node_uid: usize, key: &str, target: 
 /// `devs` is every device behind the bus, top port first; each pin is read
 /// from the first that has it, so combined Joy-Con halves show as one grip
 /// (the L's stick and D-pad, the R's face buttons).
+///
+/// `calibrated` shows the pads as the GRAPH sees them rather than raw: each
+/// device's `PadCalibration` (`cals`, from its `device.source` node) centres,
+/// radially scales and deadzones the sticks and remaps the triggers to their
+/// calibrated travel. Off, the viewer reads raw with its own radial deadzone.
 pub(crate) fn controller3d_live(
     live_signals: &std::collections::HashMap<(String, String), Signal>,
     devs: &[String],
@@ -380,6 +499,9 @@ pub(crate) fn controller3d_live(
     highlight: [f32; 3],
     deadzone: [f32; 2],
     capacitive_glow: f32,
+    trigger_gamma: f32,
+    calibrated: bool,
+    cals: &std::collections::HashMap<String, flexinput_engine::eval::PadCalibration>,
 ) -> crate::model::ControllerLive {
     let mut live = crate::model::ControllerLive::default();
     live.highlight = highlight;
@@ -387,6 +509,11 @@ pub(crate) fn controller3d_live(
         return live;
     }
     let get = |pin: &str| devs.iter().find_map(|d| live_signals.get(&(d.clone(), pin.to_string())));
+    // The device that carries `pin`, so its calibration is the right one.
+    let dev_of = |pin: &str| devs.iter().find(|d| live_signals.contains_key(&((**d).clone(), pin.to_string()))).cloned();
+    let cal_of = |pin: &str| -> flexinput_engine::eval::PadCalibration {
+        dev_of(pin).and_then(|d| cals.get(&d).cloned()).unwrap_or_default()
+    };
     let f = |pin: &str| get(pin).map(|s| s.as_float()).unwrap_or(0.0);
     let b = |pin: &str| get(pin).map(|s| s.as_bool()).unwrap_or(false);
     let has = |pin: &str| get(pin).is_some();
@@ -411,14 +538,19 @@ pub(crate) fn controller3d_live(
     }
 
     // Sticks (Vec2 pin or split x/y), triggers (analog + digital fallback).
-    // The same radial deadzone the engine applies (`apply_deadzone`) is
-    // reproduced here so the model's tilt matches what the graph receives.
-    let stick = |vec_pin: &str, xp: &str, yp: &str, deadzone: f32| -> glam::Vec2 {
+    // Raw mode reproduces the engine's radial deadzone (`apply_deadzone`) so the
+    // model's tilt matches what the graph receives. Calibrated mode runs the
+    // stick through the device's `PadCalibration` instead — centred, radially
+    // scaled, deadzoned (its own centre/scale are what raw mode cannot see).
+    let stick = |vec_pin: &str, xp: &str, yp: &str, deadzone: f32, right: bool| -> glam::Vec2 {
         let raw = if let Some(Signal::Vec2(v)) = get(vec_pin) {
             glam::Vec2::new(v.x, v.y)
         } else {
             glam::Vec2::new(f(xp), f(yp))
         };
+        if calibrated {
+            return cal_of(vec_pin).stick(right, raw);
+        }
         let len = raw.length();
         if deadzone <= 0.0 || len <= 0.0 {
             raw
@@ -428,12 +560,23 @@ pub(crate) fn controller3d_live(
             raw / len * ((len - deadzone) / (1.0 - deadzone).max(f32::EPSILON))
         }
     };
-    live.left_stick = stick("left_stick", "left_stick_x", "left_stick_y", deadzone[0]);
-    live.right_stick = stick("right_stick", "right_stick_x", "right_stick_y", deadzone[1]);
+    live.left_stick = stick("left_stick", "left_stick_x", "left_stick_y", deadzone[0], false);
+    live.right_stick = stick("right_stick", "right_stick_x", "right_stick_y", deadzone[1], true);
     live.left_stick_press = if b("btn_ls") { 1.0 } else { 0.0 };
     live.right_stick_press = if b("btn_rs") { 1.0 } else { 0.0 };
-    live.left_trigger = if has("left_trigger") { f("left_trigger") } else if b("btn_lt_dig") { 1.0 } else { 0.0 };
-    live.right_trigger = if has("right_trigger") { f("right_trigger") } else if b("btn_rt_dig") { 1.0 } else { 0.0 };
+    // A trigger reads its raw travel, remapped into its calibrated range
+    // [min,max] → [0,1] when `calibrated`; a digital-only pad falls back to
+    // its button at full.
+    let trigger = |pin: &str, right: bool| -> f32 {
+        let v = f(pin);
+        if calibrated {
+            cal_of(pin).trigger(right, v)
+        } else {
+            v
+        }
+    };
+    live.left_trigger = if has("left_trigger") { trigger("left_trigger", false) } else if b("btn_lt_dig") { 1.0 } else { 0.0 };
+    live.right_trigger = if has("right_trigger") { trigger("right_trigger", true) } else if b("btn_rt_dig") { 1.0 } else { 0.0 };
 
     // Buttons keyed by MESH PART name → live pin (bool → 0/1).
     const BUTTON_PART_PINS: &[(&str, &str)] = &[
@@ -495,8 +638,13 @@ pub(crate) fn controller3d_live(
     for (part, _) in BUTTON_PART_PINS {
         glow(part, if live.buttons.contains_key(*part) { 1.0 } else { 0.0 });
     }
-    glow("left_trigger", live.left_trigger);
-    glow("right_trigger", live.right_trigger);
+    // The trigger's highlight follows an exponent of its pull: a small pull
+    // matters more than an almost-full one, and on the linear scale it is barely
+    // visible. Applied to the glow TARGET, so the visible glow, the x-ray
+    // ghost's opacity (it reads this same glow) and the release all follow the
+    // curve — while the lever's own animation keeps reading the raw pull.
+    glow("left_trigger", c3d_trigger_glow(live.left_trigger, trigger_gamma));
+    glow("right_trigger", c3d_trigger_glow(live.right_trigger, trigger_gamma));
     // Sticks: movement lights the dome + rim; the CAP lights on an L3/R3
     // click (so a click reads distinctly from deflection).
     let lmag = live.left_stick.length().min(1.0);
@@ -561,6 +709,30 @@ pub(crate) fn c3d_xray_visible(snarl: &Snarl<NodeData>, node_id: NodeId) -> Opti
         .get_node(node_id)
         .and_then(|n| n.params.get("xray_visible").and_then(|v| v.as_f64()))
         .map(|v| v as f32)
+}
+
+/// The node's X-ray ghost style (`xray_style`), a stable index into
+/// [`crate::model::XrayStyle::ALL`]. Unset = the style's own default.
+pub(crate) fn c3d_xray_style(snarl: &Snarl<NodeData>, node_id: NodeId) -> crate::model::XrayStyle {
+    let v = snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("xray_style").and_then(|v| v.as_f64()))
+        .unwrap_or(-1.0);
+    crate::model::XrayStyle::ALL
+        .into_iter()
+        .find(|s| s.param() == v)
+        .unwrap_or_default()
+}
+
+/// Wall-clock animation time in seconds, for the ghost hatch drift. Read from
+/// egui's own clock so every viewer instance on screen shares one phase, and
+/// the drift runs at the same speed at any frame rate.
+pub(crate) fn c3d_fx_time(ctx: &egui::Context) -> f64 {
+    // `time` is the instant of the current frame in seconds from the context's
+    // start (egui-winit fills it from `start_time.elapsed()`), so it advances
+    // every frame and is shared by every viewer on screen. Kept f64: see
+    // [`crate::model::ControllerLive::fx_time`].
+    ctx.input(|i| i.time)
 }
 
 
@@ -673,7 +845,8 @@ mod capacitive_glow_tests {
             signals.insert((dev.clone(), pin.to_string()), Signal::Bool(true));
         }
         let live = controller3d_live(
-            &signals, &[dev], &egui::Context::default(), 1, 0.25, [1.0; 3], [0.0; 2], level,
+            &signals, &[dev], &egui::Context::default(), 1, 0.25, [1.0; 3], [0.0; 2], level, 1.0,
+            false, &Default::default(),
         );
         (live.glow.get("left_cap").copied(), live.glow.get("left_gripsense").copied())
     }
@@ -706,9 +879,104 @@ mod capacitive_glow_tests {
         signals.insert((dev.clone(), "touch1_active".to_string()), Signal::Bool(true));
         signals.insert((dev.clone(), TOUCH_PRESSURE_PINS[0].to_string()), Signal::Float(1.0));
         signals.insert((dev.clone(), TOUCH_RAW_PRESSURE_PINS[0].to_string()), Signal::Float(0.4));
-        let live = controller3d_live(&signals, &[dev], &egui::Context::default(), 1, 0.25, [1.0; 3], [0.0; 2], 0.3);
+        let live = controller3d_live(&signals, &[dev], &egui::Context::default(), 1, 0.25, [1.0; 3], [0.0; 2], 0.3, 1.0, false, &Default::default());
         assert_eq!(live.touch_pressure, [Some(0.4), None]);
         assert!(crate::model::callback::touch_dot_alpha(live.touch_pressure[0]) < 1.0);
+    }
+}
+
+/// The trigger pull-to-glow curve (point 4): a small pull should read as a
+/// small press, not as barely-there light.
+#[cfg(test)]
+mod trigger_glow_tests {
+    use super::c3d_trigger_glow;
+
+    #[test]
+    fn gamma_one_is_the_raw_pull() {
+        for pull in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            assert!((c3d_trigger_glow(pull, 1.0) - pull).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_soft_gamma_lifts_small_pulls() {
+        // 10% of the travel glows at ~ a third, where raw linear put it at 10%.
+        assert!(c3d_trigger_glow(0.1, 0.5) > 0.3);
+        assert!(c3d_trigger_glow(0.1, 1.0) < 0.11);
+        // ... and the curve keeps ordering the travel correctly.
+        assert!(c3d_trigger_glow(0.1, 0.5) < c3d_trigger_glow(0.5, 0.5));
+        assert!(c3d_trigger_glow(0.5, 0.5) < c3d_trigger_glow(1.0, 0.5));
+    }
+
+    #[test]
+    fn the_endpoints_are_fixed_and_out_of_range_pulls_are_clamped() {
+        assert_eq!(c3d_trigger_glow(0.0, 0.5), 0.0);
+        assert!((c3d_trigger_glow(1.0, 0.5) - 1.0).abs() < 1e-6);
+        assert!((c3d_trigger_glow(1.7, 0.5) - 1.0).abs() < 1e-6);
+        assert_eq!(c3d_trigger_glow(-0.3, 0.5), 0.0);
+    }
+}
+
+/// The calibrated pins option (point 4): the viewer shows what the canvas
+/// routes, not what the hardware reports.
+#[cfg(test)]
+mod calibrated_pin_tests {
+    use super::controller3d_live;
+    use flexinput_core::signal::Signal;
+    use flexinput_engine::eval::PadCalibration;
+    use std::collections::HashMap;
+
+    const DEV: &str = "dev:test:0";
+
+    fn cals(params: &[(&str, f64)]) -> HashMap<String, PadCalibration> {
+        let mut p = HashMap::new();
+        for (k, v) in params {
+            p.insert((*k).to_string(), serde_json::json!(*v));
+        }
+        [(DEV.to_string(), PadCalibration::from_params(&p))].into_iter().collect()
+    }
+
+    fn pull(v: f32) -> HashMap<(String, String), Signal> {
+        [(DEV.to_string(), "left_trigger".to_string()), (DEV.to_string(), "right_trigger".to_string())]
+            .map(|(d, p)| ((d, p), Signal::Float(v)))
+            .into_iter()
+            .collect()
+    }
+
+    /// A trigger range starting at 20% of the travel: a pull inside the
+    /// untouched first fifth reports no movement at all once calibrated, while
+    /// raw mode shows the hardware's value.
+    #[test]
+    fn a_trigger_range_is_applied_to_the_travel() {
+        let ctx = egui::Context::default();
+        let sig = pull(0.1);
+        let run = |calibrated: bool, params: &[(&str, f64)]| {
+            controller3d_live(&sig, &[DEV.to_string()], &ctx, 1, 0.0, [1.0; 3], [0.0; 2], 0.0, 1.0, calibrated, &cals(params)).left_trigger
+        };
+        assert!((run(false, &[]) - 0.1).abs() < 1e-6, "raw shows the hardware");
+        assert!(run(true, &[("ltrig_min", 0.2), ("ltrig_max", 1.0)]).abs() < 1e-6, "a pull under the range floor is 0");
+        // A range that ends at half doubles the pull.
+        assert!((run(true, &[("ltrig_min", 0.0), ("ltrig_max", 0.5)]) - 0.2).abs() < 1e-6);
+    }
+
+    /// A stick whose calibrated centre is off the hardware's rest position:
+    /// calibrated mode recentres it, raw mode leaves it leaning.
+    #[test]
+    fn a_stick_centre_is_applied_to_the_deflection() {
+        let mut sig = HashMap::new();
+        sig.insert((DEV.to_string(), "left_stick".to_string()), Signal::Vec2(glam::Vec2::new(0.2, 0.0)));
+        let ctx = egui::Context::default();
+        let center = serde_json::json!([0.2, 0.0]);
+        let run = |calibrated: bool, center: Option<serde_json::Value>| {
+            let mut p = HashMap::new();
+            if let Some(v) = center {
+                p.insert("lstick_center".to_string(), v);
+            }
+            let c = [(DEV.to_string(), PadCalibration::from_params(&p))].into_iter().collect();
+            controller3d_live(&sig, &[DEV.to_string()], &ctx, 1, 0.0, [1.0; 3], [0.0; 2], 0.0, 1.0, calibrated, &c).left_stick
+        };
+        assert!((run(false, None) - glam::Vec2::new(0.2, 0.0)).length() < 1e-6, "raw keeps the hardware's lean");
+        assert!(run(true, Some(center)).x.abs() < 1e-6, "calibrated recentres to rest");
     }
 }
 
@@ -865,6 +1133,176 @@ pub(crate) fn c3d_color_swatch(ui: &mut egui::Ui, col: &mut [u8; 4], tooltip: &s
     fxi_color_swatch(ui, col, tooltip, true)
 }
 
+/// A colour pill's swatch, the only part you click for the picker.
+const C3D_SWATCH_W: f32 = 22.0;
+
+/// How wide a [`c3d_color_pill`] drawn `h` tall is: the pad's own icon where
+/// there is one, a word where there isn't, and [`C3D_SWATCH_W`] of swatch. `h`
+/// is what the pill will be handed, so the icon this measures is the icon that
+/// draws.
+pub(crate) fn c3d_color_pill_w(ui: &egui::Ui, h: f32, g: crate::model::MaterialGroup) -> f32 {
+    let (icon, word) = c3d_material_mark(g);
+    let icon_w = icon.map_or(0.0, |_| (h - 6.0).max(8.0) + 3.0);
+    // `+ 8` is the room the word's own cell keeps between it and the swatch, so
+    // the drawn word fits its measured width and is not elided at 1×; it elides
+    // only when the pill is genuinely narrower (a tight compact row).
+    let word_w = if word.is_empty() {
+        0.0
+    } else {
+        ui.painter().layout_no_wrap(word.to_string(), super::simple_bodies::control_font(), egui::Color32::PLACEHOLDER).size().x + 8.0
+    };
+    5.0 + icon_w + word_w + C3D_SWATCH_W + 4.0
+}
+
+/// One material colour pill in `r`, in the shape the module's colour editors
+/// draw: a pill saying what it colours — the pad's icon where it has one, a word
+/// where it doesn't — and its swatch at the right, which opens the picker
+/// (right-click to copy or paste). `salt` keys the swatch and its hover.
+/// Returns true when the colour changed.
+pub(crate) fn c3d_color_pill(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + Copy,
+    r: egui::Rect,
+    g: crate::model::MaterialGroup,
+    mut write: impl FnMut([u8; 4]),
+    mut read: impl FnMut() -> [u8; 4],
+) -> bool {
+    let font = super::simple_bodies::control_font();
+    let icon_side = (r.height() - 6.0).max(8.0);
+    ui.painter().rect_filled(r, 4.0, ui.visuals().widgets.inactive.weak_bg_fill);
+    let (icon, word) = c3d_material_mark(g);
+    let mut x = r.left() + 5.0;
+    if let Some(pin) = icon {
+        let tex = crate::macro_icons::macro_port_icon_texture(ui.ctx(), &format!("gp:{pin}"), "", icon_side);
+        let ir = egui::Rect::from_min_size(egui::pos2(x, r.center().y - icon_side * 0.5), egui::Vec2::splat(icon_side));
+        match tex {
+            Some(t) => {
+                ui.painter().image(t.id(), ir, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+            }
+            None => {
+                ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, "•", font.clone(), ui.visuals().text_color());
+            }
+        }
+        x += icon_side + 3.0;
+    }
+    let sr = egui::Rect::from_min_size(egui::pos2(r.right() - C3D_SWATCH_W - 4.0, r.top() + 3.0), egui::vec2(C3D_SWATCH_W, r.height() - 6.0));
+    // The word, fitted to the room between the icon and the swatch. A cell too
+    // narrow for even an ellipsis is the swatch alone (the hover names it) - a
+    // word drawn there would run out from under the swatch, which paints over
+    // it. Elide is only the safety net for a tight row; at the Inspector's own
+    // text scale (the toolbar's `1.7 %` is the GRID zoom, not this row's) the
+    // words fit with room to spare.
+    let avail = (sr.left() - x - 6.0).max(0.0);
+    if !word.is_empty() && avail >= 12.0 {
+        let fit = super::simple_bodies::fit_font(ui, word, font.clone(), avail);
+        let shown = super::simple_bodies::elide_to_width(ui, word, fit.clone(), ui.visuals().text_color(), avail);
+        ui.painter().text(egui::pos2(x, r.center().y), egui::Align2::LEFT_CENTER, shown, fit, ui.visuals().text_color());
+    }
+    let mut cell_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(sr)
+            .layout(egui::Layout::left_to_right(egui::Align::Center))
+            .id_salt((salt, g.key())),
+    );
+    cell_ui.spacing_mut().interact_size = sr.size();
+    let mut col = read();
+    let changed = c3d_color_swatch(&mut cell_ui, &mut col, g.label());
+    if changed {
+        write(col);
+    }
+    // An edge round the swatch, so a colour near the pill's own grey still
+    // reads as a swatch.
+    ui.painter().rect_stroke(sr, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()), egui::StrokeKind::Outside);
+    // The whole pill says what it colours, not just the swatch.
+    ui.interact(egui::Rect::from_min_max(r.min, egui::pos2(sr.left(), r.bottom())), egui::Id::new((salt, g.key(), "hover")), egui::Sense::hover())
+        .on_hover_text(g.label());
+    changed
+}
+
+/// A wrapping band grid of [`c3d_color_pill`]s, used by the module's
+/// model-colours editor, the module's X-ray colours editor, and a pinned
+/// viewer's Inspector (which draws the same pills in its column). Each group's
+/// colour comes from `read(g)`; when a swatch changes, `write(g, c)` is called.
+/// `salt` keys the per-pill widgets so the editors don't share state.
+#[allow(clippy::too_many_arguments)] // the module's geometry, passed not repacked
+pub(crate) fn c3d_color_pill_grid(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + Copy,
+    w: f32,
+    band: f32,
+    ctrl: f32,
+    groups: &[crate::model::MaterialGroup],
+    mut write: impl FnMut(crate::model::MaterialGroup, [u8; 4]),
+    mut read: impl FnMut(crate::model::MaterialGroup) -> [u8; 4],
+) -> bool {
+    let mins: Vec<f32> = groups.iter().map(|g| c3d_color_pill_w(ui, ctrl, *g)).collect();
+    let (cells, h) = super::curve_rows::bands(w, &mins, band, 2.0 * super::kit::GAP);
+    let (area, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let mut changed = false;
+    for (g, cell) in groups.iter().zip(cells) {
+        let cell = cell.translate(area.min.to_vec2());
+        let r = egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - ctrl * 0.5), egui::vec2(cell.width(), ctrl));
+        if c3d_color_pill(ui, (salt, g.key()), r, *g, |c| write(*g, c), || read(*g)) {
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A range control: a plain label, then one range slider filling the rest of the
+/// row. No accent chip and no numbers in the row — they took more room than the
+/// rail and read as two controls. The two ends are in the tooltip, where they
+/// can be read without costing width. `def` is what a double-click on the rail
+/// restores. Returns true when a handle moved.
+pub(crate) fn c3d_range_pill(
+    ui: &mut egui::Ui,
+    node: NodeId,
+    rect: egui::Rect,
+    label: &str,
+    lo: &mut f32,
+    hi: &mut f32,
+    def: (f32, f32),
+    hover: &str,
+) -> bool {
+    // The label, plain text at the row's left; the rail gets everything after.
+    let font = super::simple_bodies::control_font();
+    let col = ui.visuals().text_color();
+    let short = super::simple_bodies::pill_label_parts(label).0;
+    let label_w = ui.painter().layout_no_wrap(short.to_string(), font.clone(), col).size().x + 8.0;
+    ui.painter().text(
+        egui::pos2(rect.left(), rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        short,
+        font,
+        col,
+    );
+    let rail = egui::Rect::from_min_max(egui::pos2(rect.left() + label_w, rect.top()), rect.max);
+    if rail.width() < 26.0 {
+        return false;
+    }
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rail)
+            .layout(egui::Layout::left_to_right(egui::Align::Center))
+            .id_salt(("c3d_range", node, label)),
+    );
+    // The rail fills the row it was handed, so a compact Inspector's slim row
+    // gets a rail to match rather than one that stands over the next line.
+    child.spacing_mut().interact_size.y = rect.height();
+    // The values live here, not in the row: what each end means, and what it is
+    // set to now.
+    let tip = format!(
+        "{hover}\n\nCurrent: {:.0}% … {:.0}%\nDouble-click the rail for the defaults.",
+        *lo * 100.0,
+        *hi * 100.0
+    );
+    // The full rail width: the slider insets its own track by a handle each end,
+    // so the handles land on the row's edges and the drag target is as wide as
+    // the cell.
+    crate::canvas::header_controls::range_slider(&mut child, lo, hi, def.0, def.1, rail.width())
+        .on_hover_text(tip)
+        .changed()
+}
 
 /// Save a controller colour scheme to a `.fxcol` JSON file. The native dialog
 /// runs on its OWN thread — a blocking dialog on the UI thread starves the
@@ -943,7 +1381,22 @@ const C3D_FADE_W: f32 = 96.0;
 const C3D_TOUCH_W: f32 = 96.0;
 const C3D_MOTION_W: f32 = 104.0;
 const C3D_XRAY_W: f32 = 96.0;
-const C3D_WIDEST_GROUP: f32 = C3D_MOTION_W;
+const C3D_XRAY_STYLE_W: f32 = 150.0;
+/// The ghost opacity range: a plain label and the rail. (The label is text, not
+/// an accent chip, and the two ends are in the tooltip, so the row is only as
+/// wide as the rail needs to be draggable.)
+const C3D_XRAY_OP_W: f32 = 176.0;
+/// The "as highlights" word switch.
+const C3D_XRAY_TINT_W: f32 = 110.0;
+/// The trigger-pull exponent: its word and the curve box that sets it.
+const C3D_TRIG_GAMMA_W: f32 = 116.0;
+/// The "calibrated inputs" word switch.
+const C3D_CAL_W: f32 = 118.0;
+const C3D_WIDEST_GROUP: f32 = if C3D_XRAY_OP_W > C3D_XRAY_STYLE_W {
+    C3D_XRAY_OP_W
+} else {
+    C3D_XRAY_STYLE_W
+};
 /// The model picker wants its caption cell and a box that can hold a folder name.
 const C3D_PICKER_W: f32 = 190.0;
 pub(crate) fn show_controller3d_body(
@@ -1043,6 +1496,9 @@ pub(crate) fn show_controller3d_body(
         // renderer's own value: show that number in the pill rather than an empty box.
         let mut xray_pct =
             c3d_xray_visible(snarl, node_id).unwrap_or(crate::model::callback::GHOST_VIS_LOW) * 100.0;
+        // Read with the other settings: the pill's `write` closure holds snarl
+        // mutably, so the style can't be read from it later.
+        let mut xray_style = c3d_xray_style(snarl, node_id);
 
         // Wide enough, the settings go in a column of their own on the left and the viewport
         // beside them, as tall as the module (or the settings, if they're taller), a bar
@@ -1210,60 +1666,17 @@ pub(crate) fn show_controller3d_body(
                     .iter()
                     .flat_map(|(_, gs)| gs.iter().copied())
                     .collect();
-                let font = super::simple_bodies::control_font();
-                let icon_side = (ctrl - 6.0).max(8.0);
-                const SWATCH_W: f32 = 22.0;
-                let text_w = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font.clone(), egui::Color32::PLACEHOLDER).size().x;
-                let pill_w = |g: crate::model::MaterialGroup| {
-                    let (icon, word) = c3d_material_mark(g);
-                    let icon_w = icon.map_or(0.0, |_| icon_side + 3.0);
-                    let word_w = if word.is_empty() { 0.0 } else { text_w(word) + 3.0 };
-                    5.0 + icon_w + word_w + SWATCH_W + 4.0
-                };
-                let mins: Vec<f32> = groups.iter().map(|g| pill_w(*g)).collect();
-                let (cells, h) = super::curve_rows::bands(w, &mins, band, 2.0 * super::kit::GAP);
-                let (area, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-                for (g, cell) in groups.iter().zip(cells) {
-                    let cell = cell.translate(area.min.to_vec2());
-                    let r = egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - ctrl * 0.5), egui::vec2(cell.width(), ctrl));
-                    ui.painter().rect_filled(r, 4.0, ui.visuals().widgets.inactive.weak_bg_fill);
-                    let (icon, word) = c3d_material_mark(*g);
-                    let mut x = r.left() + 5.0;
-                    if let Some(pin) = icon {
-                        let tex = crate::macro_icons::macro_port_icon_texture(ui.ctx(), &format!("gp:{pin}"), "", icon_side);
-                        let ir = egui::Rect::from_min_size(egui::pos2(x, r.center().y - icon_side * 0.5), egui::Vec2::splat(icon_side));
-                        match tex {
-                            Some(t) => {
-                                ui.painter().image(t.id(), ir, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-                            }
-                            None => {
-                                ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, "•", font.clone(), ui.visuals().text_color());
-                            }
-                        }
-                        x += icon_side + 3.0;
-                    }
-                    if !word.is_empty() {
-                        ui.painter().text(egui::pos2(x, r.center().y), egui::Align2::LEFT_CENTER, word, font.clone(), ui.visuals().text_color());
-                    }
-                    let sr = egui::Rect::from_min_size(egui::pos2(r.right() - SWATCH_W - 4.0, r.top() + 3.0), egui::vec2(SWATCH_W, ctrl - 6.0));
-                    let mut cell_ui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(sr)
-                            .layout(egui::Layout::left_to_right(egui::Align::Center))
-                            .id_salt(("c3d_col_pill", node_id.0, g.key())),
-                    );
-                    cell_ui.spacing_mut().interact_size = sr.size();
-                    let mut col = read_col(&mats, *g, defaults[*g as usize]);
-                    if c3d_color_swatch(&mut cell_ui, &mut col, g.label()) {
+                // A copy to read from: the grid writes changes into `mats` while
+                // its colour source reads it.
+                let mats_read = mats.clone();
+                if c3d_color_pill_grid(
+                    ui, ("c3d_col_pill", node_id.0), w, band, ctrl, &groups,
+                    |g, col| {
                         mats.insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
-                        mats_changed = true;
-                    }
-                    // An edge round the swatch, so a colour near the pill's own grey still
-                    // reads as a swatch.
-                    ui.painter().rect_stroke(sr, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()), egui::StrokeKind::Outside);
-                    // The whole pill says what it colours, not just the swatch.
-                    ui.interact(egui::Rect::from_min_max(r.min, egui::pos2(sr.left(), r.bottom())), egui::Id::new(("c3d_col_pill_hover", node_id.0, g.key())), egui::Sense::hover())
-                        .on_hover_text(g.label());
+                    },
+                    |g| read_col(&mats_read, g, defaults[g as usize]),
+                ) {
+                    mats_changed = true;
                 }
                 ui.horizontal(|ui| {
                     if super::kit::body_button(ui, "Reset", false)
@@ -1318,6 +1731,107 @@ pub(crate) fn show_controller3d_body(
                         node.params.insert("colour_preset".into(), serde_json::Value::String("custom".into()));
                     }
                 }
+
+                // ── X-ray colours ───────────────────────────────────────────
+                // The see-through ghost's colours, per group, the same pill grid
+                // as the model's: a group with no entry shows as the highlight
+                // accent turned by its input class (what made a trigger read
+                // apart from a bumper in the first place), so an empty editor
+                // still separates them — the editor is for retuning, not for
+                // getting the separation in the first place. Only the groups
+                // that ARE inputs are offered: a colour for the shell, the LED
+                // strip or the mic is a setting that can never do anything.
+                if super::curve_rows::section(ui, snarl, node_id, "xray_colours", "X-ray colours", false) {
+                    let mut xcol: serde_json::Map<String, serde_json::Value> = snarl
+                        .get_node(node_id)
+                        .and_then(|n| n.params.get("xray_colors"))
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default();
+                    // Seeds = the fallback the shader will use: the node's own
+                    // highlight rotated by each group's class, so the swatches
+                    // show what a group with no colour will actually draw.
+                    let accent8 = c3d_body_accent(snarl, node_id);
+                    let seeds = crate::model::material::xray_color_defaults([
+                        accent8[0] as f32 / 255.0,
+                        accent8[1] as f32 / 255.0,
+                        accent8[2] as f32 / 255.0,
+                    ]);
+                    let xcol_read = xcol.clone();
+                    let xcol_changed = c3d_color_pill_grid(
+                        ui, ("c3d_xray_pill", node_id.0), w, band, ctrl,
+                        crate::model::material::MaterialGroup::INPUT_GROUPS,
+                        |g, col| {
+                            xcol.insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
+                        },
+                        |g| read_col(&xcol_read, g, seeds[g as usize]),
+                    );
+                    ui.horizontal(|ui| {
+                        if super::kit::body_button(ui, "Reset", false)
+                            .on_hover_text("Clear every X-ray colour: the ghosts go back to\nthe highlight accent, turned by each input's class.")
+                            .clicked()
+                        {
+                            if let Some(node) = snarl.get_node_mut(node_id) {
+                                node.params.remove("xray_colors");
+                            }
+                        }
+                        // The same switch the draw section has, where the X-ray
+                        // numbers live; repeated here so the colour editors sit
+                        // with what they colour.
+                        let mut vis = c3d_xray_colors_visible(snarl, node_id);
+                        if super::kit_bodies::toggle_button(ui, vis, "as highlights", super::kit_bodies::TOGGLE_SMALL)
+                            .on_hover_text("While on, a group's X-ray colour highlights that group\nwhen it is visible too, in place of the general highlight.\nGroups with no X-ray colour keep the general highlight.")
+                            .clicked()
+                        {
+                            vis = !vis;
+                            if let Some(node) = snarl.get_node_mut(node_id) {
+                                node.params.insert("xray_colors_visible".into(), serde_json::json!(vis));
+                            }
+                        }
+                    });
+                    if xcol_changed {
+                        if let Some(node) = snarl.get_node_mut(node_id) {
+                            node.params.insert("xray_colors".into(), serde_json::Value::Object(xcol));
+                        }
+                    }
+                }
+
+                // The general highlight's own colour, the accent every pressed
+                // part converges on (and what the X-ray ghosts are turned from).
+                // Its alpha is not decoration: it caps how far the highlight
+                // bleeds onto the part's own colour, on the visible side and on
+                // the ghosts alike.
+                {
+                    let (row, _) = ui.allocate_exact_size(egui::vec2(w, band), egui::Sense::hover());
+                    let r = egui::Rect::from_min_size(egui::pos2(row.left(), row.center().y - ctrl * 0.5), egui::vec2(row.width().min(230.0), ctrl));
+                    ui.painter().rect_filled(r, 4.0, ui.visuals().widgets.inactive.weak_bg_fill);
+                    let font = super::simple_bodies::control_font();
+                    ui.painter().text(
+                        egui::pos2(r.left() + 5.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "highlight",
+                        font,
+                        ui.visuals().text_color(),
+                    );
+                    let sr = egui::Rect::from_min_size(egui::pos2(r.right() - 26.0, r.top() + 3.0), egui::vec2(22.0, ctrl - 6.0));
+                    let mut cell_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(sr)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center))
+                            .id_salt(("c3d_accent_swatch", node_id)),
+                    );
+                    cell_ui.spacing_mut().interact_size = sr.size();
+                    let mut col = c3d_body_accent(snarl, node_id);
+                    if c3d_color_swatch(&mut cell_ui, &mut col,
+                        "The highlight: what a pressed input turns to, and the colour the\n\
+                         X-ray ghosts are turned from. Its alpha caps how far the highlight\n\
+                         bleeds over the part's own colour (a full-alpha accent bleeds fully).")
+                    {
+                        if let Some(node) = snarl.get_node_mut(node_id) {
+                            node.params.insert("highlight_color".into(), serde_json::json!([col[0], col[1], col[2], col[3]]));
+                        }
+                    }
+                    ui.painter().rect_stroke(sr, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()), egui::StrokeKind::Outside);
+                }
         }
 
         // ── How the pad is drawn ────────────────────────────────────────────
@@ -1328,7 +1842,10 @@ pub(crate) fn show_controller3d_body(
         {
             let (cells, h) = super::curve_rows::bands(
                 w,
-                &[C3D_VIEW_W, C3D_ALPHA_W, C3D_FADE_W, C3D_TOUCH_W, C3D_MOTION_W, C3D_XRAY_W],
+                &[
+                    C3D_VIEW_W, C3D_ALPHA_W, C3D_FADE_W, C3D_TOUCH_W, C3D_MOTION_W, C3D_XRAY_W,
+                    C3D_XRAY_STYLE_W, C3D_XRAY_OP_W, C3D_XRAY_TINT_W, C3D_TRIG_GAMMA_W, C3D_CAL_W,
+                ],
                 band,
                 3.0 * super::kit::GAP,
             );
@@ -1337,6 +1854,12 @@ pub(crate) fn show_controller3d_body(
                 let c = cells[i].translate(area.min.to_vec2());
                 egui::Rect::from_min_size(egui::pos2(c.left(), c.center().y - ctrl * 0.5), egui::vec2(c.width(), ctrl))
             };
+            // The node's X-ray colour/opacity settings, read before the writer
+            // borrows `snarl` mutably (as the other rows' values are).
+            let vis0 = c3d_xray_colors_visible(snarl, node_id);
+            let op0 = c3d_xray_opacity(snarl, node_id);
+            let mut tg0 = c3d_trigger_gamma(snarl, node_id);
+            let cal0 = c3d_calibrated(snarl, node_id);
             let mut write = |key: &str, v: serde_json::Value| {
                 if let Some(node) = snarl.get_node_mut(node_id) {
                     node.params.insert(key.into(), v);
@@ -1402,6 +1925,133 @@ pub(crate) fn show_controller3d_body(
             {
                 write("xray_visible", serde_json::json!(xray_pct / 100.0));
             }
+
+            // How the see-through ghost is DRAWN. A ghost has no depth ordering
+            // of its own, so a filled ghost is a flat silhouette: two occluded
+            // inputs that overlap on screen merge into one shape. The outline
+            // keeps each contour, and the hatch adds a per-class stripe and
+            // drift so a ghost reads as a ghost and two of them stay separable.
+            let sty_opts: Vec<(crate::model::XrayStyle, &str)> = crate::model::XrayStyle::ALL
+                .iter()
+                .map(|s| (*s, s.label()))
+                .collect();
+            if let Some(pick) = super::curve_rows::pill_combo(
+                ui, at(6), "xray|x-ray style", &xray_style, &sty_opts,
+                "How a pressed input shows through the shell:\n\
+                 fill — paint the hidden part solid.\n\
+                 fill + hatch — solid, with a marching stripe whose\n\
+                 spacing and speed mark the input's class.\n\
+                 fill + contour — solid, with a sharp glowing edge,\n\
+                 so a filled ghost keeps a shape of its own.\n\
+                 fill + contour + hatch — both at once.\n\
+                 outline — keep only its silhouette, so overlapping\n\
+                 inputs (the face buttons) stay separate shapes.\n\
+                 outline + hatch — the silhouette with a marching\n\
+                 stripe whose spacing and speed mark the input's\n\
+                 class, so a trigger reads apart from a bumper and\n\
+                 a ghost reads apart from a real surface.",
+                ("c3d_xray_style", node_id),
+            ) {
+                if pick != xray_style {
+                    xray_style = pick;
+                    write("xray_style", serde_json::json!(xray_style.param()));
+                }
+            }
+
+            // The trigger's highlight follows an exponent of its pull: a tenth
+            // of the travel reads as about a third of the glow, because the
+            // first part of a lever is where it matters and on the linear scale
+            // it is nearly invisible. A curve box shows the shape (bow up =
+            // boosts small pulls), as the audio-haptics amplitude row does.
+            {
+                let cell = at(9);
+                let font = super::simple_bodies::control_font();
+                let short = super::simple_bodies::pill_label_parts("trig|triggers").0;
+                let label_w = ui.painter().layout_no_wrap(short.to_string(), font.clone(), ui.visuals().text_color()).size().x + 8.0;
+                ui.painter().text(
+                    egui::pos2(cell.left(), cell.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    short,
+                    font,
+                    ui.visuals().text_color(),
+                );
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_max(egui::pos2(cell.left() + label_w, cell.top()), cell.max))
+                        .layout(egui::Layout::right_to_left(egui::Align::Center))
+                        .id_salt(("c3d_trig_gamma", node_id)),
+                );
+                let before = tg0;
+                crate::canvas::header_controls::curve_box(&mut child, &mut tg0, C3D_DEFAULT_TRIGGER_GAMMA);
+                if (tg0 - before).abs() > 1e-6 {
+                    write("trigger_gamma", serde_json::json!(tg0 as f64));
+                }
+                child.response().on_hover_text(
+                    "The trigger's highlight over its pull, `pull ^ exponent`.\n\
+                     Bowing the curve up lifts SMALL pulls (a tenth of the travel\n\
+                     reads as a third of the glow) — the first part of a lever is\n\
+                     where it matters. Straight = linear; bowing down softens the\n\
+                     low end. Drags the glow, the x-ray ghost and the lever's own\n\
+                     motion alike. Ctrl-click to type the number; double-click\n\
+                     for the default.",
+                );
+            }
+            // How far a ghost fades with the press: a floor and a ceiling of its
+            // alpha over the part's activity. The floor is what makes a light
+            // trigger pull visible at all — without it a tenth of a pull is a
+            // tenth of the ghost's alpha, which is nothing. A label and one rail;
+            // what the ends are set to is in the tooltip, not in the row.
+            {
+                let def = crate::model::XrayOpacity::default();
+                let (mut lo, mut hi) = (op0.min, op0.max);
+                if c3d_range_pill(
+                    ui, node_id, at(7), "xray highlight", &mut lo, &mut hi, (def.min, def.max),
+                    "A ghost's opacity at no activity … at full activity.\n\
+                     Raise the floor to see a light trigger pull through the shell.",
+                ) {
+                    write("xray_opacity_min", serde_json::json!(lo));
+                    write("xray_opacity_max", serde_json::json!(hi));
+                }
+            }
+
+            // A ghost's colour is the highlight accent turned by the input's
+            // class, unless a colour is set for that group; this says the
+            // per-group colours do the same on the visible side, taking over
+            // from the general highlight.
+            {
+                let mut vis = vis0;
+                if super::curve_rows::word_toggle(
+                    ui, at(8), &mut vis, "xray|as highlights",
+                    "While on, a group's X-ray colour highlights that group\n\
+                     when it is visible too, in place of the general highlight.\n\
+                     A group with no colour of its own highlights in the accent\n\
+                     turned by its class, the colour its ghost already has.",
+                    ("c3d_xray_vis", node_id),
+                ) {
+                    write("xray_colors_visible", serde_json::json!(vis));
+                }
+            }
+
+            // Whether the pads are shown as the GRAPH sees them: each pad's
+            // calibration (its `device.source` node — stick centring, radial
+            // scale, deadzone, trigger range) applied to the raw pins. Off, the
+            // viewer reads raw and applies only its own radial deadzone, which
+            // is what it did before: a pad whose stick sits off-centre, or whose
+            // trigger travels a short range, then shows input the game is not
+            // getting.
+            {
+                let mut cal = cal0;
+                if super::curve_rows::word_toggle(
+                    ui, at(10), &mut cal, "cal|calibrated",
+                    "Show the pads as your patch receives them: sticks centred,\n\
+                     radially scaled and deadzoned, triggers within their\n\
+                     calibrated travel — read through each pad's calibration\n\
+                     from its Device source node. Off reads the raw device.",
+                    ("c3d_calibrated", node_id),
+                ) {
+                    write("calibrated", serde_json::json!(cal));
+                }
+            }
             // The picker row and the widest band of pills: what the rows need, not what they drew
             // at the width the surface was handed.
             surface.need(C3D_WIDEST_GROUP.max(C3D_PICKER_W));
@@ -1420,22 +2070,32 @@ pub(crate) fn show_controller3d_body(
         // painter/callback don't allocate). The body always renders with default
         // style; per-pin styling applies to pinned/overlay instances.
         ui.allocate_rect(rect, egui::Sense::hover());
-        let (bg, outline, outline_w, accent) = controller3d_style(None);
+        let (bg, outline, outline_w, accent) = controller3d_style(None, c3d_body_accent(snarl, node_id));
         let (scheme, alpha, cam_pitch) = controller3d_scheme(snarl, node_id, &resolved);
         let tailoff = snarl
             .get_node(node_id)
             .and_then(|n| n.params.get("highlight_tailoff").and_then(|v| v.as_f64()))
             .unwrap_or(0.25) as f32;
         let ctx = ui.ctx().clone();
+        // The accent's alpha is the highlight's opacity cap, not part of the
+        // colour; `controller3d_live` takes the colour alone as 0..1 RGB.
+        let accent_rgb = [accent[0] as f32 / 255.0, accent[1] as f32 / 255.0, accent[2] as f32 / 255.0];
         let mut live = controller3d_live(
-            live_signals, &devs, &ctx, node_id.0, tailoff, accent, deadzone,
-            c3d_capacitive_glow(snarl, node_id),
+            live_signals, &devs, &ctx, node_id.0, tailoff, accent_rgb, deadzone,
+            c3d_capacitive_glow(snarl, node_id), c3d_trigger_gamma(snarl, node_id),
+            c3d_calibrated(snarl, node_id), &pad_cals_now(&ctx),
         );
+        live.highlight_alpha = accent[3] as f32 / 255.0;
         live.offset = c3d_motion_offset(
             &ctx, node_id.0 as u64, live_signals, dev_id.as_deref(), wired_orientation,
             c3d_motion_amount(snarl, node_id),
         );
         live.xray_visible = c3d_xray_visible(snarl, node_id);
+        live.xray_style = c3d_xray_style(snarl, node_id);
+        live.xray_colors = c3d_xray_colors(snarl, node_id);
+        live.xray_colors_on_visible = c3d_xray_colors_visible(snarl, node_id);
+        live.xray_opacity = c3d_xray_opacity(snarl, node_id);
+        live.fx_time = c3d_fx_time(&ctx);
         render_controller3d_core(
             ui, node_id.0 as u64, rect, &resolved, orientation, bg, outline, outline_w, scheme,
             alpha, cam_pitch, live, 1.0,

@@ -137,6 +137,69 @@ impl<'u> Insp<'u> {
         curve_rows::real_pill(self.ui, self.node, key, r, label, value, shown, range, per_px, hover, default)
     }
 
+    /// A range control like the module's: a plain label and one range slider,
+    /// its values in the tooltip. Salted by `label`, which is unique within a
+    /// section.
+    pub fn range(&mut self, r: egui::Rect, label: &str, lo: &mut f32, hi: &mut f32, def: (f32, f32), hover: &str) -> bool {
+        let short = simple_bodies::pill_label_parts(label).0;
+        // Room for the label and a rail with something to drag.
+        let Some(r) = self.fit(r, self.word(short) + 8.0 + 110.0) else { return false };
+        super::controller3d::c3d_range_pill(self.ui, self.node, r, label, lo, hi, def, hover)
+    }
+
+    /// A labelled `curve_box` (the exponent graph the module's trigger row and
+    /// the audio-haptics amplitude row use): the word, then the box that bends
+    /// `exp` (drag up boosts the low end; Ctrl-click to type; double-click for
+    /// `def`). Returns true when `exp` changed.
+    pub fn curve(&mut self, r: egui::Rect, label: &str, exp: &mut f32, def: f32, hover: &str) -> bool {
+        let short = simple_bodies::pill_label_parts(label).0;
+        let label_w = self.word(short) + 8.0;
+        // Room for the label, the box (34 wide) and its padding.
+        let Some(r) = self.fit(r, label_w + 46.0) else { return false };
+        let font = simple_bodies::control_font();
+        let col = self.ui.visuals().text_color();
+        self.ui
+            .painter()
+            .text(egui::pos2(r.left(), r.center().y), egui::Align2::LEFT_CENTER, short, font, col);
+        let mut child = self.ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_max(egui::pos2(r.left() + label_w, r.top()), r.max))
+                .layout(egui::Layout::right_to_left(egui::Align::Center))
+                .id_salt((self.salt, label)),
+        );
+        let before = *exp;
+        crate::canvas::header_controls::curve_box(&mut child, exp, def);
+        child.response().on_hover_text(hover);
+        (*exp - before).abs() > 1e-6
+    }
+
+    /// A wrapping grid of colour pills in the module's shape (an icon or a word
+    /// saying what each colours, and its swatch), filling the column. Compact
+    /// (inline in a toolbar row) lays the SAME pills out in a row at the
+    /// controls' height: a plain field of swatches said nothing about which
+    /// colour was which, and the section's caption is too far away to do it.
+    pub fn colour_pills(
+        &mut self,
+        groups: &[crate::model::MaterialGroup],
+        salt: impl std::hash::Hash + Copy,
+        mut write: impl FnMut(crate::model::MaterialGroup, [u8; 4]),
+        mut read: impl FnMut(crate::model::MaterialGroup) -> [u8; 4],
+    ) {
+        if self.compact {
+            for &g in groups {
+                // Measured at the height the pill will be DRAWN at (`fit` hands
+                // it COMPACT_H), so the icon this sizes is the icon that draws.
+                let w = super::controller3d::c3d_color_pill_w(self.ui, COMPACT_H, g);
+                let Some(r) = self.fit(egui::Rect::NOTHING, w) else { continue };
+                super::controller3d::c3d_color_pill(self.ui, salt, r, g, |c| write(g, c), || read(g));
+            }
+            return;
+        }
+        let band = curve_rows::band_h(self.ui);
+        let ctrl = band - 4.0;
+        super::controller3d::c3d_color_pill_grid(self.ui, salt, self.w, band, ctrl, groups, write, read);
+    }
+
     /// [`Self::colour`] whose word a compact Inspector leaves off, where the section's caption
     /// already says what it colours: the swatch alone, its hover still saying.
     pub fn swatch(&mut self, r: egui::Rect, key: &str, label: &str, rgba: &mut [u8; 4], hover: &str) -> bool {
@@ -989,6 +1052,29 @@ fn zone_pad_section(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut ExposedMo
     }
 }
 
+/// The X-ray colour a pin has for a group, else the class-hue seed.
+fn read_xray(
+    map: &serde_json::Map<String, serde_json::Value>,
+    g: crate::model::MaterialGroup,
+    def: [u8; 4],
+) -> [u8; 4] {
+    map.get(g.key())
+        .and_then(|v| v.as_array())
+        .and_then(|a| {
+            if a.len() >= 3 {
+                Some([
+                    a[0].as_u64()? as u8,
+                    a[1].as_u64()? as u8,
+                    a[2].as_u64()? as u8,
+                    a.get(3).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                ])
+            } else {
+                None
+            }
+        })
+        .unwrap_or(def)
+}
+
 /// An override seeded for a pinned 3D picture: its frame's fill `bg`, the default accent,
 /// tint and outline, and no display settings of its own yet.
 fn picture_override(bg: [u8; 4]) -> crate::canvas::node::IvStyleOverride {
@@ -1003,6 +1089,12 @@ fn picture_override(bg: [u8; 4]) -> crate::canvas::node::IvStyleOverride {
         c3d_fade: None,
         c3d_composite: None,
         c3d_xray: None,
+        c3d_xray_style: None,
+        c3d_xray_colors: None,
+        c3d_xray_colors_visible: None,
+        c3d_xray_opacity: None,
+        c3d_trigger_gamma: None,
+        c3d_calibrated: None,
         c3d_materials: None,
         c3d_model: None,
         gyro_look: None,
@@ -1050,7 +1142,12 @@ fn gyro_preview_sections(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut Expo
 }
 
 /// A pinned 3D viewer's frame, how it's drawn, its model and its colours, for this pin alone.
-fn controller3d_pin_sections(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut ExposedModule) {
+fn controller3d_pin_sections(
+    ui: &mut egui::Ui,
+    w: Col,
+    salt: egui::Id,
+    m: &mut ExposedModule,
+) {
     let mut ov = m.iv_style_override.clone().unwrap_or_else(|| picture_override([0, 0, 0, 0]));
     let before = ov.clone();
     let mut reset = false;
@@ -1058,7 +1155,6 @@ fn controller3d_pin_sections(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut 
     section(ui, w, salt, "Frame", |insp| {
         let rs = insp.row(&[110.0, 110.0]);
         insp.colour(rs[0], "bg", "fill", &mut ov.bg, "The frame's fill: lower the alpha for a see-through frame over a game");
-        insp.colour(rs[1], "accent", "highlight", &mut ov.accent, "What's pressed: buttons, a trigger's pull, a stick's tilt, touches, x-ray ghosts");
         let rs = insp.row(&[110.0, 110.0]);
         insp.colour(rs[0], "outline", "outline", &mut ov.outline, "The frame's outline colour");
         let shown = format!("{:.1} px", ov.outline_px);
@@ -1087,12 +1183,6 @@ fn controller3d_pin_sections(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut 
         if insp.number(rs[1], "composite", "fade all", &mut comp, &shown, 5.0..=100.0, 0.25, "Fades the whole picture of the pad as one image, without the see-through look", 100.0) {
             ov.c3d_composite = Some(comp / 100.0);
         }
-        let r = insp.row(&[150.0])[0];
-        let mut xray = ov.c3d_xray.unwrap_or(crate::model::callback::GHOST_VIS_LOW) * 100.0;
-        let shown = format!("{xray:.0}%");
-        if insp.number(r, "xray", "x-ray", &mut xray, &shown, 0.0..=100.0, 0.25, "A pressed input shows through the shell once less than this much of it is in view", crate::model::callback::GHOST_VIS_LOW * 100.0) {
-            ov.c3d_xray = Some(xray / 100.0);
-        }
     });
     // The model and its colours: what the pinned renderer last drew (its effective values).
     if let Some(map) = ui.ctx().data_mut(|d| {
@@ -1100,8 +1190,17 @@ fn controller3d_pin_sections(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut 
     }) {
         ov.c3d_materials = Some(map);
     }
-    let published = ui.ctx().data(|d| d.get_temp::<(String, crate::model::Scheme)>(egui::Id::new(("c3d_pub", uid))));
-    if let Some((model, mut cur)) = published {
+    let published = ui.ctx().data(|d| {
+        d.get_temp::<(String, crate::model::Scheme, serde_json::Map<String, serde_json::Value>)>(
+            egui::Id::new(("c3d_pub", uid)),
+        )
+    });
+    // The module's X-ray colour map, for the X-ray section's fallback swatches.
+    let mod_xray = published
+        .as_ref()
+        .map(|(_, _, m)| m.clone())
+        .unwrap_or_default();
+    if let Some((model, mut cur, _)) = published {
         if let Some(mats) = ov.c3d_materials.as_ref() {
             c3d_apply_materials(&mut cur, mats);
         }
@@ -1115,18 +1214,53 @@ fn controller3d_pin_sections(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut 
             }
         });
         section(ui, w, salt, "Colours", |insp| {
-            for (row_label, groups) in crate::model::material::ROWS {
-                let _ = row_label;
-                let mins: Vec<f32> = groups.iter().map(|_| 110.0).collect();
-                let rs = insp.row(&mins);
-                for (&g, r) in groups.iter().zip(rs) {
-                    let mut col = cur[g as usize];
-                    if insp.colour(r, g.key(), g.label(), &mut col, g.label()) {
-                        ov.c3d_materials.get_or_insert_with(Default::default)
-                            .insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
-                    }
-                }
+            // A preset first, as the module's own editor offers: this pin takes
+            // the map wholesale, its `c3d_materials` replacing the module's per
+            // group. Once any swatch below is touched the pin has colours of its
+            // own, which is the state `original` clears.
+            let presets = c3d_user_presets(&model);
+            let current = match ov.c3d_materials.as_ref() {
+                None => "original".to_string(),
+                Some(m) if m.is_empty() => "original".to_string(),
+                Some(_) => "custom".to_string(),
+            };
+            let mut opts: Vec<(String, &str)> = vec![("original".into(), "original"), ("gray".into(), "gray")];
+            opts.extend(presets.iter().map(|(name, _)| (format!("user:{name}"), name.as_str())));
+            if current == "custom" {
+                opts.push(("custom".into(), "custom"));
             }
+            let r = insp.row(&[150.0])[0];
+            if let Some(pick) = insp.combo(r, "preset", "preset", &current, &opts,
+                "Colour presets for this pin: the model's colours as it launched, a plain grey,\n\
+                 or one you saved (the module's Save… puts it in the user models folder).")
+            {
+                ov.c3d_materials = match pick.as_str() {
+                    "original" => None,
+                    "gray" => Some(c3d_gray_preset()),
+                    other => other
+                        .strip_prefix("user:")
+                        .and_then(|name| presets.iter().find(|(n, _)| n == name))
+                        .and_then(|p| std::fs::read_to_string(&p.1).ok())
+                        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                        .and_then(|v| v.as_object().cloned()),
+                };
+            }
+            // The highlight is the style's accent, and its alpha caps how far
+            // the highlight bleeds onto a part's own colour (see the module's
+            // `highlight_color`).
+            let r = insp.row(&[150.0])[0];
+            insp.colour(r, "accent", "highlight", &mut ov.accent,
+                "What's pressed: buttons, a trigger's pull, a stick's tilt, touches, x-ray ghosts.\n\
+                 Its alpha caps how far the highlight bleeds over a part's own colour.");
+            insp.colour_pills(
+                crate::model::material::ROWS.iter().flat_map(|(_, gs)| gs.iter().copied()).collect::<Vec<_>>().as_slice(),
+                ("c3d_mat_pill", salt),
+                |g, col| {
+                    ov.c3d_materials.get_or_insert_with(Default::default)
+                        .insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
+                },
+                |g| cur[g as usize],
+            );
             let rs = insp.row(&[80.0, 80.0, 80.0]);
             if insp.button(rs[0], "Reset", "Drop this pin's colours and follow the module's again") {
                 ov.c3d_materials = None;
@@ -1137,8 +1271,103 @@ fn controller3d_pin_sections(ui: &mut egui::Ui, w: Col, salt: egui::Id, m: &mut 
             if insp.button(rs[2], "Load…", "Load colours from a .fxcol file into this pin") {
                 controller3d_scheme_load_async(insp.ui.ctx(), "c3d_pin_matload", uid);
             }
+            // This pin's X-ray ghost colours live in their own section below,
+            // with the rest of the x-ray settings.
         });
     }
+    // ── X-ray ─────────────────────────────────────────────────────────────
+    // Everything about the see-through ghost in one place, as the module's own
+    // sections lay it out: the threshold, the style, the opacity range, the
+    // per-group colours (the module's pill grid — an icon or a word, then the
+    // swatch), and the switch that puts those colours on the visible side too.
+    // `mod_xray` is what the module has, from its last frame: the pin follows it
+    // field by field where the pin sets nothing.
+    section(ui, w, salt, "X-ray", |insp| {
+        let rs = insp.row(&[150.0, 150.0]);
+        let mut xray = ov.c3d_xray.unwrap_or(crate::model::callback::GHOST_VIS_LOW) * 100.0;
+        let shown = format!("{xray:.0}%");
+        if insp.number(rs[0], "xray", "x-ray", &mut xray, &shown, 0.0..=100.0, 0.25, "A pressed input shows through the shell once less than this much of it is in view", crate::model::callback::GHOST_VIS_LOW * 100.0) {
+            ov.c3d_xray = Some(xray / 100.0);
+        }
+        // Ghost style as a param index; `None` follows the module.
+        let cur = ov.c3d_xray_style;
+        let opts: Vec<(Option<f32>, &str)> = std::iter::once((None, "module's"))
+            .chain(crate::model::XrayStyle::ALL.iter().map(|s| (Some(s.param() as f32), s.label())))
+            .collect();
+        if let Some(v) = insp.combo(rs[1], "xray_style", "x-ray style", &cur, &opts,
+            "How a see-through input is drawn: filled, outlined, or with a\n\
+             marching stripe / a glowing edge marking its class") {
+            ov.c3d_xray_style = v;
+        }
+        // The ghost's opacity floor and ceiling for this pin: one rail, its ends
+        // marked in text.
+        let def = crate::model::XrayOpacity::default();
+        let op = ov.c3d_xray_opacity.unwrap_or([def.min, def.max]);
+        let (mut lo, mut hi) = (op[0], op[1]);
+        let r = insp.row(&[250.0])[0];
+        if insp.range(r, "xray highlight", &mut lo, &mut hi, (def.min, def.max),
+            "A ghost's opacity at no activity … at full activity. Raise the floor\n\
+             to see a light trigger pull; double-click the rail for the defaults.")
+        {
+            ov.c3d_xray_opacity = Some([lo, hi]);
+        }
+        // A group's x-ray colour, on the visible side as well as through the shell.
+        let mut vis = ov.c3d_xray_colors_visible.unwrap_or(false);
+        let r = insp.row(&[150.0, 100.0])[0];
+        if insp.toggle(r, "xray_vis", "as highlights", &mut vis,
+            "While on, a group's X-ray colour highlights that group when it is\n\
+             visible too, in place of the general highlight. A group with no\n\
+             colour of its own highlights in the accent turned by its class.")
+        {
+            ov.c3d_xray_colors_visible = Some(vis);
+        }
+        // The trigger pull's exponent, and "show the pads calibrated" — the
+        // module's two input-reading settings, per pin.
+        let rs = insp.row(&[150.0, 120.0]);
+        let mut tg = ov.c3d_trigger_gamma.unwrap_or(crate::canvas::viewer::C3D_DEFAULT_TRIGGER_GAMMA);
+        if insp.curve(rs[0], "trig", &mut tg, crate::canvas::viewer::C3D_DEFAULT_TRIGGER_GAMMA,
+            "The trigger's highlight over its pull, `pull ^ exponent`. Bowing the\n\
+             curve up lifts SMALL pulls; straight = linear. Ctrl-click to type the\n\
+             number; double-click for the default.")
+        {
+            ov.c3d_trigger_gamma = Some(tg);
+        }
+        let mut cal = ov.c3d_calibrated.unwrap_or(false);
+        if insp.toggle(rs[1], "calibrated", "calibrated", &mut cal,
+            "Show the pads as your patch receives them: sticks centred, radially\n\
+             scaled and deadzoned, triggers within their calibrated travel.")
+        {
+            ov.c3d_calibrated = Some(cal);
+        }
+        // The colours, per group that is an input, in the module's pill shape:
+        // a pad's own icon where it has one, a word where it doesn't. A group
+        // with no entry follows the module's, and with nothing set anywhere it
+        // falls back to the accent turned by the input's class.
+        insp.note("X-ray colours (a group with no colour follows the module's, and with\n\
+                   nothing set anywhere the highlight turned by the input's class)");
+        // Seeds = the fallback the shader will use, read off this pin's own
+        // highlight, so the swatches show what a group will actually draw.
+        let seeds = crate::model::material::xray_color_defaults([
+            ov.accent[0] as f32 / 255.0,
+            ov.accent[1] as f32 / 255.0,
+            ov.accent[2] as f32 / 255.0,
+        ]);
+        let own = ov.c3d_xray_colors.clone().unwrap_or_default();
+        insp.colour_pills(
+            crate::model::material::MaterialGroup::INPUT_GROUPS,
+            ("xray_pill", salt),
+            |g, col| {
+                ov.c3d_xray_colors
+                    .get_or_insert_with(Default::default)
+                    .insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
+            },
+            |g| read_xray(&own, g, read_xray(&mod_xray, g, seeds[g as usize])),
+        );
+        let rs = insp.row(&[80.0])[0];
+        if insp.button(rs, "Reset", "Drop this pin's X-ray colours and follow the module's again") {
+            ov.c3d_xray_colors = None;
+        }
+    });
     section(ui, w, salt, "Defaults", |insp| {
         reset = reset_row(insp, "The default style and the module's own display settings");
     });

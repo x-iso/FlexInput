@@ -3,6 +3,111 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.4] - 2026-12-01
+
+### Added
+
+- **The 3D viewer's x-ray ghosts get an outline, so occluded inputs stay apart.** A
+  pressed input hidden behind the shell already showed through it, but as a filled
+  silhouette with no depth ordering of its own, which collapsed exactly where seeing
+  through matters most: press A and B together from the front and their ghosts are one
+  blob, and a trigger's ghost beside a bumper's is the bumper's colour, because the
+  highlight blends every active part toward one accent. The `x-ray style` pill picks the
+  picture: `outline` keeps each ghost's own contour with a dim interior, so overlapping
+  inputs stay separate shapes, and `outline + hatch` (the default) adds a marching
+  screen-space stripe. Both code the input's **class** into the ghost's hue — the
+  highlight's colour rotated, a trigger against a bumper at opposite hues, the four face
+  buttons 90° apart — and the stripe's spacing and drift speed go by class as well, which
+  is what carries the separation when a part is fully hidden and the silhouette is all
+  there is. `fill` restores the old picture for a patch that wants it. The contour is the
+  rim term the highlight already had: an expanded-hull outline is not available on this
+  geometry (the OBJ winding isn't guaranteed, which is why the pipelines cull nothing),
+  and neither is an adjacency contour (the meshes are a non-indexed soup). A grey
+  highlight has no hue to rotate, and there only the shape and the stripe separate classes.
+- **Three more x-ray styles, for when a contour is too thin.** A ghost drawn as a
+  hairline is hard to read at a small node size, so the fill variants keep the body and
+  add the cue on top: `fill + hatch` stripes a solid ghost, `fill + contour` gives it a
+  sharpened glowing edge (a bright tight line on the silhouette over a broad shoulder
+  behind it, additive and scaled well past the fill's own emissive lift, so it reads on
+  a filled body), and `fill + contour + hatch` does both. The style numbers in a saved
+  patch keep 0/1/2 as they shipped, so an old patch still opens to the picture it was
+  saved with.
+- **A floor and a ceiling on a ghost's opacity, so a light trigger pull is visible.** With
+  the ghost's alpha tied to the part's activity, a trigger pulled a tenth drew a tenth of
+  the alpha — nothing at a node's usual size. A `min … max` range slider (the same rail
+  as the audio-haptics amplitude and the rumble range, under a plain `xray highlight`
+  label, its two values in the hover text) sets the
+  ghost's opacity at no activity and at full activity; the default 25%…60% means the
+  lightest press shows and a full pull still reads harder. A release fades the ghost out
+  to invisible, so a floor never leaves a part snapping to `min` and then cutting.
+  Double-click the rail for the defaults.
+- **The x-ray colours are per-group, and can drive the highlight too.** An
+  `X-ray colours` section repeats the model-colours pill grid — a pad's icon where it has
+  one, a word where it doesn't — for the ghost palette, seeded with the class hues so the
+  separation is visible before you touch anything and retunable from there. Only the
+  groups that are inputs are offered: a colour for the shell, the LED strip or the mic
+  could never do anything. A group left unset falls back to the highlight's colour turned
+  by its class, as before. `as highlights` takes those colours onto the **visible** side
+  as well: a pressed group lights in the very colour its ghost wears, in place of the
+  general highlight. Reset clears a pin's or the module's colours and follows the
+  fallback again.
+- **The highlight's own colour is a module setting, and its alpha means something.** The
+  general highlight was only reachable on a pinned widget's inspector, filed under Frame.
+  It is under Colours on a pin now, beside the model colours it competes with, and the
+  module's Colours section gets a `highlight` swatch of its own. Its alpha is no longer
+  thrown away: it caps how far the highlight bleeds onto a part's own colour, on the
+  pressed parts, the touch dots and the ghosts alike, so a half-transparent accent reads as
+  a hint of colour rather than a painted-over part. The device's own lightbar is exempt —
+  that is the relay's colour, not a highlight the accent owns.
+- **A pinned 3D viewer's Colours section gets the preset dropdown** the module's has:
+  `original`, `gray`, and any `.fxcol` saved in the user models folder, applied per pin.
+- **A hidden input's ghost shows through a NEARER input you're also pressing.**
+  0.18.3 re-drew every highlighted visible part after the ghosts (a `restore` pass) so a
+  ghost never covered a nearer highlighted input. From a back-ish angle that read as an
+  active stick swallowing an active face button behind it — the one case where two
+  pressed inputs have to share the screen. The pass is gone: the front input keeps its
+  highlight and the hidden one's ghost blends over it, so both read. The shell keeps
+  occluding, because it is not active and ghosting through inert plastic is the effect's
+  point.
+- **A finger's dot on a pad turned to the back is visible.** The dot (the mark saying
+  where your finger is on a Steam Controller's trackpads, a DualSense's touchpad) is a
+  small sphere, and the outline styles keep a fragment only where its normal turns
+  edge-on: seen from behind, its front-facing fragments have `rim ≈ 0` and its ghost
+  collapsed to the outline's dim floor, so the dot vanished at exactly the moment its
+  pad faced away. The dot's own ghost now ignores the style and paints solid, while the
+  pad's ghost keeps the style and its shape.
+- **The viewer can show the pads as your patch receives them.** `calibrated` runs the
+  raw device pins through each pad's own calibration — stick centring, radial scale,
+  deadzone, trigger ranges, the same `PadCalibration` the engine, gamepad navigation and
+  the phase tuner read — so the model lights up for the input the game actually gets.
+  Off, the viewer reads raw and applies only its own radial deadzone, which is what it
+  did before: a pad with an off-centre stick, or a trigger with a short travel, lit up
+  for input that never reaches the patch.
+- **A trigger's highlight follows an exponent of its pull.** `trigger_gamma`
+  (`pull ^ exponent`, default 0.5, one curve box — drag to bend, Ctrl-click to type):
+  a tenth of a lever's travel reads as about a third of the glow, because the first
+  part of a pull is where it matters and on the linear scale it was nearly invisible.
+  The curve drives the visible glow, the x-ray ghost's opacity and the release alike;
+  the lever's own animation keeps the raw pull.
+
+### Changed
+
+- **A pinned 3D viewer's x-ray settings have their own Inspector section.** The
+  threshold, style, opacity range, `as highlights`, the trigger exponent, `calibrated`
+  and the per-group colours moved out of Frame / Display / Colours into **X-ray** — the
+  same settings, one place. The highlight swatch moved out of Frame into Colours: it
+  colours what's pressed, not the frame.
+- **The x-ray opacity row is a plain label and a rail.** The pill wore an accent chip
+  and wrote both values beside the handles, which cost a band of width to say what the
+  rail already shows and crowded the row. The word `xray highlight` sits at the left,
+  the rail fills the rest of the band, and the two percentages are in the hover text —
+  on the module and on a pin alike.
+- **A pinned viewer's colour rows say which colour is which.** The Inspector's colour
+  fields — the model's per-group colours and the x-ray palette — drew a bare row of
+  swatches, and the section's caption was too far away to name them. They draw the
+  module's pills now: a pad's icon where it has one, a word where it doesn't, each
+  beside its swatch, dropping the word only when the column gets too thin for one.
+
 ## [0.18.3] - 2026-11-29
 
 ### Added

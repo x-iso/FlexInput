@@ -546,14 +546,19 @@ pub(crate) fn render_pinned_element_impl(
             // `c3d_materials` on top, so two pins of the same node never fight
             // over this key.
             let cur_rgb = controller3d_scheme_rgb(inner_snarl, inner_id, &resolved);
+            // The node's X-ray colour map too, so a pin's editor can show the
+            // colour a group falls back to (the module's, and with nothing set
+            // anywhere the highlight turned by the input's class).
+            let xray_map = c3d_xray_colors_map(inner_snarl, inner_id);
             ui.ctx().data_mut(|d| {
                 d.insert_temp(
                     egui::Id::new(("c3d_pub", inner_id.0)),
-                    (resolved.clone(), cur_rgb),
+                    (resolved.clone(), cur_rgb, xray_map),
                 )
             });
 
-            let (bg, outline, outline_w, accent) = controller3d_style(iv_style_override.as_ref());
+            let (bg, outline, outline_w, accent) =
+                controller3d_style(iv_style_override.as_ref(), c3d_body_accent(inner_snarl, inner_id));
             let (scheme, mut alpha, mut cam_pitch) =
                 controller3d_scheme_with(inner_snarl, inner_id, &resolved, pin_mats.as_ref());
             let mut tailoff = inner_snarl
@@ -578,11 +583,27 @@ pub(crate) fn render_pinned_element_impl(
                     composite = c.clamp(0.0, 1.0);
                 }
             }
+            // The trigger exponent and the calibrated-inputs switch, each falling
+            // back to the module's param when the pin sets nothing.
+            let ov_trigger_gamma = iv_style_override
+                .as_ref()
+                .and_then(|o| o.c3d_trigger_gamma)
+                .unwrap_or_else(|| c3d_trigger_gamma(inner_snarl, inner_id));
+            let ov_calibrated = iv_style_override
+                .as_ref()
+                .and_then(|o| o.c3d_calibrated)
+                .unwrap_or_else(|| c3d_calibrated(inner_snarl, inner_id));
             let ctx = ui.ctx().clone();
+            // The pin's accent alpha is its highlight's opacity cap; the colour
+            // alone (0..1 RGB) goes to `controller3d_live`.
+            let accent_rgb = [accent[0] as f32 / 255.0, accent[1] as f32 / 255.0, accent[2] as f32 / 255.0];
             let mut live = controller3d_live(
-                live_signals, &devs, &ctx, inner_id.0, tailoff, accent, deadzone,
+                live_signals, &devs, &ctx, inner_id.0, tailoff, accent_rgb, deadzone,
                 c3d_capacitive_glow(inner_snarl, inner_id),
+                ov_trigger_gamma,
+                ov_calibrated, &pad_cals_now(&ctx),
             );
+            live.highlight_alpha = accent[3] as f32 / 255.0;
             // Pinned copies live in a different host from the canvas node, so
             // the inner id alone can collide with it; the high bit keeps the two
             // namespaces apart.
@@ -594,6 +615,31 @@ pub(crate) fn render_pinned_element_impl(
             // This pin's own X-ray setting, else the module's.
             live.xray_visible = iv_style_override.as_ref().and_then(|o| o.c3d_xray)
                 .or_else(|| c3d_xray_visible(inner_snarl, inner_id));
+            live.xray_style = iv_style_override.as_ref()
+                .and_then(|o| o.c3d_xray_style)
+                .and_then(|v| crate::model::XrayStyle::ALL.into_iter().find(|s| s.param() == v as f64))
+                .unwrap_or_else(|| c3d_xray_style(inner_snarl, inner_id));
+            // Per-group X-ray colours: this pin's map OVER the module's, group by
+            // group (the same shape as `c3d_materials`), so a pin that tints one
+            // button keeps the module's colours for the rest. Then the "use them
+            // on the visible side too" switch and the opacity range.
+            live.xray_colors = {
+                let mut map = c3d_xray_colors_map(inner_snarl, inner_id);
+                if let Some(o) = iv_style_override.as_ref().and_then(|o| o.c3d_xray_colors.as_ref()) {
+                    for (k, v) in o {
+                        map.insert(k.clone(), v.clone());
+                    }
+                }
+                crate::model::material::xray_colors_from_map(&map)
+            };
+            live.xray_colors_on_visible = iv_style_override.as_ref()
+                .and_then(|o| o.c3d_xray_colors_visible)
+                .unwrap_or_else(|| c3d_xray_colors_visible(inner_snarl, inner_id));
+            live.xray_opacity = match iv_style_override.as_ref().and_then(|o| o.c3d_xray_opacity) {
+                Some([lo, hi]) => crate::model::XrayOpacity { min: lo, max: hi },
+                None => c3d_xray_opacity(inner_snarl, inner_id),
+            };
+            live.fx_time = c3d_fx_time(&ctx);
             render_controller3d_core(
                 ui, instance, rect, &resolved, orientation, bg, outline,
                 outline_w, scheme, alpha, cam_pitch, live, composite,

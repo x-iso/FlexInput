@@ -729,6 +729,86 @@ pub struct ModuleDescriptor {
     briefly the way the pad is moved, from the device's accelerometer turned into
     world axes with the drawn orientation (high-passed to drop gravity, then a
     leaky double integral). Off without a wired orientation
+  - `xray_style: f64` - How the see-through input is drawn: `0` `fill`, `1`
+    `outline`, `2` `outline + hatch` (default), `3` `fill + hatch`, `4`
+    `fill + contour`, `5` `fill + contour + hatch`. An input's ghost is drawn only
+    where the shell covers it, with no depth ordering among ghosts, so a filled ghost
+    is one flat silhouette and two occluded inputs that overlap on screen merge into a
+    single shape. `outline` keeps each one's silhouette; `outline + hatch` adds a
+    marching stripe. The fill variants keep the solid body and add a cue on top: the
+    stripe, and/or a sharpened additive glowing edge that hugs the silhouette from
+    inside (so the shape stays what the opaque pass drew). 0/1/2 are the values as
+    they shipped in 0.18.3 and are never renumbered; unset reads as `2`, and `0`
+    restores the pre-effect picture
+  - `xray_visible: f64` - X-ray threshold (0..1, default 0.5, 0 = never): a pressed
+    input shows through the shell once less than this share of its camera-facing
+    surface is in view. Measured per part against a depth prepass of the model, with
+    hysteresis and a debounce so a part at the edge of occlusion doesn't strobe.
+    Raise it for inputs that only peek past the shell (a pad's back buttons)
+  - `xray_opacity_min` / `xray_opacity_max: f32` - A ghost's opacity floor and
+    ceiling (0..1 each, default 0.25 / 0.60): its alpha is `(min + (max - min) *
+    activity) * fade`, so the lightest press shows (a floor tied to activity alone
+    made a trigger pulled a tenth draw a tenth of the alpha, which is nothing at a
+    node's usual size) and a full pull reads harder. `fade` runs 1 → 0 over the last
+    sliver of a release, so the ghost fades out to invisible like the visible
+    highlight's own tail-off rather than stepping to the floor and cutting
+  - `xray_colors: Object<String, [r, g, b]>` - The ghost's colour per material group
+    (the keys are the `materials` groups' keys, `trigger`, `bumper`, `face_a`, ...).
+    Only the groups that ARE inputs are offered in the editors — the shells, the LED
+    strip and the mic never light as a press, so a colour for them could do nothing.
+    A group with no entry falls back to the highlight's colour rotated by that group's
+    input class, which is the 0.18.3 behaviour and is what separates a trigger from a
+    bumper out of the box
+  - `xray_colors_visible: bool` - Use the X-ray colours on the **visible** side too
+    (default off). A pressed group highlights in the colour its ghost wears — the
+    colour set for it, or the highlight turned by its class — in place of the plain
+    general highlight, so `as highlights` shows exactly what the editor shows
+  - `highlight_color: [r, g, b, a]` - The general highlight: the colour every pressed
+    part converges on and what the X-ray ghosts are rotated from (default
+    `[255, 196, 90, 255]`). Its alpha is not decoration: it caps how far the highlight
+    bleeds onto a part's own colour, on the pressed parts, the touch dots and the
+    ghosts alike. The device's own lightbar (the LED relay) is exempt
+  - `trigger_gamma: f32` - The trigger's highlight over its pull, `pull ^ gamma`
+    (0.2..3.0, default 0.5). Below 1 lifts small pulls — a tenth of the travel reads
+    as about a third of the glow — which is where a lever first matters and what the
+    linear scale made nearly invisible; 1.0 is the linear picture, above 1 softens the
+    low end. Applied to the pull before the fade, so the visible glow, the X-ray
+    ghost's opacity and the release all follow the same curve. The lever's own
+    animation keeps reading the raw pull. Set with the curve box (drag to bend,
+    Ctrl-click to type, double-click for the default)
+  - `calibrated: bool` - Show the pads as your patch receives them (default off).
+    Each pad's calibration — its `device.source` node's centring, radial scale,
+    deadzone and trigger ranges, through the same `PadCalibration` the engine,
+    gamepad navigation and the phase tuner use — is applied to the raw pins the
+    viewer reads. Off, the viewer reads raw and applies only its own radial
+    deadzone: a pad whose stick sits off-centre, or whose trigger travels a short
+    range, then lights up for input the game is not getting.
+
+  The ghost is class-coded by hue as well as by shape: with no `xray_colors` set its
+  colour is the highlight rotated by the input's class — a trigger against a bumper at
+  opposite hues (180°), the four face buttons 90° apart — so a trigger's ghost reads
+  apart from a bumper's, and overlapping face buttons stay separate outlines. The
+  hatch's stripe spacing and drift speed are per class too, which is what carries
+  the separation when a part is fully hidden and the silhouette is all there is.
+  A grey highlight has no hue to rotate, and there only the shape and the stripe
+  separate classes; setting `xray_colors` per group gives the separation back.
+
+  Two occlusion rules, both added after 0.18.3:
+
+  - **Ghosts draw over nearer ACTIVE inputs.** 0.18.3 re-drew every highlighted
+    visible part after the ghosts (a "restore" pass) so a ghost could never cover a
+    nearer highlighted input. That read as an active stick swallowing an active face
+    button behind it. Two inputs you are pressing are worth more screen than that
+    z-order rule, so the pass is gone: the front one keeps its highlight and the
+    hidden one's ghost blends over it, and both read. The SHELL still occludes — it
+    is not active, and ghosting through inert plastic is the effect's point.
+  - **A finger's dot ghosts FILLED, whatever the style.** A dot is a small sphere:
+    seen from the back its front-facing fragments have `rim ≈ 0`, and the outline
+    styles keep a fragment only where its normal turns edge-on, so the dot's ghost
+    collapsed to the outline's dim floor — the one mark saying WHERE the finger is
+    vanished exactly when its pad faced away (a Steam Controller's two pads, a
+    DualSense touchpad). The dot's own ghost ignores the style and paints solid;
+    its pad's ghost keeps the style and shows the shape.
 
 ---
 

@@ -1002,7 +1002,7 @@ fn draw_model(
     // The renderer's camera sits straight behind the pad; turn the pad by how far round the
     // orbit is from there, so the model and the sphere drawn over it agree.
     let q = glam::Quat::from_rotation_z(-(c.yaw - CAM_BEHIND)) * pose;
-    let (_, outline, outline_w, _) = controller3d_style(None);
+    let (_, outline, outline_w, _) = controller3d_style(None, C3D_DEFAULT_ACCENT);
     let bg = egui::Color32::TRANSPARENT;
     let rgb = crate::model::default_scheme(model);
     let mut scheme = [[0.0f32; 4]; crate::model::N_GROUPS];

@@ -32,12 +32,22 @@ pub struct Uniforms {
     pub cam_pos: [f32; 4],
     /// Model bounding sphere: `xyz` = centre, `w` = radius (depth fade range).
     pub center_radius: [f32; 4],
+    /// Ghost styling, read by the fragment shader; all zero on a normal draw.
+    /// `x` = outline strength (0 = solid fill, 1 = rim-only), `y` = hatch
+    /// strength, `z` = hatch drift phase (radians), `w` = hatch frequency
+    /// (pixels per dash cycle — per input class, so overlapping ghosts differ).
+    pub fx: [f32; 4],
+    /// Ghost contour, read by the fragment shader; all zero on a normal draw.
+    /// `x` = pronounced-contour strength: a sharpened emissive ring on the
+    /// silhouette of a FILLED ghost, so the fill variants stay legible without
+    /// becoming the hollow `outline` style.
+    pub fx2: [f32; 4],
 }
 
 impl Uniforms {
-    /// Total size in bytes (208 = 16 * 13), matching the WGSL struct's
+    /// Total size in bytes (240 = 16 * 15), matching the WGSL struct's
     /// 16-byte-aligned layout.
-    pub const SIZE: usize = 208;
+    pub const SIZE: usize = 240;
 
     /// Create default uniforms (identity matrices, white base color, no glow).
     pub fn default_uniform() -> Self {
@@ -55,6 +65,8 @@ impl Uniforms {
             _pad0: [0.0; 2],
             cam_pos: [0.0, 0.0, 1.0, 1.0], // w = widget composite alpha
             center_radius: [0.0, 0.0, 0.0, 1.0],
+            fx: [0.0; 4],
+            fx2: [0.0; 4],
         }
     }
 
@@ -70,15 +82,16 @@ impl Uniforms {
 /// sharing one shader + layout). Created once per device, then reused.
 pub struct ControllerPipeline {
     /// Normal opaque pass: depth test Less + depth writes on.
-    pub(crate) pipeline: RenderPipeline,
+    ///
+    /// `pub` (where its siblings are `pub(crate)`) so the ghost-styling tests in
+    /// `tests/ghost_render.rs` can draw with it: all five pipelines share one
+    /// shader, and they differ ONLY in depth state, so the fragment stage's
+    /// `fx` behaviour is verified through this one.
+    pub pipeline: RenderPipeline,
     /// X-ray pass for active-but-occluded inputs: depth test **Greater** (draw
     /// only where something already covers the part) + no depth writes — the
     /// classic "show through walls" trick.
     pub(crate) xray: RenderPipeline,
-    /// Post-ghost re-draw of highlighted VISIBLE parts (LessEqual + bias, no
-    /// depth write): reclaims their pixels from ghosts so x-ray never covers a
-    /// nearer highlighted input.
-    pub(crate) restore: RenderPipeline,
     /// Translucent-material pass (LessEqual, no depth write, premult blend):
     /// parts whose scheme alpha < 1, drawn far → near after the opaque set.
     pub(crate) translucent: RenderPipeline,
@@ -200,16 +213,6 @@ impl ControllerPipeline {
 
         let pipeline = build("controller_pipeline", true, CompareFunction::Less, 0);
         let xray = build("controller_pipeline_xray", false, CompareFunction::Greater, 0);
-        // Re-draws a highlighted part's VISIBLE surface after the ghost pass,
-        // so a ghost never overpaints a nearer highlighted input (z-order
-        // among highlighted objects). LessEqual + a small negative bias makes
-        // the part's own fragments reliably reclaim their pixels.
-        let restore = build(
-            "controller_pipeline_restore",
-            false,
-            CompareFunction::LessEqual,
-            -2,
-        );
         // Translucent-material pass: depth-tested against the opaque parts but
         // never writing (parts are pre-sorted far → near by the caller).
         let translucent = build(
@@ -263,7 +266,6 @@ impl ControllerPipeline {
         Self {
             pipeline,
             xray,
-            restore,
             translucent,
             vis_prepass,
             bind_group_layout,

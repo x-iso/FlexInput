@@ -20,6 +20,6 @@ pub use callback::{
     available_models, connected_pad_pin_names, default_model, is_steam_controller, load_model_cached, model_for_device,
     model_for_devices, models_base_dir, note_device_models, paint_controller_model,
     set_target_format, set_user_models_dir,
-    ControllerLive, LoadedModel,
+    ControllerLive, LoadedModel, XrayColours, XrayOpacity, XrayStyle,
 };
 pub use material::{default_scheme, MaterialGroup, Scheme, MIC_COLOR, N_GROUPS};

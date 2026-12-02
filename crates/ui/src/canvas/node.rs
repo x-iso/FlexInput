@@ -390,6 +390,34 @@ pub struct IvStyleOverride {
     /// `xray_visible` param.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub c3d_xray: Option<f32>,
+    /// 3D controller viewer only — this pin's X-ray ghost style, a stable index
+    /// into [`crate::model::XrayStyle::ALL`] (see that type). `None` = use the
+    /// module's `xray_style` param.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c3d_xray_style: Option<f32>,
+    /// 3D controller viewer only — this pin's X-ray ghost colours, keyed like
+    /// the node's `materials` param (`"trigger"` → `[r, g, b]`). Groups missing
+    /// from the map fall back to the module's setting. `None` = follow the
+    /// module entirely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c3d_xray_colors: Option<serde_json::Map<String, serde_json::Value>>,
+    /// 3D controller viewer only — use the X-ray colours as the highlight
+    /// colours on the visible side too. `None` = the module's
+    /// `xray_colors_visible`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c3d_xray_colors_visible: Option<bool>,
+    /// 3D controller viewer only — this pin's X-ray ghost opacity floor and
+    /// ceiling (0..1 each). `None` = the module's `xray_opacity_min`/`_max`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c3d_xray_opacity: Option<[f32; 2]>,
+    /// 3D controller viewer only — this pin's trigger-pull exponent
+    /// (`pull ^ gamma`). `None` = the module's `trigger_gamma`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c3d_trigger_gamma: Option<f32>,
+    /// 3D controller viewer only — show this pin's pads calibrated (through
+    /// each pad's `PadCalibration`). `None` = the module's `calibrated`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c3d_calibrated: Option<bool>,
     /// 3D controller viewer only — this pin's model colour overrides, keyed
     /// like the node's `materials` param (`"body"` → `[r, g, b]`). Groups
     /// missing from the map fall back to the module's shared scheme;

@@ -1898,6 +1898,13 @@ impl eframe::App for FlexInputApp {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("fxi_current_gp_skin"), skin));
         }
 
+        // Publish each pad's calibration (the SAME Arc the engine-side consumers
+        // share) so what reads raw device pins — the 3D viewer's "calibrated
+        // inputs" option — answers the pads as its patch does. The Arc, not a
+        // copy: a `HashMap` in egui's temp data would clone every device's
+        // calibration into every frame's read.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("fxi_pad_cals"), Arc::clone(&self.shared_pad_cals)));
+
         // Keep HidHide masking in sync with the live patch + device set. Cheap and
         // debounced (only acts when the remapped-physical set actually changes).
         // Eye-button clicks are folded in first, so a click applies this frame;
