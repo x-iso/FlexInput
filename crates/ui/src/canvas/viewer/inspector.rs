@@ -168,8 +168,7 @@ impl<'u> Insp<'u> {
                 .id_salt((self.salt, label)),
         );
         let before = *exp;
-        crate::canvas::header_controls::curve_box(&mut child, exp, def);
-        child.response().on_hover_text(hover);
+        crate::canvas::header_controls::curve_box(&mut child, exp, def, hover);
         (*exp - before).abs() > 1e-6
     }
 
@@ -1326,9 +1325,7 @@ fn controller3d_pin_sections(
         let rs = insp.row(&[150.0, 120.0]);
         let mut tg = ov.c3d_trigger_gamma.unwrap_or(crate::canvas::viewer::C3D_DEFAULT_TRIGGER_GAMMA);
         if insp.curve(rs[0], "trig", &mut tg, crate::canvas::viewer::C3D_DEFAULT_TRIGGER_GAMMA,
-            "The trigger's highlight over its pull, `pull ^ exponent`. Bowing the\n\
-             curve up lifts SMALL pulls; straight = linear. Ctrl-click to type the\n\
-             number; double-click for the default.")
+            crate::canvas::viewer::C3D_TRIGGER_CURVE_TIP)
         {
             ov.c3d_trigger_gamma = Some(tg);
         }

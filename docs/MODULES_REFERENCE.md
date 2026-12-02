@@ -753,7 +753,10 @@ pub struct ModuleDescriptor {
     sliver of a release, so the ghost fades out to invisible like the visible
     highlight's own tail-off rather than stepping to the floor and cutting
   - `xray_colors: Object<String, [r, g, b]>` - The ghost's colour per material group
-    (the keys are the `materials` groups' keys, `trigger`, `bumper`, `face_a`, ...).
+    (the keys are the `materials` groups' keys, `trigger`, `bumper`, `back_side`,
+    `face_a`, ...). Paddles and a Joy-Con's rail SL/SR form their own group,
+    `back_side`, so the rear buttons can be coloured apart from the shoulder
+    buttons; they seed at the bumpers' colour, the picture before the split.
     Only the groups that ARE inputs are offered in the editors — the shells, the LED
     strip and the mic never light as a press, so a colour for them could do nothing.
     A group with no entry falls back to the highlight's colour rotated by that group's
@@ -795,20 +798,29 @@ pub struct ModuleDescriptor {
 
   Two occlusion rules, both added after 0.18.3:
 
-  - **Ghosts draw over nearer ACTIVE inputs.** 0.18.3 re-drew every highlighted
-    visible part after the ghosts (a "restore" pass) so a ghost could never cover a
-    nearer highlighted input. That read as an active stick swallowing an active face
-    button behind it. Two inputs you are pressing are worth more screen than that
-    z-order rule, so the pass is gone: the front one keeps its highlight and the
-    hidden one's ghost blends over it, and both read. The SHELL still occludes — it
-    is not active, and ghosting through inert plastic is the effect's point.
-  - **A finger's dot ghosts FILLED, whatever the style.** A dot is a small sphere:
-    seen from the back its front-facing fragments have `rim ≈ 0`, and the outline
-    styles keep a fragment only where its normal turns edge-on, so the dot's ghost
-    collapsed to the outline's dim floor — the one mark saying WHERE the finger is
-    vanished exactly when its pad faced away (a Steam Controller's two pads, a
-    DualSense touchpad). The dot's own ghost ignores the style and paints solid;
-    its pad's ghost keeps the style and shows the shape.
+  - **A ghost may cross a nearer ACTIVE input, but only as far as the x-ray
+    threshold allows.** 0.18.3 re-drew every highlighted visible part after the
+    ghosts (a "restore" pass) so a ghost could never cover a nearer highlighted
+    input. That read as an active stick swallowing an active face button behind
+    it, so the pass went. It came back **scoped**: a part that is active AND
+    measured in view (at or above the threshold) is restored, reclaiming its own
+    pixels. So a ghost crosses an active occluder only when that occluder is
+    itself obscured past the threshold — the case where two pressed inputs have
+    to share the screen and both read — and an occluder you can see keeps a clean
+    highlight. The SHELL is never restored: it is not active, and ghosting
+    through inert plastic is the effect's point.
+  - **A finger's dot is visible from the back, and ghosts FILLED.** A dot is not
+    a solid: it is a flat disc (17 vertices, one baked normal, no thickness). The
+    visibility test culls samples whose normal faces away from the camera, so a
+    dot seen from behind the pad has NO facing sample at all — the fraction comes
+    back "unmeasurable", the latch holds "visible", and the dot never entered the
+    ghost pass, which is why it vanished at exactly the moment its pad faced away
+    and showed through only at a grazing angle. Flat one-sided markers (the dots
+    and the Steam Controller's grip-sense patches) are measured **two-sided**:
+    every in-frame sample counts from both faces and the depth test alone decides,
+    so the dot reads hidden and ghosts. Its ghost also ignores the style and paints
+    solid — a flat disc has no silhouette for an outline to keep. Its pad's ghost
+    keeps the style and shows the shape.
 
 ---
 

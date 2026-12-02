@@ -328,6 +328,15 @@ pub(crate) fn c3d_xray_opacity(snarl: &Snarl<NodeData>, node_id: NodeId) -> crat
     }
 }
 
+/// The trigger curve's hover text, shared by the module's row and a pin's
+/// Inspector row (the box is generic and takes its tooltip from the caller).
+pub(crate) const C3D_TRIGGER_CURVE_TIP: &str = "How brightly a trigger's pressed part lights over its pull, `pull ^ exponent`.\n\
+     Bowing the curve up lifts SMALL pulls: a tenth of the travel reads as about\n\
+     a third of the glow, which is where a lever first starts to matter. Straight\n\
+     = linear; bowing down softens the low end. It drives the visible highlight, the\n\
+     x-ray ghost's opacity and the release alike; the lever's own animation keeps the\n\
+     raw pull. Drag to bend; Ctrl-click to type the number; double-click for the default.";
+
 /// The node's trigger-pull exponent (`trigger_gamma`, 0.2..3.0, default 0.5):
 /// the trigger's highlight reads `pull^gamma`, so a small pull shows. 1.0 is
 /// the linear picture the viewer had before.
@@ -1114,6 +1123,7 @@ pub(crate) fn c3d_material_mark(g: crate::model::MaterialGroup) -> (Option<&'sta
         M::Menu => (None, "menu"),
         M::Logo => (None, "logo"),
         M::Bumper => (Some("btn_lb"), ""),
+        M::BackSide => (None, "back/side"),
         M::Trigger => (Some("left_trigger"), ""),
         M::LeftDome => (Some("left_stick"), "dome"),
         M::LeftCap => (Some("left_stick"), "cap"),
@@ -1982,19 +1992,10 @@ pub(crate) fn show_controller3d_body(
                         .id_salt(("c3d_trig_gamma", node_id)),
                 );
                 let before = tg0;
-                crate::canvas::header_controls::curve_box(&mut child, &mut tg0, C3D_DEFAULT_TRIGGER_GAMMA);
+                crate::canvas::header_controls::curve_box(&mut child, &mut tg0, C3D_DEFAULT_TRIGGER_GAMMA, C3D_TRIGGER_CURVE_TIP);
                 if (tg0 - before).abs() > 1e-6 {
                     write("trigger_gamma", serde_json::json!(tg0 as f64));
                 }
-                child.response().on_hover_text(
-                    "The trigger's highlight over its pull, `pull ^ exponent`.\n\
-                     Bowing the curve up lifts SMALL pulls (a tenth of the travel\n\
-                     reads as a third of the glow) — the first part of a lever is\n\
-                     where it matters. Straight = linear; bowing down softens the\n\
-                     low end. Drags the glow, the x-ray ghost and the lever's own\n\
-                     motion alike. Ctrl-click to type the number; double-click\n\
-                     for the default.",
-                );
             }
             // How far a ghost fades with the press: a floor and a ceiling of its
             // alpha over the part's activity. The floor is what makes a light

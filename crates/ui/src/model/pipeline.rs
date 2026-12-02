@@ -92,6 +92,12 @@ pub struct ControllerPipeline {
     /// only where something already covers the part) + no depth writes — the
     /// classic "show through walls" trick.
     pub(crate) xray: RenderPipeline,
+    /// Post-ghost re-draw of highlighted VISIBLE parts (LessEqual + bias, no
+    /// depth write): reclaims their pixels from ghosts, so an x-ray ghost is
+    /// allowed over a nearer ACTIVE input only when that input is itself
+    /// obscured below the x-ray threshold. A visible active occluder keeps its
+    /// surface; two active inputs obscured together both ghost and read.
+    pub(crate) restore: RenderPipeline,
     /// Translucent-material pass (LessEqual, no depth write, premult blend):
     /// parts whose scheme alpha < 1, drawn far → near after the opaque set.
     pub(crate) translucent: RenderPipeline,
@@ -213,6 +219,13 @@ impl ControllerPipeline {
 
         let pipeline = build("controller_pipeline", true, CompareFunction::Less, 0);
         let xray = build("controller_pipeline_xray", false, CompareFunction::Greater, 0);
+        // The restore pass draws with the SAME uniforms as the opaque pass, and
+        // must reclaim exactly the pixels the opaque pass painted (same surface,
+        // same depth). The opaque pass wrote that depth, so LessEqual lets the
+        // part's own front face pass against its own values; the negative bias
+        // (nearer) keeps it from losing to a ghost that won the Greater test.
+        // No depth write: the depth buffer is left as the opaque pass set it.
+        let restore = build("controller_pipeline_restore", false, CompareFunction::LessEqual, -2);
         // Translucent-material pass: depth-tested against the opaque parts but
         // never writing (parts are pre-sorted far → near by the caller).
         let translucent = build(
@@ -266,6 +279,7 @@ impl ControllerPipeline {
         Self {
             pipeline,
             xray,
+            restore,
             translucent,
             vis_prepass,
             bind_group_layout,

@@ -481,6 +481,16 @@ pub struct PartData {
     /// `model_m` the renderer builds for the part applies unchanged, animation
     /// included.
     pub samples: Vec<(Vec3, Vec3)>,
+    /// A flat, one-sided marker (a finger's touch dot, a grip-sense patch): one
+    /// plane, a single baked normal, no thickness. The visibility test normally
+    /// culls samples whose normal faces away from the camera, because those
+    /// describe a solid's far side. A flat marker seen edge-on-from-behind has
+    /// ONLY away-facing samples — every one is culled, the fraction comes back
+    /// `None` (unmeasurable), and the latch holds "visible", so it never ghosts
+    /// from the back. Two-sided parts count every in-frame sample from both
+    /// faces and let the depth test alone decide, which is what makes the dot
+    /// read as hidden (and ghost) when its pad faces away.
+    pub two_sided: bool,
 }
 
 /// How many surface points represent a part in the visibility test. The measure
@@ -764,6 +774,7 @@ fn build_loaded_model(name: &str) -> Option<Arc<LoadedModel>> {
             avg_normal,
             height,
             samples,
+            two_sided: lname.starts_with("touch_point") || is_grip_sense(&p.name),
         });
     }
 
@@ -979,17 +990,20 @@ pub struct MeshRenderState {
 /// so it composites over its pad, over any ghost, and once only (a second
 /// draw would thicken it).
 ///
-/// Ghosts are drawn OVER the parts in front of them, active ones included:
-/// 0.18.3 re-drew a highlighted part over the ghosts (a `restore` pass) so a
-/// ghost never covered a nearer highlighted input, and that read as an active
-/// stick swallowing an active face button behind it. Two inputs you are
-/// pressing are worth more screen than that z-order rule: the front one keeps
-/// its highlight and the hidden one's ghost blends over it, so both read.
-/// The SHELL still occludes as before — it is not active, and ghosting through
-/// inert plastic is the effect's whole point.
+/// Ghosts draw OVER the parts in front of them, active ones included, and a
+/// `restore` pass re-draws the active parts that are measurably IN VIEW after
+/// the ghosts, so the two rules balance: a hidden input's ghost is allowed
+/// across a nearer active input's pixels (both read, which is what the effect
+/// is for), while an occluder you can actually see keeps its own highlight
+/// clean and is not painted over by a ghost that was never entitled to it.
+/// The SHELL is never restored — it is not active, and ghosting through inert
+/// plastic is the effect's whole point.
 #[derive(Default)]
 struct XrayOrder {
     ghosts: Vec<usize>,
+    /// Active parts measured as IN VIEW, re-drawn after the ghosts to reclaim
+    /// their own pixels (see the type's doc comment).
+    restore: Vec<usize>,
     translucent: Vec<usize>,
     dots: Vec<usize>,
 }
@@ -1187,8 +1201,10 @@ fn part_visibility_counts(
         let world = model.transform_point3(*p_local);
         // Away-facing samples describe the part's far side, which its own body
         // hides wherever the camera stands. Counting them would peg every
-        // fraction near one half and make the thresholds meaningless.
-        if model.transform_vector3(*n_local).dot(pose.cam - world) <= 0.0 {
+        // fraction near one half and make the thresholds meaningless. A flat
+        // one-sided marker has no far side to spare (`two_sided`), so it counts
+        // them and the depth test below decides.
+        if !part.two_sided && model.transform_vector3(*n_local).dot(pose.cam - world) <= 0.0 {
             continue;
         }
         let clip = mvp * p_local.extend(1.0);
@@ -1507,6 +1523,9 @@ impl CallbackTrait for MeshRenderState {
         let mut translucent: Vec<(usize, f32)> = Vec::new();
         // Touched finger dots: drawn last, blended (see `XrayOrder::dots`).
         let mut dots: Vec<usize> = Vec::new();
+        // Active parts measured in view: re-drawn over the ghosts (see
+        // `XrayOrder::restore`).
+        let mut restore: Vec<usize> = Vec::new();
         // Per-part model matrices, in draw order — handed to the visibility
         // measurement below so it tests the pose that was actually rendered.
         let mut part_model: Vec<Mat4> = Vec::with_capacity(gpu_parts.len());
@@ -1644,11 +1663,26 @@ impl CallbackTrait for MeshRenderState {
                     .map(|p| self.live.glow.get(&p.name).copied().unwrap_or(0.0))
                     .unwrap_or(0.0),
             };
-            // A dot measures like any other mesh: seen from behind the pad, its
-            // sphere has samples facing the camera, they are all behind the pad's
-            // body, and the fraction goes to 0. What hid it from the viewer was
-            // the ghost STYLE, not the measurement (see the fill rule below).
+            // A dot measures two-sided (see `PartData::two_sided`): turned away
+            // from the camera, its samples sit behind the pad's body and the
+            // fraction goes to 0, so it ghosts like any other input.
             let ghosted = xg > 0.02 && ghost_hidden.get(i).copied().unwrap_or(false);
+            // An ACTIVE part the measurement says is in view gets its pixels
+            // back after the ghost pass. This is what puts the x-ray threshold
+            // in charge of ghosting through an active occluder: an occluder
+            // that is visible at all (above the threshold) keeps its own
+            // highlight clean, so a ghost only paints over a nearer active
+            // input once that input is itself obscured enough to ghost — the
+            // case where both pressed inputs have to share the screen.
+            //
+            // Only opaque parts qualify. The reclaim runs on depth, and the
+            // pass that draws a translucent part never writes depth, so it has
+            // no surface to reclaim (and a second blended draw over its own
+            // pixels would only darken them). Dots are drawn last, blended,
+            // once, and need no reclaiming.
+            if xg > 0.02 && !ghosted && touch_slot.is_none() && base_color[3] >= 0.999 {
+                restore.push(i);
+            }
             if xg > 0.02 {
                 // The dot draws last, blended over its pad and any ghost, once.
                 // An active visible part needs no re-draw: ghosts are drawn over
@@ -1728,6 +1762,7 @@ impl CallbackTrait for MeshRenderState {
         translucent.sort_by(|a, b| b.1.total_cmp(&a.1));
         let order = XrayOrder {
             ghosts: ghosts.into_iter().map(|(i, _)| i).collect(),
+            restore,
             translucent: translucent.into_iter().map(|(i, _)| i).collect(),
             dots,
         };
@@ -2148,6 +2183,14 @@ fn draw_model(pass: &mut wgpu::RenderPass<'_>, pipeline: &ControllerPipeline, pa
         for part in each(parts, &order.ghosts) {
             part.draw_xray(pass);
         }
+        if !order.restore.is_empty() {
+            // The visible active parts reclaim their pixels from the ghosts, using
+            // the uniforms the opaque pass set (same colour, same highlight).
+            pass.set_pipeline(&pipeline.restore);
+            for part in each(parts, &order.restore) {
+                part.draw(pass);
+            }
+        }
     }
     if !order.dots.is_empty() {
         pass.set_pipeline(&pipeline.translucent);
@@ -2224,6 +2267,7 @@ mod vis_tests {
             avg_normal: n,
             height: 1.0,
             samples,
+            two_sided: false,
         }
     }
 
@@ -2489,6 +2533,35 @@ mod vis_tests {
                 );
             }
         }
+    }
+
+    /// A flat, single-sided marker (a finger's dot: one plane, one baked normal,
+    /// 17 vertices) has NO camera-facing sample once its surface turns away, so
+    /// a facing-culled measurement returns "unmeasurable" and the latch holds
+    /// "visible" forever — the dot never ghosts from the back, which is exactly
+    /// when its pad faces away. `two_sided` counts the samples from both faces
+    /// and lets the depth test decide, and the verdict must land on hidden.
+    #[test]
+    fn a_flat_marker_turned_away_still_measures_as_hidden() {
+        let mut dot = facing_quad(false);
+        dot.two_sided = true;
+        // Past edge-on: every normal faces away from the camera.
+        let pose = pose(Mat4::from_rotation_x(150.0_f32.to_radians()));
+        let res = VIS_RES as usize;
+        // Something nearer covers the whole frame (the pad's body).
+        let depth = vec![0.0f32; res * res];
+
+        // The control: a SOLID part (facing-culled) turned the same way has no
+        // facing samples, measures nothing, and holds its old verdict.
+        let solid = facing_quad(false);
+        let f_solid = object_visibility_fractions(std::slice::from_ref(&solid), &[0], &pose, &depth);
+        assert_eq!(f_solid[0], None, "a turned-away solid measures nothing");
+
+        // The dot, same geometry, measured two-sided: it reports, and reports
+        // hidden — 0.0, well under the ghost threshold.
+        let f_dot = object_visibility_fractions(std::slice::from_ref(&dot), &[0], &pose, &depth);
+        assert_eq!(f_dot[0], Some(0.0), "a two-sided marker reads hidden from the back");
+        assert!(f_dot[0].unwrap() < GHOST_VIS_LOW, "and crosses the ghost threshold");
     }
 
     /// A hidden part rotating out of the camera's view must not pop back to

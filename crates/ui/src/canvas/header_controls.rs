@@ -119,7 +119,10 @@ pub fn render_rumble_feedback_controls(
             ui.add_space(5.0);
             // Compact Curve box: a mini graph whose line bends with the response
             // exponent. Drag to adjust; Ctrl+click to type; double-click resets.
-            curve_box(ui, &mut exp, defaults.rumble_exp);
+            curve_box(ui, &mut exp, defaults.rumble_exp,
+                "Response curve for forwarded rumble (exponent). Drag to bend: up = boost \
+                 the low/felt end, down = soften it; straight = linear. Ctrl+click to type \
+                 a value; double-click to reset.");
             ui.add_space(4.0);
             // `available_width()` here is the space left between the label and the
             // curve box; fill it (capped so the canvas-node slider stays compact).
@@ -381,7 +384,11 @@ pub(crate) fn range_slider(
 ///   - **Ctrl+click**: switch to an inline numeric edit (a `DragValue`) for
 ///     precise entry; it reverts to the graph when it loses focus.
 ///   - **Double-click**: reset to `def`.
-pub(crate) fn curve_box(ui: &mut egui::Ui, exp: &mut f32, def: f32) {
+///
+/// `tip` is the hover text: the box itself is generic, so what the curve MEANS
+/// (rumble's forwarded level, an audio amplitude, a trigger's highlight over
+/// its pull) is the caller's to say.
+pub(crate) fn curve_box(ui: &mut egui::Ui, exp: &mut f32, def: f32, tip: &str) {
     const LO: f32 = 0.2;
     const HI: f32 = 3.0;
     *exp = exp.clamp(LO, HI);
@@ -447,9 +454,5 @@ pub(crate) fn curve_box(ui: &mut egui::Ui, exp: &mut f32, def: f32) {
     }
     painter.add(egui::Shape::line(pts, egui::Stroke::new(1.4_f32, visuals.selection.bg_fill)));
 
-    resp.on_hover_text(
-        "Response curve for forwarded rumble (exponent). Drag to bend: up = boost \
-         the low/felt end, down = soften it; straight = linear. Ctrl+click to type \
-         a value; double-click to reset.",
-    );
+    resp.on_hover_text(tip);
 }

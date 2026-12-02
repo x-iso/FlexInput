@@ -1651,7 +1651,11 @@ impl FlexInputApp {
                      right = ceiling. Applies to pads whose own Rumble \
                      control hasn't been changed. Double-click resets \
                      to neutral (full range).");
-            curve_box(ui, &mut exp, RUMBLE_DEF_EXP);
+            curve_box(ui, &mut exp, RUMBLE_DEF_EXP,
+                "Response curve for forwarded rumble (exponent). Drag to bend: up = boost \
+                 the low/felt end, down = soften it; straight = linear. Ctrl+click to type \
+                 a value; double-click to reset. Default for virtual pads whose own Rumble \
+                 control hasn't been changed.");
             if max < floor { max = floor; }
             if (floor - f0).abs() > f32::EPSILON
                 || (max - m0).abs() > f32::EPSILON

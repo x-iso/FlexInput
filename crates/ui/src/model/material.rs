@@ -51,10 +51,15 @@ pub enum MaterialGroup {
     Logo = 18,
     /// Fixed cloudy-white; never user-editable.
     Mic = 19,
+    /// Paddles, back buttons and rail buttons: `paddle1`–`paddle4`, a Joy-Con's
+    /// SL/SR, and any rear `back` button the model names that way. Kept apart
+    /// from Bumper so paddles on a pad whose bumpers are a highlight colour can
+    /// be toned down (and vice versa).
+    BackSide = 20,
 }
 
 /// Number of material groups (length of a [`Scheme`]).
-pub const N_GROUPS: usize = 20;
+pub const N_GROUPS: usize = 21;
 
 /// Per-group RGBA colour scheme, indexed by `MaterialGroup as usize`. Alpha
 /// 255 = opaque; anything lower renders the group as translucent plastic
@@ -89,6 +94,7 @@ pub const ROWS: &[(&str, &[MaterialGroup])] = &[
         ],
     ),
     ("Shoulders", &[MaterialGroup::Bumper, MaterialGroup::Trigger]),
+    ("Back/Side", &[MaterialGroup::BackSide]),
     (
         "Left stick",
         &[MaterialGroup::LeftDome, MaterialGroup::LeftCap, MaterialGroup::LeftRim],
@@ -123,6 +129,7 @@ impl MaterialGroup {
             MaterialGroup::RightRim => "Right stick rim",
             MaterialGroup::Logo => "Logo",
             MaterialGroup::Mic => "Mic",
+            MaterialGroup::BackSide => "Back / side buttons (paddles, SL/SR)",
         }
     }
 
@@ -150,6 +157,7 @@ impl MaterialGroup {
         MaterialGroup::RightRim,
         MaterialGroup::Logo,
         MaterialGroup::Mic,
+        MaterialGroup::BackSide,
     ];
 
     /// The group with the given scheme index.
@@ -179,6 +187,7 @@ impl MaterialGroup {
         MaterialGroup::RightDome,
         MaterialGroup::RightCap,
         MaterialGroup::RightRim,
+        MaterialGroup::BackSide,
     ];
 
     /// Stable param key for persisting a per-group override.
@@ -204,6 +213,7 @@ impl MaterialGroup {
             MaterialGroup::RightRim => "right_rim",
             MaterialGroup::Logo => "logo",
             MaterialGroup::Mic => "mic",
+            MaterialGroup::BackSide => "back_side",
         }
     }
 }
@@ -246,9 +256,14 @@ pub fn group_for_part(name: &str) -> MaterialGroup {
     if n.ends_with("_stick") {
         return if right { RightDome } else { LeftDome };
     }
-    // Paddles (a Joy-Con's SL/SR on its rail, rear grip buttons) are buttons the
-    // bumpers' colour, not shell: on a neon Joy-Con they came out neon.
-    if n.contains("bumper") || n.contains("paddle") {
+    // Paddles and rail buttons (a Joy-Con's SL/SR, a Steam Controller's or
+    // Elite's rear paddles) get their own group: on a neon Joy-Con they came
+    // out neon with the shell, and colouring them with the bumpers ties the
+    // rear buttons to the shoulder buttons' colour for no reason.
+    if n.contains("paddle") {
+        return BackSide;
+    }
+    if n.contains("bumper") {
         return Bumper;
     }
     if n.contains("trigger") {
@@ -319,6 +334,8 @@ pub enum InputClass {
     Logo = 7,
     Touchpad = 8,
     Shell = 9,
+    /// A rear/side button — paddles, a Joy-Con's rail SL/SR.
+    BackSide = 10,
 }
 
 impl InputClass {
@@ -328,6 +345,7 @@ impl InputClass {
         match group {
             Trigger => InputClass::Trigger,
             Bumper => InputClass::Bumper,
+            BackSide => InputClass::BackSide,
             FaceA | FaceB | FaceX | FaceY => InputClass::Face,
             Dpad => InputClass::Dpad,
             LeftDome | LeftCap | LeftRim | RightDome | RightCap | RightRim => InputClass::Stick,
@@ -364,6 +382,9 @@ impl InputClass {
         match self {
             InputClass::Trigger => 210.0,
             InputClass::Bumper => 30.0,
+            // 150° from the bumper it sits behind on the grip, so the shoulder
+            // row and the rear row read apart.
+            InputClass::BackSide => 150.0,
             // The four faces rotate from this by 90° each.
             InputClass::Face => 0.0,
             InputClass::Dpad => 60.0,
@@ -397,6 +418,10 @@ impl InputClass {
         match self {
             InputClass::Trigger => 26.0,
             InputClass::Bumper => 19.0,
+            // Deliberately far from Bumper's 19 px: a paddle's ghost is most
+            // often seen beside a bumper's, and two stripes at 16 px over
+            // 19 px read as one.
+            InputClass::BackSide => 44.0,
             InputClass::Face => 14.0,
             InputClass::Dpad => 10.5,
             InputClass::Stick => 8.0,
@@ -420,6 +445,7 @@ impl InputClass {
         match self {
             InputClass::Trigger => 0.5,
             InputClass::Bumper => 1.0,
+            InputClass::BackSide => 0.75,
             InputClass::Face => 1.5,
             InputClass::Dpad => 2.5,
             InputClass::Stick => 3.5,
@@ -573,6 +599,7 @@ const NEUTRAL: Scheme = with_alpha([
     [40, 41, 46], // RightRim
     [82, 84, 92], // Logo
     MIC_COLOR,    // Mic
+    [50, 51, 57], // BackSide — paddles/rail buttons, mid-dark
 ]);
 
 /// Set every group in `groups` to opaque `c` (palettes stay RGB; alpha is a
@@ -664,6 +691,10 @@ pub fn builtin_scheme(model: &str) -> Scheme {
         }
         _ => {}
     }
+    // Paddles start life in the bumpers' colour — the picture every model drew
+    // before the group split — and the editor can move them off it from here.
+    let shoulders = s[Bumper as usize];
+    s[BackSide as usize] = shoulders;
     s
 }
 
@@ -760,8 +791,10 @@ mod tests {
         assert_eq!(group_for_part("touchpad"), MaterialGroup::Touchpad);
         assert_eq!(group_for_part("left_trigger"), MaterialGroup::Trigger);
         assert_eq!(group_for_part("left_bumper"), MaterialGroup::Bumper);
-        assert_eq!(group_for_part("paddle1"), MaterialGroup::Bumper);
-        assert_eq!(group_for_part("paddle_l2"), MaterialGroup::Bumper);
+        // Paddles and rail buttons are their own colour group, not the bumpers'.
+        assert_eq!(group_for_part("paddle1"), MaterialGroup::BackSide);
+        assert_eq!(group_for_part("paddle_l2"), MaterialGroup::BackSide);
+        assert_eq!(group_for_part("left_bumper"), MaterialGroup::Bumper);
         assert_eq!(group_for_part("battery_cover"), MaterialGroup::ShellMain);
     }
 
@@ -797,8 +830,9 @@ mod tests {
         assert_eq!(InputClass::for_part("left_trigger"), InputClass::Trigger);
         assert_eq!(InputClass::for_part("right_trigger"), InputClass::Trigger);
         assert_eq!(InputClass::for_part("left_bumper"), InputClass::Bumper);
-        // Rail paddles share the bumper's material group, so they share its class.
-        assert_eq!(InputClass::for_part("paddle1"), InputClass::Bumper);
+        // Rail paddles are their own class, so their ghosts read apart from the
+        // bumpers' they sit beside.
+        assert_eq!(InputClass::for_part("paddle1"), InputClass::BackSide);
         for (n, c) in [
             ("a_button", InputClass::Face),
             ("b_button", InputClass::Face),
@@ -823,6 +857,7 @@ mod tests {
         let groups = [
             MaterialGroup::Trigger,
             MaterialGroup::Bumper,
+            MaterialGroup::BackSide,
             MaterialGroup::FaceA,
             MaterialGroup::FaceB,
             MaterialGroup::FaceX,
@@ -865,6 +900,7 @@ mod tests {
         for a in [
             InputClass::Trigger,
             InputClass::Bumper,
+            InputClass::BackSide,
             InputClass::Face,
             InputClass::Dpad,
             InputClass::Stick,
@@ -872,6 +908,7 @@ mod tests {
             for b in [
                 InputClass::Trigger,
                 InputClass::Bumper,
+                InputClass::BackSide,
                 InputClass::Face,
                 InputClass::Dpad,
                 InputClass::Stick,
@@ -996,8 +1033,29 @@ mod tests {
             assert_eq!(*g as usize, i, "the enum must stay contiguous and ordered");
         }
         // A caller can hand an out-of-range index (a scheme built by an older
-        // app); it clamps rather than panics.
-        assert_eq!(MaterialGroup::from_index(N_GROUPS * 4), MaterialGroup::Mic);
+        // app); it clamps to the last group rather than panicking. Mic is not
+        // the last group any more, so this pins the clamp to the table's end.
+        assert_eq!(MaterialGroup::from_index(N_GROUPS + 9), MaterialGroup::ALL[N_GROUPS - 1]);
+        assert_eq!(MaterialGroup::ALL[N_GROUPS - 1], MaterialGroup::BackSide);
+    }
+
+    #[test]
+    fn a_paddle_is_its_own_group_key_and_pill_word() {
+        // The group the user asked for: paddles and rail buttons, keyed
+        // `back_side` (the param key in `materials` and `xray_colors`), listed
+        // in the model palette rows AND in the x-ray colours (it is an input, so
+        // it can be ghosted), and with the word in the pill so the swatch is
+        // labelled.
+        assert_eq!(MaterialGroup::BackSide.key(), "back_side");
+        assert!(MaterialGroup::INPUT_GROUPS.contains(&MaterialGroup::BackSide));
+        assert!(ROWS.iter().any(|(_, gs)| gs.contains(&MaterialGroup::BackSide)));
+        assert_eq!(
+            crate::canvas::viewer::c3d_material_mark(MaterialGroup::BackSide).1,
+            "back/side"
+        );
+        // A paddle lands in it and a bumper does not.
+        assert_eq!(group_for_part("paddle3"), MaterialGroup::BackSide);
+        assert_eq!(group_for_part("right_bumper"), MaterialGroup::Bumper);
     }
 
     #[test]

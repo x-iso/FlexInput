@@ -294,7 +294,10 @@ pub(crate) fn asth_draw_row(
                 // The curve box in the value boxes' slot, its right edge on theirs.
                 let row_h = ui.spacing().interact_size.y.max(14.0);
                 ui.allocate_ui_with_layout(egui::vec2(box_w, row_h), egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| crate::canvas::header_controls::curve_box(ui, &mut exp, 1.0));
+                    |ui| crate::canvas::header_controls::curve_box(ui, &mut exp, 1.0,
+                        "Response curve for the amplitude (exponent). Drag to bend: up = boost \
+                         quiet audio off the floor, down = soften it; straight = linear. \
+                         Ctrl+click to type a value; double-click to reset."));
                 r.changed()
             });
             if (lo - a.amp_min).abs() > f32::EPSILON || (hi - a.amp_max).abs() > f32::EPSILON {

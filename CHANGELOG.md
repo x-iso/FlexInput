@@ -61,21 +61,35 @@ All notable changes to FlexInput are documented here. This project adheres to
   that is the relay's colour, not a highlight the accent owns.
 - **A pinned 3D viewer's Colours section gets the preset dropdown** the module's has:
   `original`, `gray`, and any `.fxcol` saved in the user models folder, applied per pin.
-- **A hidden input's ghost shows through a NEARER input you're also pressing.**
-  0.18.3 re-drew every highlighted visible part after the ghosts (a `restore` pass) so a
-  ghost never covered a nearer highlighted input. From a back-ish angle that read as an
-  active stick swallowing an active face button behind it — the one case where two
-  pressed inputs have to share the screen. The pass is gone: the front input keeps its
-  highlight and the hidden one's ghost blends over it, so both read. The shell keeps
-  occluding, because it is not active and ghosting through inert plastic is the effect's
+- **A hidden input's ghost shows through a NEARER input you're also pressing, up
+  to the x-ray threshold.** 0.18.3 re-drew every highlighted visible part after the
+  ghosts (a `restore` pass) so a ghost never covered a nearer highlighted input.
+  From a back-ish angle that read as an active stick swallowing an active face
+  button behind it — the one case where two pressed inputs have to share the
+  screen. The pass is back, **scoped**: a part that is active AND measured in view
+  reclaims its own pixels, so a ghost crosses an active occluder only once that
+  occluder is itself obscured past the x-ray threshold, where both inputs read.
+  An occluder you can see keeps a clean highlight. The shell keeps occluding,
+  because it is not active and ghosting through inert plastic is the effect's
   point.
-- **A finger's dot on a pad turned to the back is visible.** The dot (the mark saying
-  where your finger is on a Steam Controller's trackpads, a DualSense's touchpad) is a
-  small sphere, and the outline styles keep a fragment only where its normal turns
-  edge-on: seen from behind, its front-facing fragments have `rim ≈ 0` and its ghost
-  collapsed to the outline's dim floor, so the dot vanished at exactly the moment its
-  pad faced away. The dot's own ghost now ignores the style and paints solid, while the
-  pad's ghost keeps the style and its shape.
+- **A finger's dot on a pad turned to the back is visible.** The dot (the mark
+  saying where your finger is on a Steam Controller's trackpads, a DualSense's
+  touchpad) is not a solid — it is a flat disc with one baked normal and no
+  thickness. The visibility test culls samples whose normal faces away from the
+  camera, so seen from behind the dot had NO facing sample at all: its fraction
+  came back "unmeasurable", the latch held "visible", and it never entered the
+  ghost pass. It vanished at exactly the moment its pad faced away, and showed
+  through only at a grazing angle. Flat one-sided markers — the dots and the
+  Steam Controller's grip-sense patches — are now measured two-sided, so the
+  depth test decides and the dot reads hidden and ghosts. Its ghost also ignores
+  the style and paints solid, because a flat disc has no silhouette for an
+  outline to keep.
+- **Paddles and rail buttons get their own colour group.** `back_side` covers a
+  Steam Controller's or Elite's rear paddles and a Joy-Con's SL/SR, which used to
+  share the bumpers' colour. It is offered in the model palette and in the X-ray
+  colours, and its ghost gets its own hue, stripe spacing and drift so a paddle
+  reads apart from the bumper it sits behind. It seeds at each model's bumper
+  colour, so nothing looks different until you move it.
 - **The viewer can show the pads as your patch receives them.** `calibrated` runs the
   raw device pins through each pad's own calibration — stick centring, radial scale,
   deadzone, trigger ranges, the same `PadCalibration` the engine, gamepad navigation and
@@ -107,6 +121,12 @@ All notable changes to FlexInput are documented here. This project adheres to
   swatches, and the section's caption was too far away to name them. They draw the
   module's pills now: a pad's icon where it has one, a word where it doesn't, each
   beside its swatch, dropping the word only when the column gets too thin for one.
+- **The curve box's tooltip says what the curve is for.** The small exponent graph is
+  one shared widget, and it carried the rumble row's hover text on every caller — so
+  the 3D viewer's trigger-curve row, and the audio-haptics amplitude row, both read
+  about forwarded rumble. The widget now takes its tooltip from the caller, and each
+  row describes its own curve: a trigger's glow over its pull, an amplitude's
+  response, rumble's forwarded level.
 
 ## [0.18.3] - 2026-11-29
 
