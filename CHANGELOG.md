@@ -3,6 +3,48 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.5] - 2026-12-03
+
+### Added
+
+- **Gyro warm-up: the drift a pad's gyro picks up as it warms is learned, and
+  compensated live.** A cold MEMS gyro reads a turn it isn't making, and that
+  bias slides for the 5–10 minutes it takes a pad to reach hand temperature —
+  a `gyro_offset` calibrated on a warm pad reads as drift from a cold start,
+  and one calibrated cold leans as the pad warms in hand. The Calibration
+  window's Gyro section gains **warm-up learn**: start it from a cold
+  controller and the prompt has it soak untouched on the table for two minutes
+  (which writes the pad's cold gyro calibration as a side effect), then you
+  play, and every minute it asks for 5 s flat on a table to sample the
+  neutral state. When the last three put-downs agree within a few times the
+  pad's noise floor the pad is warm, and the capture is saved: cold and warm
+  neutral offsets, every put-down between them, and the time cold took to get
+  to warm — in the app data keyed by the pad's **model**
+  (`warmup_captures.json`, beside the calibration defaults), not per patch,
+  because that physics belongs to the hardware.
+- **A pad whose model is learned is compensated from its first minute.** At
+  connect, the overlay asks for one lay-flat measurement: where the pad's
+  neutral state falls between the capture's cold and warm says how warm it
+  already is, and the engine's thermal model starts there. From then on the
+  estimate moves every tick: the gyro past the pad's noise-floor gate, a stick
+  past a tenth of travel, a trigger past a fifth mean it's in hand and warming;
+  two quiet seconds mean it's at rest and cooling; the whole march follows the
+  capture's time constant. The engine's gyro offset becomes the cold→warm lerp
+  at that state, so the pad's calibration slides with its temperature and the
+  drift is gone before the hands notice it. The Calibration window shows what
+  was learned (drift, time to warm) and where the pad stands now
+  (`now 43% warm`), with `warm-up re-learn` and `clear` beside it.
+
+### Changed
+
+- **"Auto-calibrate when still" retires in favour of warm-up.** The hands-free
+  watcher re-measured the pad's offset while it lay flat — freezing it at one
+  moment's temperature, which is exactly what the warm-up model now
+  interpolates through; the two would only fight over the same `gyro_offset`.
+  The checkbox is hidden and the watcher inert behind one flag
+  (`AUTO_CAL_ENABLED`), code and saved param kept in case it returns, and a
+  pad saved with it on simply stops auto-calibrating.
+
 ## [0.18.4] - 2026-12-01
 
 ### Added
