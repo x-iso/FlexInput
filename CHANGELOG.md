@@ -33,10 +33,42 @@ All notable changes to FlexInput are documented here. This project adheres to
   at that state, so the pad's calibration slides with its temperature and the
   drift is gone before the hands notice it. The Calibration window shows what
   was learned (drift, time to warm) and where the pad stands now
-  (`now 43% warm`), with `warm-up re-learn` and `clear` beside it.
+  (`now 43% warm`), with `warm-up re-learn` beside it.
+- **Each connection gets its own profile when identical pads read apart.**
+  The same Steam Controller on its cable sits slightly off the offsets it
+  learned over the dongle, and FlexInput cannot tell one DualSense from its
+  twin. `new profile` learns a SEPARATE capture under its own key
+  (`steam_controller#2`) and pins it to this connection's device id, and the
+  profile dropdown lists every saved capture by name — renameable with a
+  pencil, deletable with a bin, defaulting to the pad's node name. `re-learn`
+  overwrites only the capture in use, never makes one. Captures are app
+  data: the calibration file's save, load and reset-to-default leave them
+  alone.
+- **The warm-up rides on measured temperature where the pad reports one.**
+  DualSense now publishes its IMU die temperature — the signed °C byte after
+  the sensor timestamp, `reserved2` to Linux, `Temperature` to every working
+  implementation of this report — and Joy-Con 2 publishes `25 + raw/127.5`
+  from the two bytes before its standard IMU block, read only under the
+  feature mask that fills them: captures made without it, where the bytes sat
+  at zero, read as absence, not as a literal 25 °C. When a capture learned a
+  temperature span, the engine maps the live reading onto it, so the pad's
+  state follows its sensor directly; the movement-based integrator stays as
+  the fallback for pads that report nothing, and the status line shows the
+  span (`learned 1.4 °/s over 4:20 · 28→36 °C`).
 
 ### Changed
 
+- **The Calibration window's header buttons are icons now.** Save, Load,
+  Save as default and Reset to default were four words deep over the title;
+  they are the glyphs kit's marks, with the star as the saved default —
+  gold-filled when what's set now IS that default (true right after pressing
+  it, the cue that pressing it again changes nothing) and a grey outline
+  otherwise, and the counter-clockwise arrow putting the node back to it.
+- **The warm-up controls sit in two rows.** Learn / re-learn / new profile
+  fill the first; the profile dropdown and the rename and delete marks form
+  the second, the dropdown sized to the buttons above — 30 px high, text
+  centred, names too long for the box truncated with a … — so the two rows
+  end at the same edge.
 - **"Auto-calibrate when still" retires in favour of warm-up.** The hands-free
   watcher re-measured the pad's offset while it lay flat — freezing it at one
   moment's temperature, which is exactly what the warm-up model now
