@@ -17,6 +17,10 @@ const STOPWATCH: &str = include_str!("../../../../../app/assets/stopwatch.svg");
 const SAVE: &str = include_str!("../../../../../app/assets/save.svg");
 const LOAD: &str = include_str!("../../../../../app/assets/load.svg");
 const RESET: &str = include_str!("../../../../../app/assets/reset.svg");
+const STAR: &str = include_str!("../../../../../app/assets/star.svg");
+const STAR_FILL: &str = include_str!("../../../../../app/assets/star_fill.svg");
+const RENAME: &str = include_str!("../../../../../app/assets/rename.svg");
+const DELETE: &str = include_str!("../../../../../app/assets/delete.svg");
 const ABS: &str = include_str!("../../../../../app/assets/modules/ABS.svg");
 const ADD_TEXT: &str = include_str!("../../../../../app/assets/layout/add_text.svg");
 const ADD_RECT: &str = include_str!("../../../../../app/assets/layout/add_rect.svg");
@@ -43,6 +47,14 @@ pub(crate) enum Glyph {
     Save,
     Load,
     Reset,
+    /// The saved default, worn by the Calibration window's Save as default: gold when
+    /// what's set now is the default, and the cue that pressing it will change nothing.
+    /// Outlined when it is not the default; filled once it is.
+    Star,
+    StarFill,
+    /// Relabel: the pencil beside a warm-up profile's dropdown, and the bin that deletes it.
+    Rename,
+    Delete,
     /// Magnitude: a curve's Abs switch wears the Abs module's own mark.
     Abs,
     /// What the layout editor adds: a text, a rectangle, an ellipse, a line, a picture.
@@ -66,6 +78,10 @@ impl Glyph {
             Glyph::Save => SAVE,
             Glyph::Load => LOAD,
             Glyph::Reset => RESET,
+            Glyph::Star => STAR,
+            Glyph::StarFill => STAR_FILL,
+            Glyph::Rename => RENAME,
+            Glyph::Delete => DELETE,
             Glyph::Abs => ABS,
             Glyph::AddText => ADD_TEXT,
             Glyph::AddRect => ADD_RECT,
@@ -86,8 +102,19 @@ impl Glyph {
         match self {
             Glyph::Magnet => 48.0,
             Glyph::Hold | Glyph::Bounce | Glyph::Loop | Glyph::Stopwatch => 34.0,
-            Glyph::Save | Glyph::Load | Glyph::Reset | Glyph::Abs => 34.0,
-            Glyph::AddText | Glyph::AddRect | Glyph::AddEllipse | Glyph::AddLine | Glyph::AddPicture => 34.0,
+            Glyph::Save
+            | Glyph::Load
+            | Glyph::Reset
+            | Glyph::Star
+            | Glyph::StarFill
+            | Glyph::Rename
+            | Glyph::Delete
+            | Glyph::Abs => 34.0,
+            Glyph::AddText
+            | Glyph::AddRect
+            | Glyph::AddEllipse
+            | Glyph::AddLine
+            | Glyph::AddPicture => 34.0,
             Glyph::Anchors => 34.0,
         }
     }
@@ -107,7 +134,8 @@ pub(crate) fn paint(painter: &egui::Painter, rect: Rect, glyph: Glyph, colour: C
     }
     let ctx = painter.ctx();
     // At the pixels it covers, the canvas's zoom included (`raster_ppp`). Cached per size step.
-    let px = ((side * crate::widgets::raster_ppp(ctx, painter.layer_id())).round() as u32).clamp(16, 512);
+    let px = ((side * crate::widgets::raster_ppp(ctx, painter.layer_id())).round() as u32)
+        .clamp(16, 512);
     let key = egui::Id::new(("switch_mark", glyph, px));
     let tex = crate::widgets::tex_cache::get(ctx, key).or_else(|| {
         let handle = ctx.load_texture(
@@ -131,10 +159,17 @@ pub(crate) fn paint(painter: &egui::Painter, rect: Rect, glyph: Glyph, colour: C
 /// drawn, and how wide it is for its height - filled as drawn, or (`outline`) as just the
 /// edge of its silhouette, a line three texels in from it. For drawing a pad flat on a plane
 /// (the 3DOF preview lays it in the pad's own frame). Cached per icon and look.
-pub(crate) fn svg_icon(ctx: &egui::Context, svg: &'static [u8], outline: bool) -> Option<(egui::TextureId, f32)> {
+pub(crate) fn svg_icon(
+    ctx: &egui::Context,
+    svg: &'static [u8],
+    outline: bool,
+) -> Option<(egui::TextureId, f32)> {
     let key = egui::Id::new(("fxi_device_icon", svg.as_ptr() as usize, outline));
     let aspect_key = key.with("aspect");
-    if let (Some(tex), Some(aspect)) = (crate::widgets::tex_cache::get(ctx, key), ctx.data(|d| d.get_temp::<f32>(aspect_key))) {
+    if let (Some(tex), Some(aspect)) = (
+        crate::widgets::tex_cache::get(ctx, key),
+        ctx.data(|d| d.get_temp::<f32>(aspect_key)),
+    ) {
         return Some((tex.id(), aspect));
     }
     let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
@@ -143,8 +178,12 @@ pub(crate) fn svg_icon(ctx: &egui::Context, svg: &'static [u8], outline: bool) -
     // on every backend, so the texture is sized near what it is drawn at: an edge a few
     // texels wide at 256 shrank to a fraction of a pixel and broke up into dots.
     let scale = 128.0 / w.max(h).max(1.0);
-    let (pw, ph) = ((w * scale).ceil().max(1.0) as u32, (h * scale).ceil().max(1.0) as u32);
-    let transform = tiny_skia::Transform::from_translate(w * 0.5 - cx, h * 0.5 - cy).post_scale(scale, scale);
+    let (pw, ph) = (
+        (w * scale).ceil().max(1.0) as u32,
+        (h * scale).ceil().max(1.0) as u32,
+    );
+    let transform =
+        tiny_skia::Transform::from_translate(w * 0.5 - cx, h * 0.5 - cy).post_scale(scale, scale);
     let mut pixmap = tiny_skia::Pixmap::new(pw, ph)?;
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     let (pw, ph) = (pw as usize, ph as usize);
@@ -154,7 +193,11 @@ pub(crate) fn svg_icon(ctx: &egui::Context, svg: &'static [u8], outline: bool) -
         // of the shape, everything inside it left out.
         const R: isize = 3;
         let inside = |x: isize, y: isize| {
-            x >= 0 && y >= 0 && (x as usize) < pw && (y as usize) < ph && alpha[y as usize * pw + x as usize] > 96
+            x >= 0
+                && y >= 0
+                && (x as usize) < pw
+                && (y as usize) < ph
+                && alpha[y as usize * pw + x as usize] > 96
         };
         let mut out = vec![0u8; pw * ph * 4];
         for y in 0..ph as isize {
@@ -162,7 +205,9 @@ pub(crate) fn svg_icon(ctx: &egui::Context, svg: &'static [u8], outline: bool) -
                 if !inside(x, y) {
                     continue;
                 }
-                let edge = (-R..=R).any(|dy| (-R..=R).any(|dx| dx * dx + dy * dy <= R * R && !inside(x + dx, y + dy)));
+                let edge = (-R..=R).any(|dy| {
+                    (-R..=R).any(|dx| dx * dx + dy * dy <= R * R && !inside(x + dx, y + dy))
+                });
                 if edge {
                     let i = (y as usize * pw + x as usize) * 4;
                     out[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
@@ -175,7 +220,11 @@ pub(crate) fn svg_icon(ctx: &egui::Context, svg: &'static [u8], outline: bool) -
         alpha.iter().flat_map(|&a| [a, a, a, a]).collect()
     };
     let image = egui::ColorImage::from_rgba_premultiplied([pw, ph], &rgba);
-    let handle = ctx.load_texture(format!("fxi_device_icon_{}", outline), image, egui::TextureOptions::LINEAR);
+    let handle = ctx.load_texture(
+        format!("fxi_device_icon_{}", outline),
+        image,
+        egui::TextureOptions::LINEAR,
+    );
     let id = handle.id();
     crate::widgets::tex_cache::put(ctx, key, handle);
     let aspect = w / h.max(1e-3);
@@ -186,7 +235,12 @@ pub(crate) fn svg_icon(ctx: &egui::Context, svg: &'static [u8], outline: bool) -
 /// What is drawn on the sheet, strokes included, as (centre x, centre y, width, height).
 fn drawn(tree: &usvg::Tree) -> (f32, f32, f32, f32) {
     let b = tree.root().abs_stroke_bounding_box();
-    (b.x() + b.width() * 0.5, b.y() + b.height() * 0.5, b.width(), b.height())
+    (
+        b.x() + b.width() * 0.5,
+        b.y() + b.height() * 0.5,
+        b.width(),
+        b.height(),
+    )
 }
 
 /// The mark at `px` pixels square, as drawn (white), premultiplied.
@@ -195,17 +249,21 @@ fn rasterize(glyph: Glyph, px: u32) -> Option<egui::ColorImage> {
     let (cx, cy, _, _) = drawn(&tree);
     let window = glyph.window();
     let scale = px as f32 / window;
-    let transform = tiny_skia::Transform::from_translate(window * 0.5 - cx, window * 0.5 - cy).post_scale(scale, scale);
+    let transform = tiny_skia::Transform::from_translate(window * 0.5 - cx, window * 0.5 - cy)
+        .post_scale(scale, scale);
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    Some(egui::ColorImage::from_rgba_premultiplied([px as usize; 2], pixmap.data()))
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [px as usize; 2],
+        pixmap.data(),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [Glyph; 15] = [
+    const ALL: [Glyph; 19] = [
         Glyph::Abs,
         Glyph::Magnet,
         Glyph::Hold,
@@ -215,6 +273,10 @@ mod tests {
         Glyph::Save,
         Glyph::Load,
         Glyph::Reset,
+        Glyph::Star,
+        Glyph::StarFill,
+        Glyph::Rename,
+        Glyph::Delete,
         Glyph::AddText,
         Glyph::AddRect,
         Glyph::AddEllipse,
@@ -228,9 +290,13 @@ mod tests {
     #[test]
     fn every_mark_fits_the_window_it_is_cut_from() {
         for g in ALL {
-            let tree = usvg::Tree::from_str(g.svg(), &usvg::Options::default()).expect("the drawing parses");
+            let tree = usvg::Tree::from_str(g.svg(), &usvg::Options::default())
+                .expect("the drawing parses");
             let (_, _, w, h) = drawn(&tree);
-            assert!(w > 8.0 && h > 8.0, "{g:?}: nothing much is drawn ({w} x {h})");
+            assert!(
+                w > 8.0 && h > 8.0,
+                "{g:?}: nothing much is drawn ({w} x {h})"
+            );
             assert!(
                 w <= g.window() && h <= g.window(),
                 "{g:?}: the drawing is {w} x {h}, its window {}",
@@ -255,10 +321,16 @@ mod tests {
                 }
             }
             assert!(x1 > x0 && y1 > y0, "{g:?}: nothing was drawn");
-            assert!(x0 > 0 && y0 > 0 && x1 < px - 1 && y1 < px - 1, "{g:?}: cut off at the edge");
+            assert!(
+                x0 > 0 && y0 > 0 && x1 < px - 1 && y1 < px - 1,
+                "{g:?}: cut off at the edge"
+            );
             let off_x = (x0 + x1) as f32 * 0.5 - (px - 1) as f32 * 0.5;
             let off_y = (y0 + y1) as f32 * 0.5 - (px - 1) as f32 * 0.5;
-            assert!(off_x.abs() <= 1.5 && off_y.abs() <= 1.5, "{g:?}: off centre by ({off_x}, {off_y})");
+            assert!(
+                off_x.abs() <= 1.5 && off_y.abs() <= 1.5,
+                "{g:?}: off centre by ({off_x}, {off_y})"
+            );
         }
     }
 }

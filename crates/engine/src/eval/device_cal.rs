@@ -766,7 +766,11 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
                     || moved_stick_pin("right_stick")
                     || moved_trig("left_trigger")
                     || moved_trig("right_trigger");
-                warmup_tick(dev_id, [gx, gy, gz], extra, dt)
+                // The pad's IMU temperature, when it publishes one (°C, raw):
+                // the capture's state reads off it directly, past the
+                // movement integrator (see `eval::warmup`).
+                let temp = read_f("temperature");
+                warmup_tick(dev_id, [gx, gy, gz], extra, dt, temp)
             }
             _ => None,
         };

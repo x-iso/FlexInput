@@ -14,6 +14,11 @@
 //!   toward warm; [`MOVE_HOLD_S`] of quiet integrates toward cold. The exact
 //!   exponential step makes this frame-rate independent, and it survives a
 //!   pad idle for an hour between ticks in one step.
+//! * When the pad publishes a `temperature` pin (the IMU's own °C) and the
+//!   capture measured a temperature span, the state reads off the sensor
+//!   directly — the gyro bias IS a function of that temperature, so the pin
+//!   is ground truth and the integrator stands down. Pads without the pin,
+//!   and captures without temperatures, stay on the integrator.
 //! * The returned offset, the cold→warm lerp at the new state, replaces the
 //!   node's static `gyro_offset` for the tick — which is the whole point:
 //!   a pad with a capture reads drift-free from its first minute, not only
@@ -63,9 +68,15 @@ impl WarmupRuntime {
     }
 
     /// One engine tick: read the raw gyro triple, judge movement (the triple
-    /// past the capture's gate, plus `extra` from sticks and triggers),
-    /// integrate the thermal state, and return the offset to subtract now.
-    fn tick(&mut self, g_raw: [f32; 3], extra: bool, dt: f32) -> [f32; 3] {
+    /// past the capture's gate, plus `extra` from sticks and triggers), move
+    /// the thermal state, and return the offset to subtract now.
+    ///
+    /// When the pad reports a `temperature` pin and the capture measured a
+    /// temperature span, the state reads off the sensor directly: the gyro
+    /// bias IS a function of that temperature, so the pin is the ground
+    /// truth and the movement integrator rests. Without it — the common case
+    /// today — the integrator carries the estimate between put-downs.
+    fn tick(&mut self, g_raw: [f32; 3], extra: bool, dt: f32, temp: Option<f32>) -> [f32; 3] {
         let dt = dt as f64;
         let floor = self.capture.warm.floor;
         let at = self.capture.offset_at(self.thermal.state);
@@ -76,11 +87,16 @@ impl WarmupRuntime {
             self.last_move = self.clock;
             self.active_secs += dt;
         }
-        let warming = self.clock - self.last_move <= MOVE_HOLD_S;
         // τ comes from the capture; the pad's state never resets, so a
         // capture whose time constant is re-measured retimes, not restarts.
         self.thermal.tau_secs = self.capture.tau_secs();
-        self.thermal.step(dt, warming);
+        match temp.and_then(|t| self.capture.temp_state(t)) {
+            Some(ts) => self.thermal.state = ts,
+            None => {
+                let warming = self.clock - self.last_move <= MOVE_HOLD_S;
+                self.thermal.step(dt, warming);
+            }
+        }
         self.capture.offset_at(self.thermal.state)
     }
 
@@ -164,10 +180,18 @@ pub fn warmup_capture(dev: &str) -> Option<WarmupCapture> {
 /// Advance `dev`'s model one tick and return the gyro offset to subtract,
 /// or `None` for a pad without a capture. `extra` says a stick or trigger
 /// moved, which the gyro alone wouldn't show (thumb on a stick, pad still).
-pub fn warmup_tick(dev: &str, g_raw: [f32; 3], extra: bool, dt: f32) -> Option<[f32; 3]> {
+/// `temp` is the pad's IMU temperature in °C, when it reports one — see
+/// [`WarmupRuntime::tick`].
+pub fn warmup_tick(
+    dev: &str,
+    g_raw: [f32; 3],
+    extra: bool,
+    dt: f32,
+    temp: Option<f32>,
+) -> Option<[f32; 3]> {
     let mut reg = registry().lock().ok()?;
     let w = reg.get_mut(dev)?;
-    Some(w.tick(g_raw, extra, dt))
+    Some(w.tick(g_raw, extra, dt, temp))
 }
 
 #[cfg(test)]
@@ -181,7 +205,17 @@ mod tests {
             WarmupSample::new(0.0, [0.0, 0.0, 0.0], 1e-4, 0.0),
             WarmupSample::new(mins * 60.0, [d, 0.0, 0.0], 1e-4, mins * 55.0),
         ];
-        WarmupCapture::from_samples("testpad", 0, samples).unwrap()
+        WarmupCapture::from_samples("testpad", "testpad", 0, samples, "Testpad").unwrap()
+    }
+
+    /// The same capture, with IMU temperatures on its ends (24 → 36 °C).
+    fn capture_temp(dps: f32, mins: f64) -> WarmupCapture {
+        let mut c = capture(dps, mins);
+        c.cold.temp = Some(24.0);
+        c.warm.temp = Some(36.0);
+        c.samples[0].temp = Some(24.0);
+        c.samples[1].temp = Some(36.0);
+        c
     }
 
     /// The registry is global, and the harness runs tests in parallel, so
@@ -194,7 +228,7 @@ mod tests {
     #[test]
     fn a_pad_without_a_capture_is_left_alone() {
         assert_eq!(
-            warmup_tick("dev:uncaptured", [0.1, 0.0, 0.0], false, 0.01),
+            warmup_tick("dev:uncaptured", [0.1, 0.0, 0.0], false, 0.01, None),
             None
         );
     }
@@ -205,7 +239,7 @@ mod tests {
         setup(dev, capture(2.0, 10.0), 0.0);
         for _ in 0..6000 {
             // A resting pad inside its own noise: no movement.
-            let off = warmup_tick(dev, [1e-5, 0.0, 0.0], false, 0.01).unwrap();
+            let off = warmup_tick(dev, [1e-5, 0.0, 0.0], false, 0.01, None).unwrap();
             assert!(off[0].abs() < 1e-5, "offset stays cold: {off:?}");
         }
         assert_eq!(warmup_state(dev), Some(0.0));
@@ -218,9 +252,9 @@ mod tests {
         setup(dev, capture(2.0, 10.0), 0.0);
         // 20 minutes of movement: past 3τ, fully warm.
         for _ in 0..120_000 {
-            warmup_tick(dev, [5.0, 0.0, 0.0], false, 0.01);
+            warmup_tick(dev, [5.0, 0.0, 0.0], false, 0.01, None);
         }
-        let off = warmup_tick(dev, [5.0, 0.0, 0.0], false, 0.01).unwrap();
+        let off = warmup_tick(dev, [5.0, 0.0, 0.0], false, 0.01, None).unwrap();
         let state = warmup_state(dev).unwrap();
         assert!(state > 0.99, "warm after 20 min of use: {state}");
         assert!(
@@ -238,7 +272,7 @@ mod tests {
         // The gyro reads rest (pad on the lap, thumb moving), `extra` says a
         // stick moved: the pad warms.
         for _ in 0..120_000 {
-            warmup_tick(dev, [0.0, 0.0, 0.0], true, 0.01);
+            warmup_tick(dev, [0.0, 0.0, 0.0], true, 0.01, None);
         }
         assert!(warmup_state(dev).unwrap() > 0.99);
         unregister_warmup(dev);
@@ -249,7 +283,7 @@ mod tests {
         let dev = "dev:cooling";
         setup(dev, capture(2.0, 10.0), 1.0);
         for _ in 0..120_000 {
-            warmup_tick(dev, [0.0, 0.0, 0.0], false, 0.01);
+            warmup_tick(dev, [0.0, 0.0, 0.0], false, 0.01, None);
         }
         assert!(warmup_state(dev).unwrap() < 0.01, "cold after 20 min idle");
         unregister_warmup(dev);
@@ -261,7 +295,7 @@ mod tests {
         // A pad measured half warm at connect starts half warm, with the
         // capture's endpoints on both sides.
         setup(dev, capture(2.0, 10.0), 0.5);
-        let off = warmup_tick(dev, [1e-5, 0.0, 0.0], false, 0.01).unwrap();
+        let off = warmup_tick(dev, [1e-5, 0.0, 0.0], false, 0.01, None).unwrap();
         assert!(
             (off[0] - 1.0 / 2000.0).abs() < 1e-5,
             "halfway offset: {off:?}"
@@ -275,8 +309,56 @@ mod tests {
         setup(dev, capture(2.0, 10.0), 1.0);
         // A sleeping machine wakes: one huge dt, fully cold, no snap from
         // iterating many steps.
-        let off = warmup_tick(dev, [0.0, 0.0, 0.0], false, 3600.0).unwrap();
+        let off = warmup_tick(dev, [0.0, 0.0, 0.0], false, 3600.0, None).unwrap();
         assert!(off[0].abs() < 1e-7, "cold in one hour-long tick: {off:?}");
+        unregister_warmup(dev);
+    }
+
+    #[test]
+    fn the_temperature_pin_reads_state_directly() {
+        let dev = "dev:temp";
+        setup(dev, capture_temp(2.0, 10.0), 0.0);
+        // At the capture's warm temperature: fully warm, no usage minutes
+        // needed — the pin is the ground truth the integrator only guesses at.
+        let off = warmup_tick(dev, [0.0, 0.0, 0.0], false, 0.01, Some(36.0)).unwrap();
+        assert!(off[0] > 1.99 / 2000.0, "warm at warm temp: {off:?}");
+        assert!(warmup_state(dev).unwrap() > 0.99);
+        // Halfway between the capture's temperatures, halfway along the drift.
+        warmup_tick(dev, [0.0, 0.0, 0.0], false, 0.01, Some(30.0));
+        let st = warmup_state(dev).unwrap();
+        assert!((st - 0.5).abs() < 0.02, "midpoint temp: {st}");
+        // A cold snap reads cold: a pad taken off the radiator cools for real.
+        warmup_tick(dev, [0.0, 0.0, 0.0], false, 0.01, Some(24.0));
+        assert!(warmup_state(dev).unwrap() < 0.01, "cold at cold temp");
+        unregister_warmup(dev);
+    }
+
+    #[test]
+    fn no_temperature_falls_back_to_the_integrator() {
+        let dev = "dev:notemp";
+        setup(dev, capture_temp(2.0, 10.0), 0.0);
+        // The capture has temperatures; this pad never streams them (a
+        // firmware without the sensor, say): the movement integrator carries
+        // the estimate, exactly as for a capture with no temperatures at all.
+        for _ in 0..120_000 {
+            warmup_tick(dev, [5.0, 0.0, 0.0], false, 0.01, None);
+        }
+        assert!(
+            warmup_state(dev).unwrap() > 0.99,
+            "the integrator carries it"
+        );
+        unregister_warmup(dev);
+    }
+
+    #[test]
+    fn a_pin_outside_the_capture_span_clamps() {
+        // A capture learned in a warm room, played in a cold one: the pad
+        // sits below the capture's cold end; state floors at 0 and the
+        // offset is the cold one, the best the capture knows.
+        let dev = "dev:clamp";
+        setup(dev, capture_temp(2.0, 10.0), 1.0);
+        warmup_tick(dev, [0.0, 0.0, 0.0], false, 0.01, Some(10.0));
+        assert!(warmup_state(dev).unwrap() < 1e-3, "colder than cold: 0");
         unregister_warmup(dev);
     }
 }

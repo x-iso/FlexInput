@@ -108,7 +108,9 @@ enum Family {
 
 /// A pad's family from what it answered over SDP.
 fn family_of(info: Option<&keystore::DeviceInfo>) -> Family {
-    let Some(d) = info else { return Family::SwitchPro };
+    let Some(d) = info else {
+        return Family::SwitchPro;
+    };
     if (d.vid, d.pid) == (0x057E, 0x2009) {
         return Family::SwitchPro;
     }
@@ -121,7 +123,12 @@ fn family_of(info: Option<&keystore::DeviceInfo>) -> Family {
             return Family::Xbox;
         }
         match (d.vid, ControllerKind::detect("", Some(d.vid), Some(d.pid))) {
-            (0x054C, ControllerKind::DualShock4) => return Family::Sony { dualsense: false, edge: false },
+            (0x054C, ControllerKind::DualShock4) => {
+                return Family::Sony {
+                    dualsense: false,
+                    edge: false,
+                }
+            }
             (0x054C, ControllerKind::DualSense) => {
                 return Family::Sony {
                     dualsense: true,
@@ -239,10 +246,16 @@ impl XboxState {
                 self.pad.btn_ps = r[1] & 0x01 != 0;
             }
             // Four charge levels, in the low two bits.
-            0x04 if r.len() >= 2 => self.battery = Some([0.1, 0.4, 0.7, 1.0][(r[1] & 0x03) as usize]),
+            0x04 if r.len() >= 2 => {
+                self.battery = Some([0.1, 0.4, 0.7, 1.0][(r[1] & 0x03) as usize])
+            }
             _ => return None,
         }
-        Some(HidReading { dualsense: Some(self.pad), battery: self.battery, ..Default::default() })
+        Some(HidReading {
+            dualsense: Some(self.pad),
+            battery: self.battery,
+            ..Default::default()
+        })
     }
 }
 
@@ -331,7 +344,11 @@ pub enum Status {
     /// it: the panel said "1 of 1 connected" while no controller appeared
     /// anywhere, because a link being UP and a link DELIVERING REPORTS are
     /// different things and only the second produces a device.
-    Running { paired: usize, connected: usize, streaming: usize },
+    Running {
+        paired: usize,
+        connected: usize,
+        streaming: usize,
+    },
 }
 
 #[derive(Default)]
@@ -394,17 +411,28 @@ impl PairControl {
 
     /// Whether a search, or the pairing it found, is under way.
     pub fn busy(&self) -> bool {
-        matches!(self.phase(), PairPhase::Searching(_) | PairPhase::Pairing(_))
+        matches!(
+            self.phase(),
+            PairPhase::Searching(_) | PairPhase::Pairing(_)
+        )
     }
 
     /// What the current (or last) run is doing.
     pub fn phase(&self) -> PairPhase {
-        self.shared.pair_phase.lock().map(|p| p.clone()).unwrap_or_default()
+        self.shared
+            .pair_phase
+            .lock()
+            .map(|p| p.clone())
+            .unwrap_or_default()
     }
 
     /// What the transport itself is doing.
     pub fn status(&self) -> Status {
-        self.shared.status.lock().map(|s| s.clone()).unwrap_or_default()
+        self.shared
+            .status
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default()
     }
 
     /// Whether a usable radio was found. A pair button is pointless without
@@ -476,8 +504,10 @@ fn dongle_ids() -> Option<(u16, u16)> {
     };
     let mut it = raw.split(':');
     match (
-        it.next().and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
-        it.next().and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
+        it.next()
+            .and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
+        it.next()
+            .and_then(|v| u16::from_str_radix(v.trim_start_matches("0x"), 16).ok()),
     ) {
         (Some(v), Some(p)) => Some((v, p)),
         _ => {
@@ -696,15 +726,20 @@ fn pump_control(radio: &flexinput_btle::radio::Radio, link: &mut Link) {
         }
     }
     if let Some(ctl) = link.ctl_queue.pop_front() {
-        let _ = radio.with_dongle(|d| d.send_att_raw(link.conn, link.control.remote_cid, &ctl.frame));
+        let _ =
+            radio.with_dongle(|d| d.send_att_raw(link.conn, link.control.remote_cid, &ctl.frame));
         link.ctl_in_flight = Some((ctl, Instant::now()));
     }
 }
 
 /// A packet on the control channel: the answer to the transaction in flight.
 fn control_reply(link: &mut Link, payload: &[u8]) {
-    let Some(reply) = hidp::parse_control(payload) else { return };
-    let Some((ctl, _)) = link.ctl_in_flight.take() else { return };
+    let Some(reply) = hidp::parse_control(payload) else {
+        return;
+    };
+    let Some((ctl, _)) = link.ctl_in_flight.take() else {
+        return;
+    };
     let result = match reply {
         hidp::ControlReply::Data { report, .. } => Some(report.to_vec()),
         hidp::ControlReply::Handshake(code) => (code == hidp::HANDSHAKE_SUCCESSFUL).then(Vec::new),
@@ -743,9 +778,14 @@ fn serve_host(radio: &flexinput_btle::radio::Radio, link: &mut Link) {
         match req {
             HostRequest::Output(report) => {
                 let frame = hidp::output(&report);
-                let _ = radio.with_dongle(|d| d.send_att_raw(link.conn, link.interrupt.remote_cid, &frame));
+                let _ = radio
+                    .with_dongle(|d| d.send_att_raw(link.conn, link.interrupt.remote_cid, &frame));
             }
-            HostRequest::GetReport { id, kind: k, number } => link.ctl_queue.push_back(Ctl {
+            HostRequest::GetReport {
+                id,
+                kind: k,
+                number,
+            } => link.ctl_queue.push_back(Ctl {
                 frame: hidp::get_report(kind(k), number),
                 answer: Answer::Get(id),
             }),
@@ -771,7 +811,10 @@ fn start_link(link: &mut Link, adapter: Option<[u8; 6]>) -> Result<(), String> {
             {
                 let _ = adapter;
                 let d = link.info.as_ref().ok_or("no device record")?;
-                let name = link.name.clone().unwrap_or_else(|| "Bluetooth controller".into());
+                let name = link
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "Bluetooth controller".into());
                 // The pad's own address: its USB instance, and so its HidHide
                 // entry, stays the same across connections.
                 let serial: String = link.addr.iter().map(|b| format!("{b:02X}")).collect();
@@ -795,19 +838,23 @@ fn start_link(link: &mut Link, adapter: Option<[u8; 6]>) -> Result<(), String> {
             #[cfg(target_os = "linux")]
             {
                 let d = link.info.as_ref().ok_or("no device record")?;
-                let name = link.name.clone().unwrap_or_else(|| "Bluetooth controller".into());
+                let name = link
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "Bluetooth controller".into());
                 let phys = adapter.map(keystore::format_addr).unwrap_or_default();
                 let uniq = keystore::format_addr(link.addr);
-                let p = flexinput_virtual::Passthrough::create(&flexinput_virtual::PassthroughSpec {
-                    name: &name,
-                    phys: &phys,
-                    uniq: &uniq,
-                    bus: flexinput_virtual::BUS_BLUETOOTH,
-                    vid: d.vid,
-                    pid: d.pid,
-                    version: d.version,
-                    descriptor: &d.descriptor,
-                })?;
+                let p =
+                    flexinput_virtual::Passthrough::create(&flexinput_virtual::PassthroughSpec {
+                        name: &name,
+                        phys: &phys,
+                        uniq: &uniq,
+                        bus: flexinput_virtual::BUS_BLUETOOTH,
+                        vid: d.vid,
+                        pid: d.pid,
+                        version: d.version,
+                        descriptor: &d.descriptor,
+                    })?;
                 eprintln!(
                     "[bt-classic] {uniq} handed to the system as \"{name}\" ({:04x}:{:04x})",
                     d.vid, d.pid
@@ -885,8 +932,12 @@ fn publish(shared: &Shared, link: &Link, mut reading: HidReading) {
         hold_inactive_touch(&mut reading.touch2, &slot.reading.touch2);
     }
     let imu = slot.spike.push([
-        reading.gyro_x, reading.gyro_y, reading.gyro_z,
-        reading.accel_x, reading.accel_y, reading.accel_z,
+        reading.gyro_x,
+        reading.gyro_y,
+        reading.gyro_z,
+        reading.accel_x,
+        reading.accel_y,
+        reading.accel_z,
     ]);
     [reading.gyro_x, reading.gyro_y, reading.gyro_z] = [imu[0], imu[1], imu[2]];
     [reading.accel_x, reading.accel_y, reading.accel_z] = [imu[3], imu[4], imu[5]];
@@ -926,55 +977,55 @@ fn answer_signalling(
     // ⛔ Every command in the packet, not just the first — see
     // `l2cap::parse_signals`.
     for sig in l2cap::parse_signals(&pkt.payload) {
-    match sig.code {
-        l2cap::SIG_CONFIGURE_REQUEST => {
-            if let Some((dest, opts)) = l2cap::parse_configure_request(&sig.data) {
-                let remote = if dest == link.interrupt.local_cid {
-                    link.interrupt.remote_cid
-                } else {
-                    link.control.remote_cid
-                };
-                send(&l2cap::encode_signal(
-                    l2cap::SIG_CONFIGURE_RESPONSE,
-                    sig.identifier,
-                    &l2cap::configure_response(remote, &opts),
-                ));
-            }
-        }
-        l2cap::SIG_DISCONNECTION_REQUEST => {
-            let reply = l2cap::encode_signal(
-                l2cap::SIG_DISCONNECTION_RESPONSE,
-                sig.identifier,
-                &sig.data,
-            );
-            send(&reply);
-        }
-        // A channel requested once the HID pair is already up — an SDP query,
-        // typically. Refused out loud, because silence leaves the controller
-        // waiting on it.
-        l2cap::SIG_CONNECTION_REQUEST => {
-            if let Some((psm, their_cid)) = l2cap::parse_connection_request(&sig.data) {
-                if trace() {
-                    eprintln!(
-                        "[bt-classic] {} asked for PSM {psm:#06x} on a live link — refusing",
-                        keystore::format_addr(link.addr)
-                    );
+        match sig.code {
+            l2cap::SIG_CONFIGURE_REQUEST => {
+                if let Some((dest, opts)) = l2cap::parse_configure_request(&sig.data) {
+                    let remote = if dest == link.interrupt.local_cid {
+                        link.interrupt.remote_cid
+                    } else {
+                        link.control.remote_cid
+                    };
+                    send(&l2cap::encode_signal(
+                        l2cap::SIG_CONFIGURE_RESPONSE,
+                        sig.identifier,
+                        &l2cap::configure_response(remote, &opts),
+                    ));
                 }
-                send(&l2cap::encode_signal(
-                    l2cap::SIG_CONNECTION_RESPONSE,
-                    sig.identifier,
-                    &l2cap::connection_response(0, their_cid, 0x0002),
-                ));
             }
-        }
-        // ⭐ Information and Echo Requests, and anything unimplemented — see
-        // `l2cap::housekeeping_reply`. These were ignored here too.
-        _ => {
-            if let Some(reply) = l2cap::housekeeping_reply(&sig) {
+            l2cap::SIG_DISCONNECTION_REQUEST => {
+                let reply = l2cap::encode_signal(
+                    l2cap::SIG_DISCONNECTION_RESPONSE,
+                    sig.identifier,
+                    &sig.data,
+                );
                 send(&reply);
             }
+            // A channel requested once the HID pair is already up — an SDP query,
+            // typically. Refused out loud, because silence leaves the controller
+            // waiting on it.
+            l2cap::SIG_CONNECTION_REQUEST => {
+                if let Some((psm, their_cid)) = l2cap::parse_connection_request(&sig.data) {
+                    if trace() {
+                        eprintln!(
+                            "[bt-classic] {} asked for PSM {psm:#06x} on a live link — refusing",
+                            keystore::format_addr(link.addr)
+                        );
+                    }
+                    send(&l2cap::encode_signal(
+                        l2cap::SIG_CONNECTION_RESPONSE,
+                        sig.identifier,
+                        &l2cap::connection_response(0, their_cid, 0x0002),
+                    ));
+                }
+            }
+            // ⭐ Information and Echo Requests, and anything unimplemented — see
+            // `l2cap::housekeeping_reply`. These were ignored here too.
+            _ => {
+                if let Some(reply) = l2cap::housekeeping_reply(&sig) {
+                    send(&reply);
+                }
+            }
         }
-    }
     }
 }
 
@@ -996,7 +1047,10 @@ fn warn_about_foreign_keys(
 ) {
     let Some(ours) = ours else { return };
     if trace() {
-        eprintln!("[bt-classic] this adapter is {}", keystore::format_addr(ours));
+        eprintln!(
+            "[bt-classic] this adapter is {}",
+            keystore::format_addr(ours)
+        );
     }
     for (addr, p) in known {
         match p.adapter {
@@ -1053,7 +1107,8 @@ fn run_inner(shared: &Arc<Shared>) {
     let mut known_at = Instant::now();
     // Pads nothing here reads (see `Family::Unsupported`): neither paged nor
     // answered, and said once.
-    let unusable = |devices: &std::collections::BTreeMap<String, keystore::DeviceInfo>, a: [u8; 6]| {
+    let unusable = |devices: &std::collections::BTreeMap<String, keystore::DeviceInfo>,
+                    a: [u8; 6]| {
         not_readable(family_of(devices.get(&keystore::format_addr(a)))).is_some()
     };
     let mut said_unusable: HashSet<[u8; 6]> = HashSet::new();
@@ -1164,7 +1219,9 @@ fn run_inner(shared: &Arc<Shared>) {
                 continue;
             }
         }
-        let (Some(r), Some(sub)) = (radio.as_ref(), sub.as_ref()) else { continue };
+        let (Some(r), Some(sub)) = (radio.as_ref(), sub.as_ref()) else {
+            continue;
+        };
 
         // ── Drop links that have gone quiet ──────────────────────────────
         //
@@ -1181,7 +1238,10 @@ fn run_inner(shared: &Arc<Shared>) {
         links.retain(|l| {
             let alive = !streams(l.family) || l.last.elapsed() < STALE;
             if !alive {
-                eprintln!("[bt-classic] {} disconnected", keystore::format_addr(l.addr));
+                eprintln!(
+                    "[bt-classic] {} disconnected",
+                    keystore::format_addr(l.addr)
+                );
                 shared.pads.lock().unwrap().remove(&l.addr);
                 let _ = r.with_dongle(|d| d.disconnect(l.conn));
             }
@@ -1223,7 +1283,11 @@ fn run_inner(shared: &Arc<Shared>) {
         if !someone_streaming && Instant::now() >= next_try && links.len() < MAX_LINKS {
             // With a link up the lease belongs to the controller that is
             // actually playing; with none, to listening for one.
-            let gap = if links.is_empty() { PAGE_EAGER } else { PAGE_FALLBACK };
+            let gap = if links.is_empty() {
+                PAGE_EAGER
+            } else {
+                PAGE_FALLBACK
+            };
             // ⛔ Set from the END of the attempt, below — never here. Timing
             // the gap from the start subtracts the page's own patience from it,
             // and a 3 s gap behind a 2 s page leaves one second of listening in
@@ -1256,15 +1320,19 @@ fn run_inner(shared: &Arc<Shared>) {
                             }
                             Err(e) => {
                                 if said_unusable.insert(addr) {
-                                    eprintln!("[bt-classic] {text} connected but can't be used: {e}");
+                                    eprintln!(
+                                        "[bt-classic] {text} connected but can't be used: {e}"
+                                    );
                                 }
                                 let _ = r.with_dongle(|d| d.disconnect(link.conn));
                             }
                         }
                     }
                     Err(ref e) if trace() => {
-                        eprintln!("[bt-classic] page {} failed: {e}",
-                            keystore::format_addr(addr));
+                        eprintln!(
+                            "[bt-classic] page {} failed: {e}",
+                            keystore::format_addr(addr)
+                        );
                         let due = last_note
                             .map(|t: Instant| t.elapsed() > NOTE_REPEAT)
                             .unwrap_or(true);
@@ -1307,11 +1375,19 @@ fn run_inner(shared: &Arc<Shared>) {
             .lock()
             // A pad that reports only on change and has reported once is
             // streaming, quiet or not — see the staleness rule above.
-            .map(|p| p.values().filter(|s| !streams(s.family) || s.last.elapsed() < STALE).count())
+            .map(|p| {
+                p.values()
+                    .filter(|s| !streams(s.family) || s.last.elapsed() < STALE)
+                    .count()
+            })
             .unwrap_or(0);
         set_status(
             shared,
-            Status::Running { paired: known.len(), connected: links.len(), streaming },
+            Status::Running {
+                paired: known.len(),
+                connected: links.len(),
+                streaming,
+            },
         );
 
         // ── A pairing search, while the UI wants one ─────────────────────
@@ -1335,7 +1411,8 @@ fn run_inner(shared: &Arc<Shared>) {
                 s.heard.clear();
                 s.round_over = false;
                 match r.with_dongle(|d| {
-                    d.set_inquiry_mode(0x01).and_then(|()| d.start_inquiry(SEARCH_ROUND))
+                    d.set_inquiry_mode(0x01)
+                        .and_then(|()| d.start_inquiry(SEARCH_ROUND))
                 }) {
                     Ok(_) => s.running = true,
                     Err(e) => {
@@ -1426,7 +1503,10 @@ fn run_inner(shared: &Arc<Shared>) {
                 // ⭐ A link that went down is dropped NOW, not after `STALE`.
                 // Until it is, a controller calling straight back is taken for
                 // one that is already connected and ignored below.
-                flexinput_btle::Event::DisconnectionComplete { conn_handle, reason } => {
+                flexinput_btle::Event::DisconnectionComplete {
+                    conn_handle,
+                    reason,
+                } => {
                     if let Some(i) = links.iter().position(|l| l.conn == conn_handle) {
                         let gone = links.remove(i);
                         eprintln!(
@@ -1442,9 +1522,11 @@ fn run_inner(shared: &Arc<Shared>) {
                 // comes up anyway, moments later, with no one waiting for it —
                 // and a controller connected to a link we ignore can never
                 // call again. Closing it lets it retry cleanly.
-                flexinput_btle::Event::ConnectionComplete { status: 0, conn_handle, address }
-                    if !links.iter().any(|l| l.conn == conn_handle) =>
-                {
+                flexinput_btle::Event::ConnectionComplete {
+                    status: 0,
+                    conn_handle,
+                    address,
+                } if !links.iter().any(|l| l.conn == conn_handle) => {
                     eprintln!(
                         "[bt-classic] {} came up untracked — closing it so it can call again",
                         keystore::format_addr(address)
@@ -1543,9 +1625,8 @@ fn run_inner(shared: &Arc<Shared>) {
                 frame.push(0xA2);
                 let counter = link.next_counter();
                 frame.extend_from_slice(&switch_pro_spi_request(*addr, *len, counter));
-                let _ = r.with_dongle(|d| {
-                    d.send_att_raw(link.conn, link.interrupt.remote_cid, &frame)
-                });
+                let _ =
+                    r.with_dongle(|d| d.send_att_raw(link.conn, link.interrupt.remote_cid, &frame));
             }
         }
 
@@ -1569,12 +1650,15 @@ fn run_inner(shared: &Arc<Shared>) {
                 frame.push(0xA2);
                 let counter = link.next_counter();
                 frame.extend_from_slice(&switch_pro_enable_vibration(counter));
-                let _ = r.with_dongle(|d| {
-                    d.send_att_raw(link.conn, link.interrupt.remote_cid, &frame)
-                });
+                let _ =
+                    r.with_dongle(|d| d.send_att_raw(link.conn, link.interrupt.remote_cid, &frame));
             }
-            let Some(out) = staged.get(&link.addr).copied() else { continue };
-            let Some(send) = link.switch_pacer.next(Instant::now(), &out) else { continue };
+            let Some(out) = staged.get(&link.addr).copied() else {
+                continue;
+            };
+            let Some(send) = link.switch_pacer.next(Instant::now(), &out) else {
+                continue;
+            };
             let counter = link.next_counter();
             let (report, am) = switch_rumble_report(&send, counter);
             link.switch_pacer.modulated = am;
@@ -1593,7 +1677,9 @@ fn run_inner(shared: &Arc<Shared>) {
         // faster than the gap — a whole output report each time, as the HID
         // path sends it.
         for link in links.iter_mut() {
-            let Family::Sony { dualsense, .. } = link.family else { continue };
+            let Family::Sony { dualsense, .. } = link.family else {
+                continue;
+            };
             if !link.full
                 && link.full_tries < FULL_ATTEMPTS
                 && link.full_next.is_none_or(|t| Instant::now() >= t)
@@ -1605,7 +1691,9 @@ fn run_inner(shared: &Arc<Shared>) {
                     answer: Answer::Ignore,
                 });
             }
-            let Some(out) = staged.get(&link.addr).copied() else { continue };
+            let Some(out) = staged.get(&link.addr).copied() else {
+                continue;
+            };
             let since = link.rumble_at.map(|t| t.elapsed());
             if !link.full || since.is_some_and(|d| d < RUMBLE_MIN_GAP) {
                 continue;
@@ -1613,7 +1701,12 @@ fn run_inner(shared: &Arc<Shared>) {
             if link.rumble_sent == Some(out) && since.is_some_and(|d| d < RUMBLE_HEARTBEAT) {
                 continue;
             }
-            let report = sony_bt_output(&out, dualsense, &mut link.sony_seq, &mut link.lightbar_set_up);
+            let report = sony_bt_output(
+                &out,
+                dualsense,
+                &mut link.sony_seq,
+                &mut link.lightbar_set_up,
+            );
             let frame = hidp::output(&report);
             let _ = r.with_dongle(|d| d.send_att_raw(link.conn, link.interrupt.remote_cid, &frame));
             link.rumble_sent = Some(out);
@@ -1622,7 +1715,9 @@ fn run_inner(shared: &Arc<Shared>) {
 
         // ── Xbox: rumble ─────────────────────────────────────────────────
         for link in links.iter_mut().filter(|l| l.family == Family::Xbox) {
-            let Some(out) = staged.get(&link.addr).copied() else { continue };
+            let Some(out) = staged.get(&link.addr).copied() else {
+                continue;
+            };
             let since = link.rumble_at.map(|t| t.elapsed());
             if since.is_some_and(|d| d < XBOX_RUMBLE_GAP) {
                 continue;
@@ -1680,9 +1775,9 @@ fn run_inner(shared: &Arc<Shared>) {
             if pkt.cid != link.interrupt.local_cid {
                 continue;
             }
-        // The leading byte is the HID transaction header (`0xa1` = DATA on the
-        // input pipe), not part of the report. Handing it to the parser shifts
-        // every field by one and yields plausible nonsense.
+            // The leading byte is the HID transaction header (`0xa1` = DATA on the
+            // input pipe), not part of the report. Handing it to the parser shifts
+            // every field by one and yields plausible nonsense.
             if pkt.payload.len() < 2 || pkt.payload[0] != 0xA1 {
                 continue;
             }
@@ -1693,7 +1788,9 @@ fn run_inner(shared: &Arc<Shared>) {
                         // Any report proves the link alive, the short one the
                         // pad sends before it is asked for the full one too.
                         link.last = Instant::now();
-                        let Some(g) = parse_sony_bt(report, dualsense) else { continue };
+                        let Some(g) = parse_sony_bt(report, dualsense) else {
+                            continue;
+                        };
                         if !link.full {
                             link.full = true;
                             if trace() {
@@ -1707,7 +1804,9 @@ fn run_inner(shared: &Arc<Shared>) {
                     }
                     Family::Xbox => {
                         link.last = Instant::now();
-                        let Some(g) = link.xbox.take(report) else { continue };
+                        let Some(g) = link.xbox.take(report) else {
+                            continue;
+                        };
                         took_report(shared, link, g);
                     }
                     Family::Passthrough => {
@@ -1785,20 +1884,28 @@ fn run_inner(shared: &Arc<Shared>) {
                             "[bt-classic] {} stick calibration: L x {}..{}..{} y {}..{}..{} | \
                              R x {}..{}..{} y {}..{}..{} (user cal L {} R {})",
                             keystore::format_addr(link.addr),
-                            c.l_x.min, c.l_x.center, c.l_x.max,
-                            c.l_y.min, c.l_y.center, c.l_y.max,
-                            c.r_x.min, c.r_x.center, c.r_x.max,
-                            c.r_y.min, c.r_y.center, c.r_y.max,
-                            user(2), user(3),
+                            c.l_x.min,
+                            c.l_x.center,
+                            c.l_x.max,
+                            c.l_y.min,
+                            c.l_y.center,
+                            c.l_y.max,
+                            c.r_x.min,
+                            c.r_x.center,
+                            c.r_x.max,
+                            c.r_y.min,
+                            c.r_y.center,
+                            c.r_y.max,
+                            user(2),
+                            user(3),
                         );
                     }
                 }
                 continue;
             }
-            let Some(reading) = parse_switch_pro_report_calibrated(
-                &pkt.payload[1..],
-                link.calib.as_ref(),
-            ) else {
+            let Some(reading) =
+                parse_switch_pro_report_calibrated(&pkt.payload[1..], link.calib.as_ref())
+            else {
                 continue;
             };
             took_report(shared, link, reading);
@@ -1995,7 +2102,10 @@ fn pair_one(
                 if !retryable || attempt == 3 || shared.pair_cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                set_phase(shared, PairPhase::Pairing(format!("{text} (attempt {})", attempt + 1)));
+                set_phase(
+                    shared,
+                    PairPhase::Pairing(format!("{text} (attempt {})", attempt + 1)),
+                );
                 std::thread::sleep(Duration::from_millis(600));
             }
         }
@@ -2058,7 +2168,15 @@ fn adopt(
     cid_base: u16,
     info: Option<keystore::DeviceInfo>,
 ) -> Result<Link, String> {
-    bring_up(sub, addr, key, cid_base, flexinput_btle::NO_PAGE, 0x0000, info)
+    bring_up(
+        sub,
+        addr,
+        key,
+        cid_base,
+        flexinput_btle::NO_PAGE,
+        0x0000,
+        info,
+    )
 }
 
 /// Page a known device and bring its HID interrupt channel up.
@@ -2165,28 +2283,36 @@ fn bring_up(
     // start and asks for anything it does not offer, so this no longer has to
     // guess which end of the link intends to open the channels — a guess that
     // was wrong in one direction or the other on every reconnection.
-    let (control, interrupt) =
-        match dongle.l2cap_hid(link.conn_handle, cid_base, Duration::from_secs(6), &mut quiet) {
-            Ok(channels) => channels,
-            Err(e) => {
-                // ⛔ **Take the link down, or the controller is stranded.**
-                //
-                // By this point the link is up, authenticated and encrypted —
-                // only the HID channels failed. Returning the error used to
-                // leave that link standing: the controller was still connected
-                // to us at the radio level, so it could not call again, and
-                // this side no longer tracked it, so nothing would ever use or
-                // close it. The pad sat "searching for its host" until it
-                // switched itself off, and only restarting it gave a second
-                // attempt. A clean disconnect lets it call straight back.
-                let closed = dongle.disconnect_and_wait(link.conn_handle, Duration::from_millis(800));
-                quiet(&format!(
-                    "HID setup failed — link {}",
-                    if closed { "closed so the controller can call again" } else { "close not confirmed" }
-                ));
-                return Err(e.to_string());
-            }
-        };
+    let (control, interrupt) = match dongle.l2cap_hid(
+        link.conn_handle,
+        cid_base,
+        Duration::from_secs(6),
+        &mut quiet,
+    ) {
+        Ok(channels) => channels,
+        Err(e) => {
+            // ⛔ **Take the link down, or the controller is stranded.**
+            //
+            // By this point the link is up, authenticated and encrypted —
+            // only the HID channels failed. Returning the error used to
+            // leave that link standing: the controller was still connected
+            // to us at the radio level, so it could not call again, and
+            // this side no longer tracked it, so nothing would ever use or
+            // close it. The pad sat "searching for its host" until it
+            // switched itself off, and only restarting it gave a second
+            // attempt. A clean disconnect lets it call straight back.
+            let closed = dongle.disconnect_and_wait(link.conn_handle, Duration::from_millis(800));
+            quiet(&format!(
+                "HID setup failed — link {}",
+                if closed {
+                    "closed so the controller can call again"
+                } else {
+                    "close not confirmed"
+                }
+            ));
+            return Err(e.to_string());
+        }
+    };
     // ⭐ What it is, asked once and kept: a pairing made before device
     // records existed, or one that didn't answer while pairing. Asked after
     // the HID channels so the pad's own setup isn't kept waiting; the few
@@ -2198,7 +2324,10 @@ fn bring_up(
             Ok(rec) => {
                 let d = device_info(rec);
                 if let Err(e) = keystore::put_device(addr, &d) {
-                    eprintln!("[bt-classic] {}: device record not saved: {e}", keystore::format_addr(addr));
+                    eprintln!(
+                        "[bt-classic] {}: device record not saved: {e}",
+                        keystore::format_addr(addr)
+                    );
                 }
                 info = Some(d);
             }
@@ -2244,8 +2373,12 @@ fn bring_up(
 fn kind_of(family: Family) -> Option<ControllerKind> {
     match family {
         Family::SwitchPro => Some(ControllerKind::SwitchPro),
-        Family::Sony { dualsense: true, .. } => Some(ControllerKind::DualSense),
-        Family::Sony { dualsense: false, .. } => Some(ControllerKind::DualShock4),
+        Family::Sony {
+            dualsense: true, ..
+        } => Some(ControllerKind::DualSense),
+        Family::Sony {
+            dualsense: false, ..
+        } => Some(ControllerKind::DualShock4),
         Family::Xbox => Some(ControllerKind::XInput),
         Family::Passthrough | Family::Unsupported => None,
     }
@@ -2253,7 +2386,11 @@ fn kind_of(family: Family) -> Option<ControllerKind> {
 
 /// `btc:<kind slug>:<address hex>`, the shape the UI reads a pad's kind from.
 fn device_id(kind: ControllerKind, addr: [u8; 6]) -> String {
-    format!("btc:{}:{}", kind.id_slug(), addr.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    format!(
+        "btc:{}:{}",
+        kind.id_slug(),
+        addr.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    )
 }
 
 /// The address back out of a [`device_id`]; `None` for anybody else's id.
@@ -2270,7 +2407,9 @@ fn parse_device_id(id: &str) -> Option<[u8; 6]> {
 }
 
 impl DeviceBackend for ClassicBtBackend {
-    fn name(&self) -> &'static str { "BT Classic" }
+    fn name(&self) -> &'static str {
+        "BT Classic"
+    }
 
     fn enumerate(&mut self) -> Vec<PhysicalDevice> {
         let pads = self.shared.pads.lock().unwrap();
@@ -2308,10 +2447,18 @@ impl DeviceBackend for ClassicBtBackend {
     }
 
     fn send(&mut self, device_id: &str, pin_id: &str, signal: Signal) {
-        let Some(addr) = parse_device_id(device_id) else { return };
+        let Some(addr) = parse_device_id(device_id) else {
+            return;
+        };
         let f = match signal {
             Signal::Float(f) => f.clamp(0.0, 1.0),
-            Signal::Bool(b) => if b { 1.0 } else { 0.0 },
+            Signal::Bool(b) => {
+                if b {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
             _ => return,
         };
         // Each pin in its own range, as the HID path scales it: rumble is a
@@ -2325,9 +2472,19 @@ impl DeviceBackend for ClassicBtBackend {
     /// Applied to the pad's filter on the transport thread's side of the
     /// pads lock. A pad that hasn't sent a report yet has no filter to set;
     /// the settings arrive again next tick.
-    fn set_spike_filter(&mut self, device_id: &str, enabled: bool, sensitivity_pct: f32, window: u8) {
-        let Some(addr) = parse_device_id(device_id) else { return };
-        let Ok(mut pads) = self.shared.pads.lock() else { return };
+    fn set_spike_filter(
+        &mut self,
+        device_id: &str,
+        enabled: bool,
+        sensitivity_pct: f32,
+        window: u8,
+    ) {
+        let Some(addr) = parse_device_id(device_id) else {
+            return;
+        };
+        let Ok(mut pads) = self.shared.pads.lock() else {
+            return;
+        };
         if let Some(p) = pads.get_mut(&addr) {
             p.spike.bind_capture(device_id);
             p.spike.set_config(enabled, sensitivity_pct, window);
@@ -2348,8 +2505,13 @@ impl DeviceBackend for ClassicBtBackend {
     fn poll(&mut self) -> Vec<(String, String, Signal)> {
         let pads = self.shared.pads.lock().unwrap();
         let mut out = Vec::with_capacity(pads.len() * 32);
-        for p in pads.values().filter(|p| !streams(p.family) || p.last.elapsed() < STALE) {
-            let Some(kind) = kind_of(p.family) else { continue };
+        for p in pads
+            .values()
+            .filter(|p| !streams(p.family) || p.last.elapsed() < STALE)
+        {
+            let Some(kind) = kind_of(p.family) else {
+                continue;
+            };
             let dev = device_id(kind, p.address);
             let g = &p.reading;
             // Motion: the pads that have it.
@@ -2366,7 +2528,9 @@ impl DeviceBackend for ClassicBtBackend {
                 }
             }
             match p.family {
-                Family::Sony { dualsense, edge } => push_sony_reading(&mut out, &dev, g, dualsense, edge),
+                Family::Sony { dualsense, edge } => {
+                    push_sony_reading(&mut out, &dev, g, dualsense, edge)
+                }
                 // Same positional pins; see `XboxState`.
                 Family::Xbox => push_sony_reading(&mut out, &dev, g, false, false),
                 _ => {
@@ -2375,6 +2539,9 @@ impl DeviceBackend for ClassicBtBackend {
                     }
                     if let Some(b) = g.battery {
                         out.push((dev.clone(), "battery".into(), Signal::Float(b)));
+                    }
+                    if let Some(t) = g.temperature {
+                        out.push((dev.clone(), "temperature".into(), Signal::Float(t)));
                     }
                 }
             }
@@ -2442,10 +2609,17 @@ mod tests {
             "accel magnitude {mag} is not one gravity — offsets, byte order or              scale is wrong (raw was -624, 9, 4255)",
         );
         // Resting on a desk: gravity almost entirely on the vertical axis.
-        assert!(g.accel_z > 0.11, "gravity not on the vertical axis: {}", g.accel_z);
+        assert!(
+            g.accel_z > 0.11,
+            "gravity not on the vertical axis: {}",
+            g.accel_z
+        );
         // And a still controller reads a near-zero rate.
         let spin = g.gyro_x.abs() + g.gyro_y.abs() + g.gyro_z.abs();
-        assert!(spin < 0.01, "a resting controller reported {spin} of rotation");
+        assert!(
+            spin < 0.01,
+            "a resting controller reported {spin} of rotation"
+        );
     }
 
     /// ⛔ The HID transaction header is NOT part of the report.
@@ -2476,17 +2650,35 @@ mod tests {
         assert!(sb.btn_a, "A not decoded");
         let mut out = Vec::new();
         push_switch_pro_buttons(&mut out, "test", &sb);
-        let east = out.iter().find(|(_, p, _)| p == "btn_east").expect("btn_east pin");
-        assert!(matches!(east.2, Signal::Bool(true)), "A must publish as EAST");
-        let south = out.iter().find(|(_, p, _)| p == "btn_south").expect("btn_south pin");
-        assert!(matches!(south.2, Signal::Bool(false)), "A must not publish as south");
+        let east = out
+            .iter()
+            .find(|(_, p, _)| p == "btn_east")
+            .expect("btn_east pin");
+        assert!(
+            matches!(east.2, Signal::Bool(true)),
+            "A must publish as EAST"
+        );
+        let south = out
+            .iter()
+            .find(|(_, p, _)| p == "btn_south")
+            .expect("btn_south pin");
+        assert!(
+            matches!(south.2, Signal::Bool(false)),
+            "A must not publish as south"
+        );
     }
 
     #[test]
     fn a_device_id_parses_back_to_its_address() {
         let a = [0xda, 0x2d, 0x16, 0x0f, 0x01, 0x69];
-        assert_eq!(parse_device_id(&device_id(ControllerKind::SwitchPro, a)), Some(a));
-        assert_eq!(parse_device_id(&device_id(ControllerKind::DualSense, a)), Some(a));
+        assert_eq!(
+            parse_device_id(&device_id(ControllerKind::SwitchPro, a)),
+            Some(a)
+        );
+        assert_eq!(
+            parse_device_id(&device_id(ControllerKind::DualSense, a)),
+            Some(a)
+        );
         assert_eq!(parse_device_id("gilrs:switch_pro:0"), None);
         assert_eq!(parse_device_id("btc:switch_pro:da2d"), None);
     }
@@ -2495,14 +2687,28 @@ mod tests {
     fn a_device_id_is_stable_and_address_tagged() {
         let a = [0xda, 0x2d, 0x16, 0x0f, 0x01, 0x69];
         // ⛔ Unchanged for the Switch Pro: saved patches name it this way.
-        assert_eq!(device_id(ControllerKind::SwitchPro, a), "btc:switch_pro:da2d160f0169");
-        assert_eq!(device_id(ControllerKind::DualShock4, a), "btc:ds4:da2d160f0169");
+        assert_eq!(
+            device_id(ControllerKind::SwitchPro, a),
+            "btc:switch_pro:da2d160f0169"
+        );
+        assert_eq!(
+            device_id(ControllerKind::DualShock4, a),
+            "btc:ds4:da2d160f0169"
+        );
         // Two controllers must not collide.
-        assert_ne!(device_id(ControllerKind::SwitchPro, a), device_id(ControllerKind::SwitchPro, [0; 6]));
+        assert_ne!(
+            device_id(ControllerKind::SwitchPro, a),
+            device_id(ControllerKind::SwitchPro, [0; 6])
+        );
     }
 
     fn info(vid: u16, pid: u16, descriptor: &[u8]) -> keystore::DeviceInfo {
-        keystore::DeviceInfo { vid, pid, version: 0x0100, descriptor: descriptor.to_vec() }
+        keystore::DeviceInfo {
+            vid,
+            pid,
+            version: 0x0100,
+            descriptor: descriptor.to_vec(),
+        }
     }
 
     /// ⛔ A pairing with no device record is a Switch Pro: every one made
@@ -2510,7 +2716,10 @@ mod tests {
     #[test]
     fn families_follow_the_device_record() {
         assert_eq!(family_of(None), Family::SwitchPro);
-        assert_eq!(family_of(Some(&info(0x057E, 0x2009, &[0x05]))), Family::SwitchPro);
+        assert_eq!(
+            family_of(Some(&info(0x057E, 0x2009, &[0x05]))),
+            Family::SwitchPro
+        );
         let ds = family_of(Some(&info(0x054C, 0x0CE6, &[0x05])));
         let edge = family_of(Some(&info(0x054C, 0x0DF2, &[0x05])));
         let ds4 = family_of(Some(&info(0x054C, 0x09CC, &[0x05])));
@@ -2523,14 +2732,35 @@ mod tests {
             }
         } else {
             assert_eq!(xbox, Family::Xbox);
-            assert_eq!(ds, Family::Sony { dualsense: true, edge: false });
-            assert_eq!(edge, Family::Sony { dualsense: true, edge: true });
-            assert_eq!(ds4, Family::Sony { dualsense: false, edge: false });
+            assert_eq!(
+                ds,
+                Family::Sony {
+                    dualsense: true,
+                    edge: false
+                }
+            );
+            assert_eq!(
+                edge,
+                Family::Sony {
+                    dualsense: true,
+                    edge: true
+                }
+            );
+            assert_eq!(
+                ds4,
+                Family::Sony {
+                    dualsense: false,
+                    edge: false
+                }
+            );
         }
         // Everything else with a HID service goes to the system, everywhere.
         assert_eq!(other, Family::Passthrough);
         assert_eq!(no_hid, Family::Unsupported);
-        assert_eq!(not_readable(Family::Unsupported), Some(unsupported_reason()));
+        assert_eq!(
+            not_readable(Family::Unsupported),
+            Some(unsupported_reason())
+        );
         assert_eq!(not_readable(Family::SwitchPro), None);
     }
 
@@ -2559,7 +2789,10 @@ mod tests {
         assert!(ds.btn_ps && ds.btn_options && !ds.btn_create);
         // A guide report of its own takes the guide button over from then on.
         assert!(x.take(&[0x02, 0x00]).unwrap().dualsense.unwrap().btn_ps == false);
-        assert!(!x.take(&r).unwrap().dualsense.unwrap().btn_ps, "the state report's bit is no longer the guide");
+        assert!(
+            !x.take(&r).unwrap().dualsense.unwrap().btn_ps,
+            "the state report's bit is no longer the guide"
+        );
         // The battery, in four steps.
         assert_eq!(x.take(&[0x04, 0x02]).unwrap().battery, Some(0.7));
         // The original Xbox One S's 16-byte layout.
@@ -2576,10 +2809,18 @@ mod tests {
     fn passthrough_pads_are_not_listed_here() {
         assert_eq!(kind_of(Family::Passthrough), None);
         assert_eq!(kind_of(Family::Unsupported), None);
-        assert_eq!(kind_of(Family::Sony { dualsense: false, edge: false }), Some(ControllerKind::DualShock4));
+        assert_eq!(
+            kind_of(Family::Sony {
+                dualsense: false,
+                edge: false
+            }),
+            Some(ControllerKind::DualShock4)
+        );
         assert_eq!(kind_of(Family::Xbox), Some(ControllerKind::XInput));
         // Only the pads that stream are timed out by silence.
-        assert!(streams(Family::SwitchPro) && !streams(Family::Xbox) && !streams(Family::Passthrough));
+        assert!(
+            streams(Family::SwitchPro) && !streams(Family::Xbox) && !streams(Family::Passthrough)
+        );
     }
 
     /// ⛔ The dongle selector must not silently fall back on a typo.

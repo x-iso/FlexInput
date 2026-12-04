@@ -25,6 +25,7 @@ use flexinput_devices::click_gate::{
 use flexinput_devices::gyro::{ACCEL_REF_G, GYRO_REF_DPS};
 use serde_json::Value;
 
+use crate::canvas::viewer::glyphs;
 use crate::canvas::Canvas;
 
 // ── Layout / typography constants ────────────────────────────────────────────
@@ -1349,23 +1350,7 @@ fn cal_file_receive(
             if let Some(n) = canvas.snarl.get_node_mut(node_id) {
                 cal_file_apply(&mut n.params, &file);
             }
-            // Nothing running may finish on top of what was just loaded, and the
-            // Click jolts window has its own idea of what was set by hand.
-            close_click_jolt_window(ctx, node_id, dev_id);
-            ctx.data_mut(|d| {
-                if let Some(mut st) = d.get_temp::<WindowState>(state_id(node_id)) {
-                    st.spikes.cancel(dev_id);
-                    d.insert_temp(
-                        state_id(node_id),
-                        WindowState {
-                            scope_win_ms: st.scope_win_ms,
-                            ..Default::default()
-                        },
-                    );
-                }
-                d.insert_temp(orient_baseline_id(node_id), OrientBaseline::default());
-            });
-            mark_calibrated(ctx, node_id);
+            cal_after_replace(ctx, node_id, dev_id);
             let from = if file.device.is_empty() || file.device == display_name {
                 String::new()
             } else {
@@ -1384,6 +1369,60 @@ fn cal_file_receive(
             },
         )
     });
+}
+
+/// A node's calibration is now what a file or the type's default says: stop
+/// anything running that would land on top of it, drop the window's stale
+/// session state, light the completion glow. A learned warm-up capture and
+/// the profile picks are app data for the pad's model — a settings file,
+/// a default, and this reset all leave them alone.
+fn cal_after_replace(ctx: &egui::Context, node_id: NodeId, dev_id: &str) {
+    // Nothing running may finish on top of what was just loaded.
+    close_click_jolt_window(ctx, node_id, dev_id);
+    ctx.data_mut(|d| {
+        if let Some(mut st) = d.get_temp::<WindowState>(state_id(node_id)) {
+            st.spikes.cancel(dev_id);
+            d.insert_temp(
+                state_id(node_id),
+                WindowState {
+                    scope_win_ms: st.scope_win_ms,
+                    ..Default::default()
+                },
+            );
+        }
+        d.insert_temp(orient_baseline_id(node_id), OrientBaseline::default());
+    });
+    mark_calibrated(ctx, node_id);
+}
+
+/// Put a node back to its type's default: what the default carries goes in,
+/// every other [`CAL_FILE_KEYS`] setting goes back to stock — the same rule
+/// [`cal_file_apply`] uses for files. What was measured off the pad is in
+/// the default's exclusion list, so a reset restores a new pad of the type's
+/// starting point, not another unit's offsets.
+fn cal_default_apply(
+    params: &mut HashMap<String, Value>,
+    defaults: &serde_json::Map<String, Value>,
+) {
+    for key in CAL_FILE_KEYS {
+        match defaults.get(*key).filter(|v| !v.is_null()) {
+            Some(v) => {
+                params.insert(key.to_string(), v.clone());
+            }
+            None => {
+                params.remove(*key);
+            }
+        }
+    }
+}
+
+/// The kind name a display name carries: "DualSense #2" → "DualSense", for
+/// "the default for every {kind} you add".
+fn cal_kind(display_name: &str) -> &str {
+    display_name
+        .rsplit_once(" #")
+        .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
+        .map_or(display_name, |(base, _)| base)
 }
 
 /// The result of the last save or load, for a few seconds.
@@ -1408,24 +1447,51 @@ fn cal_file_status_line(ui: &mut egui::Ui, node_id: NodeId) {
 }
 
 /// What the title bar's buttons were clicked for this frame.
-#[derive(Default)]
 struct CalFileClicks {
     save: bool,
     load: bool,
     save_default: bool,
+    reset: bool,
+    /// The buttons' rects, laid out right to left: load, save, star, reset.
+    rects: [egui::Rect; 4],
 }
 
-/// Save, Load and Save as default, in the window's title bar.
+impl Default for CalFileClicks {
+    fn default() -> Self {
+        Self {
+            save: false,
+            load: false,
+            save_default: false,
+            reset: false,
+            rects: [egui::Rect::NOTHING; 4],
+        }
+    }
+}
+
+/// The gold the star wears when what's set now IS the pad type's default.
+const STAR_GOLD: Color32 = Color32::from_rgb(235, 190, 60);
+
+/// Save, Load, Save as default and Reset to default, as the header's icon
+/// buttons (the glyphs kit's idiom, [`glyphs`]), in the window's title bar.
 ///
-/// egui has no place for them there, so they go on top once the window is done.
-/// Inside the window they would be under its title bar, whose double-click area
-/// is laid out after the contents and would take their clicks. Their backdrop
-/// cuts off a title too long to fit beside them, rather than drawing over it.
+/// egui has no place for them there, so they go on top once the window is
+/// done. Inside the window they would be under its title bar, whose
+/// double-click area is laid out after the contents and would take their
+/// clicks. Their backdrop cuts off a title too long to fit beside them,
+/// rather than drawing over it.
+///
+/// The star turns gold when the node's settings (past what was measured off
+/// this pad) equal its type's saved default — true right after Save as
+/// default, so the star says so. The reset arrow puts the node back to that
+/// default; a learned warm-up capture is app data for the pad's model, and
+/// none of these touch it.
 fn cal_file_buttons(
     ctx: &egui::Context,
     window: &egui::Response,
     margin: egui::Margin,
     node_id: NodeId,
+    star_gold: bool,
+    has_default: bool,
 ) -> CalFileClicks {
     let style = ctx.style();
     let height = ctx
@@ -1447,26 +1513,77 @@ fn cal_file_buttons(
     );
     let backdrop = ui.painter().add(egui::Shape::Noop);
     ui.spacing_mut().item_spacing.x = 4.0;
-    let load = ui
-        .small_button("Load…")
-        .on_hover_text("Replace this pad's calibration settings with those in a .fxcal file.")
-        .clicked();
-    let save = ui
-        .small_button("Save…")
-        .on_hover_text(
-            "Save this pad's calibration settings to a .fxcal file, to use them on\n\
-                        another patch or PC, or when it connects another way.",
-        )
-        .clicked();
-    let save_default = ui
-        .small_button("Save as default")
-        .on_hover_text(
-            "Start every pad of this type you add from now on with these settings:\n\
-                        trigger points and clicks, hysteresis, deadzones, filters and the rest.\n\
-                        What this pad's own calibration measured (gyro and accel offsets, stick\n\
-                        centres, trigger ranges) stays with this pad, and isn't included.",
-        )
-        .clicked();
+    let h = ui.spacing().interact_size.y.max(24.0);
+    let mut clicks = CalFileClicks::default();
+    let mut icon = |ui: &mut egui::Ui,
+                    glyph: glyphs::Glyph,
+                    hover: &str,
+                    enabled: bool,
+                    disabled_hover: &str,
+                    idx: usize|
+     -> bool {
+        let resp = ui.add_enabled(enabled, egui::Button::new("").min_size(egui::vec2(h, h)));
+        let resp = if enabled {
+            resp.on_hover_text(hover)
+        } else {
+            resp.on_disabled_hover_text(disabled_hover)
+        };
+        let colour = if !enabled {
+            ui.visuals().weak_text_color()
+        } else if glyph == glyphs::Glyph::Star && star_gold {
+            STAR_GOLD
+        } else {
+            ui.style().interact(&resp).text_color()
+        };
+        // The star wears its fill when it is gold: matching the default is a
+        // state, and a filled mark reads as "on" across the UI's idiom.
+        let glyph = if enabled && glyph == glyphs::Glyph::Star && star_gold {
+            glyphs::Glyph::StarFill
+        } else {
+            glyph
+        };
+        glyphs::paint(ui.painter(), resp.rect, glyph, colour);
+        clicks.rects[idx] = resp.rect;
+        resp.clicked()
+    };
+    clicks.load = icon(
+        &mut ui,
+        glyphs::Glyph::Load,
+        "Replace this pad's calibration settings with those in a .fxcal file. A learned\n\
+         warm-up capture is app data for the pad's model, and a load leaves it alone.",
+        true,
+        "",
+        0,
+    );
+    clicks.save = icon(
+        &mut ui,
+        glyphs::Glyph::Save,
+        "Save this pad's calibration settings to a .fxcal file, to use them on\n\
+         another patch or PC, or when it connects another way.",
+        true,
+        "",
+        1,
+    );
+    clicks.save_default = icon(
+        &mut ui,
+        glyphs::Glyph::Star,
+        "Start every pad of this type you add from now on with these settings:\n\
+         trigger points and clicks, hysteresis, deadzones, filters and the rest.\n\
+         What this pad's own calibration measured (gyro and accel offsets, stick\n\
+         centres, trigger ranges) stays with this pad, and isn't included.\n\
+         Gold when what's set now is already this type's default.",
+        true,
+        "",
+        2,
+    );
+    clicks.reset = icon(
+        &mut ui,
+        glyphs::Glyph::Reset,
+        "Put this pad's settings back to its type's default.",
+        has_default,
+        "No default saved for this pad's type yet.",
+        3,
+    );
     let used = ui.min_rect();
     // Short of the strip's edges: those are the window's border and the title's rule.
     let cover = egui::Rect::from_x_y_ranges(
@@ -1477,11 +1594,7 @@ fn cal_file_buttons(
         backdrop,
         egui::epaint::RectShape::filled(cover, 0, style.visuals.window_fill),
     );
-    CalFileClicks {
-        save,
-        load,
-        save_default,
-    }
+    clicks
 }
 
 pub fn show_windows(
@@ -1563,8 +1676,28 @@ pub fn show_windows(
                 });
             });
         if let Some(window) = window {
-            let clicks =
-                cal_file_buttons(ctx, &window.response, window_frame.inner_margin, node_id);
+            // The star is gold when what's set now (past what was measured
+            // off this pad) IS the type's saved default; the reset arrow has
+            // a default to go back to only when one is saved.
+            let (star_gold, has_default) = canvas
+                .snarl
+                .get_node(node_id)
+                .map(|n| {
+                    let ty = device_type(&dev_id, &n.params);
+                    match calibration_default(&ty) {
+                        Some(def) => (default_from(&n.params) == def, true),
+                        None => (false, false),
+                    }
+                })
+                .unwrap_or((false, false));
+            let clicks = cal_file_buttons(
+                ctx,
+                &window.response,
+                window_frame.inner_margin,
+                node_id,
+                star_gold,
+                has_default,
+            );
             if clicks.save {
                 if let Some(n) = canvas.snarl.get_node(node_id) {
                     cal_file_save(
@@ -1582,10 +1715,7 @@ pub fn show_windows(
                 if let Some(n) = canvas.snarl.get_node(node_id) {
                     let saved =
                         save_calibration_default(&device_type(&dev_id, &n.params), &n.params);
-                    let kind = display_name
-                        .rsplit_once(" #")
-                        .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
-                        .map_or(display_name.as_str(), |(base, _)| base);
+                    let kind = cal_kind(&display_name);
                     let (text, failed) = match saved {
                         Ok(()) => (
                             format!("Saved as the default for every {kind} you add."),
@@ -1603,6 +1733,40 @@ pub fn show_windows(
                             },
                         )
                     });
+                }
+            }
+            if clicks.reset {
+                if let Some(n) = canvas.snarl.get_node_mut(node_id) {
+                    let ty = device_type(&dev_id, &n.params);
+                    match calibration_default(&ty) {
+                        Some(def) => {
+                            cal_default_apply(&mut n.params, &def);
+                            cal_after_replace(ctx, node_id, &dev_id);
+                            let kind = cal_kind(&display_name);
+                            ctx.data_mut(|d| {
+                                d.insert_temp(
+                                    cal_file_status_id(node_id),
+                                    CalFileStatus {
+                                        text: format!("Reset to the default for every {kind}."),
+                                        failed: false,
+                                        at: Instant::now(),
+                                    },
+                                )
+                            });
+                        }
+                        None => {
+                            ctx.data_mut(|d| {
+                                d.insert_temp(
+                                    cal_file_status_id(node_id),
+                                    CalFileStatus {
+                                        text: "No default saved for this pad's type.".into(),
+                                        failed: true,
+                                        at: Instant::now(),
+                                    },
+                                )
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -3480,11 +3644,32 @@ fn instruct_step(ui: &mut egui::Ui, num: u32, segments: &[(bool, &str)]) {
     instruct_line(ui, &refs);
 }
 
+/// The profile rename editor's state, for one window: which capture is
+/// being relabelled, the name in the box, and whether to grab focus.
+#[derive(Clone, Default)]
+struct WarmupRename {
+    key: Option<String>,
+    text: String,
+    fresh: bool,
+}
+
+fn warmup_rename_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("warmup_rename", node))
+}
+
 /// Gyro warm-up: the pad model's cold→warm bias drift, learned from a cold
 /// start and applied at runtime (`warmup_overlay`, `flexinput_core::warmup`).
 /// The capture belongs to the pad's model, saved in the app data beside the
 /// calibration defaults — every pad of the model gets the same live
-/// cold→warm compensation, patch-free.
+/// cold→warm compensation, patch-free. A `.fxcal` save/load and the
+/// default's reset touch only the node's settings; they never reach the
+/// captures, their names, or which profile a pad is pinned to.
+///
+/// Which capture a device runs on is its profile: its model's capture by
+/// default, overridable from the dropdown when FlexInput can't tell the pad
+/// apart (two identical DualSenses, the same pad wired and wireless). The
+/// dropdown's names are the user's, editable here; a capture starts out
+/// named after the pad it was learned from.
 fn warmup_section(
     ui: &mut egui::Ui,
     canvas: &Canvas,
@@ -3497,62 +3682,298 @@ fn warmup_section(
         .get_node(node_id)
         .map(|n| device_type(dev_id, &n.params))
         .unwrap_or_else(|| device_type_for(dev_id, crate::model::is_steam_controller(dev_id)));
+    let eff = crate::warmup_overlay::effective_capture(dev_id, &dev_type);
+    let learning = crate::warmup_overlay::learning(ui.ctx());
+    let matching = crate::warmup_overlay::matching(ui.ctx()).as_deref() == Some(dev_id);
+    let learned = eff.is_some();
 
     ui.horizontal_wrapped(|ui| {
-        if crate::warmup_overlay::learning(ui.ctx()) {
+        if learning {
             if let Some((phase, n, secs)) = crate::warmup_overlay::learn_status(ui.ctx()) {
                 let label = match phase {
-                    crate::warmup_overlay::Phase::ColdSoak =>
-                        format!("cold soak · {}", crate::warmup_overlay::fmt_secs(secs)),
-                    crate::warmup_overlay::Phase::PickUp =>
-                        format!("in hand · {n} put-downs · {}", crate::warmup_overlay::fmt_secs(secs)),
-                    crate::warmup_overlay::Phase::PutDown =>
-                        format!("lay it down · {n} put-downs"),
+                    crate::warmup_overlay::Phase::ColdSoak => {
+                        format!("cold soak · {}", crate::warmup_overlay::fmt_secs(secs))
+                    }
+                    crate::warmup_overlay::Phase::PickUp => format!(
+                        "in hand · {n} put-downs · {}",
+                        crate::warmup_overlay::fmt_secs(secs)
+                    ),
+                    crate::warmup_overlay::Phase::PutDown => format!("lay it down · {n} put-downs"),
                 };
-                ui.label(egui::RichText::new(label).size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)));
+                ui.label(
+                    egui::RichText::new(label).size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)),
+                );
             }
             if cal_button(ui, "stop").clicked() {
                 crate::warmup_overlay::cancel_learn(ui.ctx());
             }
-        } else if crate::warmup_overlay::matching(ui.ctx()).as_deref() == Some(dev_id) {
+        } else if matching {
             // The connect-time measurement runs over the game for this pad;
             // skip it when there's no flat table handy (the pad keeps its
             // static calibration until the next connect).
-            ui.label(egui::RichText::new("measuring its warm-up state")
-                .size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)));
+            ui.label(
+                egui::RichText::new("measuring its warm-up state")
+                    .size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)),
+            );
             if cal_button(ui, "skip").clicked() {
                 crate::warmup_overlay::cancel_match(ui.ctx());
             }
         } else {
-            let learned = crate::warmup_overlay::capture_for(&dev_type).is_some();
-            let btn = egui::Button::new(egui::RichText::new(
-                if learned { "warm-up re-learn" } else { "warm-up learn" }).size(crate::settings::ui_size(15.0)));
-            if ui.add_sized([150.0, 30.0], btn)
-                .on_hover_text("Learn this pad model's warm-up drift. Start from a cold controller: it\n\
-                                soaks two minutes on the table, then you play with it. Every minute the\n\
-                                overlay asks for 5 s flat on a table, and when three put-downs agree the\n\
-                                capture is saved for the model — from then on the gyro is tracked live\n\
-                                between its cold and warm offsets, drift-free from the first minute.")
+            let eff_key = eff
+                .as_ref()
+                .map(|(k, _)| k.clone())
+                .unwrap_or_else(|| dev_type.clone());
+            let pad_name = canvas
+                .snarl
+                .get_node(node_id)
+                .map(|n| n.display_name.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| dev_id.to_string());
+            let btn = egui::Button::new(
+                egui::RichText::new(if learned {
+                    "warm-up re-learn"
+                } else {
+                    "warm-up learn"
+                })
+                .size(crate::settings::ui_size(15.0)),
+            );
+            let learn_hover = if learned {
+                "Relearn this pad's warm-up drift into the profile it is using now,\n\
+                 replacing that capture. The pad soaks two minutes cold, then you\n\
+                 play with the overlay asking for 5 s on a table every minute,\n\
+                 until three put-downs agree."
+            } else {
+                "Learn this pad model's warm-up drift. Start from a cold controller: it\n\
+                 soaks two minutes on the table, then you play with it. Every minute the\n\
+                 overlay asks for 5 s flat on a table, and when three put-downs agree the\n\
+                 capture is saved for the model — from then on the gyro is tracked live\n\
+                 between its cold and warm offsets, drift-free from the first minute."
+            };
+            if ui
+                .add_sized([150.0, 30.0], btn)
+                .on_hover_text(learn_hover)
                 .clicked()
             {
-                let name = canvas.snarl.get_node(node_id)
-                    .map(|n| n.display_name.clone())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| dev_id.to_string());
-                crate::warmup_overlay::request_learn(ui.ctx(), live, dev_id, &dev_type, name);
+                crate::warmup_overlay::request_learn(
+                    ui.ctx(),
+                    live,
+                    dev_id,
+                    &dev_type,
+                    eff_key.clone(),
+                    pad_name.clone(),
+                );
             }
             if learned {
-                let clr = egui::Button::new(egui::RichText::new("clear")
-                    .size(crate::settings::ui_size(15.0)));
-                if ui.add_sized([128.0, 30.0], clr)
-                    .on_hover_text("Delete the saved warm-up capture for this pad's model.")
+                // A deliberately SEPARATE capture for this exact connection:
+                // the same pad on its cable reading a hair off its dongle, the
+                // second of two identical pads. Its own key, pinned to this
+                // pad; the existing profile untouched.
+                let np = egui::Button::new(
+                    egui::RichText::new("new profile").size(crate::settings::ui_size(15.0)),
+                );
+                if ui
+                    .add_sized([96.0, 30.0], np)
+                    .on_hover_text(
+                        "Learn a separate warm-up capture for this device, under a\n\
+                                    new name, and pin this pad to it — for when the same pad\n\
+                                    over its cable reads slightly differently than over the\n\
+                                    dongle it was learned on, or two identical pads each need\n\
+                                    their own. The profile it uses now stays as it is.",
+                    )
                     .clicked()
                 {
-                    let _ = crate::warmup_overlay::remove_capture(&dev_type);
+                    let key = crate::warmup_overlay::next_key(&dev_type);
+                    crate::warmup_overlay::request_learn(
+                        ui.ctx(),
+                        live,
+                        dev_id,
+                        &dev_type,
+                        key,
+                        pad_name,
+                    );
                 }
             }
         }
     });
+
+    // The profile dropdown and its rename/clear marks form their own row —
+    // a SIBLING of the buttons' row, not nested inside it: a horizontal
+    // nested in a horizontal is laid out inline at the parent's cursor,
+    // which is what kept pulling the dropdown up onto the buttons' line.
+    if !learning && !matching {
+        let list = crate::warmup_overlay::capture_list();
+        if !list.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                // Which saved capture this pad runs on. The list is every capture
+                // by its (editable) name: two pads of one model, or a pad at home
+                // and its twin elsewhere, pick apart by name.
+                //
+                // Sized to line the row up with the buttons above: the combo
+                // takes the width the two marks and the gaps leave over from
+                // `warm-up learn` + `new profile`, and the marks are the same
+                // 30 px as those buttons. egui lays the combo out from its
+                // selected text, so the height is the text's line height plus
+                // the button padding, and a name too long for the box is
+                // truncated by hand (the combo's own truncation measures
+                // against the row, not the box).
+                let sp = ui.spacing().item_spacing.x;
+                let pad = ui.spacing().button_padding;
+                let h = 30.0f32;
+                let dw = 150.0 + 96.0 + sp - 2.0 * sp - 2.0 * h;
+                let text_w = dw - 2.0 * pad.x - ui.spacing().icon_width - ui.spacing().icon_spacing;
+                let fid = egui::FontId::proportional(crate::settings::ui_size(15.0));
+                let fit = |ui: &egui::Ui, s: &str| -> String {
+                    let color = ui.visuals().text_color();
+                    let fits = |t: &str| {
+                        ui.fonts_mut(|f| {
+                            f.layout_no_wrap(t.to_owned(), fid.clone(), color).size().x
+                        }) <= text_w
+                    };
+                    if fits(s) {
+                        return s.to_owned();
+                    }
+                    let mut t = s.to_owned();
+                    while t.chars().count() > 1 && !fits(&format!("{t}…")) {
+                        t.pop();
+                    }
+                    t.push('…');
+                    t
+                };
+                let cur = eff.as_ref().map(|(k, _)| k.clone());
+                let chosen = eff
+                    .as_ref()
+                    .map(|(_, c)| crate::warmup_overlay::capture_label(c))
+                    .unwrap_or_else(|| "no profile".into());
+                let shown = fit(ui, &chosen);
+                // The galley is laid out by hand so the glyphs sit centred
+                // in the 30 px: the combo inflates its button from the text's
+                // line height, and RichText in this egui has no valign — a
+                // WidgetText built from a finished galley bypasses the
+                // combo's own layout and keeps the centring.
+                let lh = (h - 2.0 * pad.y).max(1.0);
+                let mut job = egui::epaint::text::LayoutJob::simple(
+                    shown,
+                    fid.clone(),
+                    egui::Color32::WHITE,
+                    f32::INFINITY,
+                );
+                // `first_row_min_height`, NOT `TextFormat::line_height`: the
+                // override rewrites each glyph's own height, and valign
+                // centers by the difference between row and glyph height —
+                // equal values would land the text on the row's top side.
+                job.first_row_min_height = lh;
+                for s in &mut job.sections {
+                    s.format.valign = egui::Align::Center;
+                }
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                egui::ComboBox::from_id_salt(("warmup_profile", node_id))
+                    .width(dw)
+                    .selected_text(egui::WidgetText::from(galley))
+                    .show_ui(ui, |ui| {
+                        for (key, cap) in &list {
+                            let name = crate::warmup_overlay::capture_label(cap);
+                            if ui
+                                .selectable_label(cur.as_deref() == Some(key.as_str()), name)
+                                .on_hover_text(
+                                    "Run this pad on this saved warm-up capture.\n\
+                                     FlexInput can't tell identical pads apart; this\n\
+                                     says which one this is, for this connection.",
+                                )
+                                .clicked()
+                            {
+                                let _ = crate::warmup_overlay::set_pick(dev_id, key);
+                            }
+                        }
+                    });
+                if learned {
+                    let key = eff.as_ref().map(|(k, _)| k.clone()).unwrap_or_default();
+                    let name = eff
+                        .as_ref()
+                        .map(|(_, c)| crate::warmup_overlay::capture_label(c))
+                        .unwrap_or_default();
+                    let mark = |ui: &mut egui::Ui,
+                                glyph: crate::canvas::viewer::glyphs::Glyph,
+                                hover: &str|
+                     -> bool {
+                        let resp = ui.add(egui::Button::new("").min_size(egui::vec2(h, h)));
+                        let resp = resp.on_hover_text(hover);
+                        crate::canvas::viewer::glyphs::paint(
+                            ui.painter(),
+                            resp.rect,
+                            glyph,
+                            ui.style().interact(&resp).text_color(),
+                        );
+                        resp.clicked()
+                    };
+                    if mark(
+                        ui,
+                        crate::canvas::viewer::glyphs::Glyph::Rename,
+                        "Relabel this saved capture in the profile list.",
+                    ) {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                warmup_rename_id(node_id),
+                                WarmupRename {
+                                    key: Some(key.clone()),
+                                    text: name.clone(),
+                                    fresh: true,
+                                },
+                            )
+                        });
+                    }
+                    if mark(
+                        ui,
+                        crate::canvas::viewer::glyphs::Glyph::Delete,
+                        "Delete this saved warm-up capture (and any pad pinned to it).",
+                    ) {
+                        let _ = crate::warmup_overlay::remove_capture(&key);
+                    }
+                }
+            });
+        }
+    }
+
+    // The rename editor, under the row while it's open.
+    let mut st = ui
+        .ctx()
+        .data(|d| d.get_temp::<WarmupRename>(warmup_rename_id(node_id)))
+        .unwrap_or_default();
+    if let Some(key) = st.key.clone() {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("name").size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)),
+            );
+            let mut text = st.text.clone();
+            let te = egui::TextEdit::singleline(&mut text)
+                .desired_width(150.0)
+                .hint_text("profile name");
+            let resp = ui.add(te);
+            if st.fresh {
+                resp.request_focus();
+            }
+            st.text = text;
+            st.fresh = false;
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if esc {
+                st = WarmupRename::default();
+            } else if enter {
+                let name = st.text.trim().to_owned();
+                if !name.is_empty() {
+                    let _ = crate::warmup_overlay::rename_capture(&key, &name);
+                }
+                st = WarmupRename::default();
+            }
+            ui.label(
+                egui::RichText::new("enter · esc")
+                    .weak()
+                    .size(crate::settings::ui_size(INSTRUCT_SIZE - 2.0)),
+            );
+            let _ = resp;
+        });
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(warmup_rename_id(node_id), st));
+    }
     ui.add_space(4.0);
 
     if crate::warmup_overlay::learning(ui.ctx()) {
@@ -3563,15 +3984,19 @@ fn warmup_section(
                 "The prompt runs over the game; stop ends it from here.",
             )],
         );
-    } else if let Some(c) = crate::warmup_overlay::capture_for(&dev_type) {
+    } else if let Some((_, c)) = eff {
+        let span = c
+            .temp_span()
+            .map(|(a, b)| format!(" · {:.0}→{:.0} °C", a, b));
         instruct_line(
             ui,
             &[(
                 false,
                 &format!(
-                    "learned {:.1} °/s over {}",
+                    "learned {:.1} °/s over {}{}",
                     c.drift_dps(),
                     crate::warmup_overlay::fmt_secs(c.time_to_warm_secs),
+                    span.unwrap_or_default(),
                 ),
             )],
         );
@@ -8804,7 +9229,7 @@ mod unit_fmt_tests {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
         let title = "Mobapad Calibration";
         let node = NodeId(1);
-        let window_rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let rects_cell = std::cell::Cell::new([egui::Rect::NOTHING; 4]);
         let frame = |events: Vec<egui::Event>, time: f64| {
             let raw = egui::RawInput {
                 screen_rect: Some(screen),
@@ -8812,7 +9237,7 @@ mod unit_fmt_tests {
                 events,
                 ..Default::default()
             };
-            let mut got = (false, false, false);
+            let mut got = (false, false, false, false);
             let _ = ctx.run(raw, |ctx| {
                 let f = egui::Frame::window(&ctx.style());
                 let w = egui::Window::new(title)
@@ -8825,48 +9250,61 @@ mod unit_fmt_tests {
                         ui.label("body");
                     })
                     .unwrap();
-                window_rect.set(w.response.rect);
-                let c = cal_file_buttons(ctx, &w.response, f.inner_margin, node);
-                got = (c.save, c.load, c.save_default);
+                // A default exists, so the reset arrow is enabled and clickable.
+                let c = cal_file_buttons(ctx, &w.response, f.inner_margin, node, false, true);
+                rects_cell.set(c.rects);
+                got = (c.save, c.load, c.save_default, c.reset);
             });
             got
         };
         frame(vec![], 0.0);
         frame(vec![], 0.1);
-        // Just left of the close button, on Load, then well left of it, on Save.
         let click = |at: egui::Pos2, pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: Default::default(),
         };
-        let top = window_rect.get().min;
-        let width = window_rect.get().width();
-        assert!(width >= 500.0, "{width}");
-        let load_at = egui::pos2(top.x + width - 55.0, top.y + 15.0);
-        let save_at = egui::pos2(top.x + width - 100.0, top.y + 15.0);
-        let default_at = egui::pos2(top.x + width - 165.0, top.y + 15.0);
-        let title_at = egui::pos2(top.x + 60.0, top.y + 15.0);
-
+        let rects = rects_cell.get();
+        for r in rects {
+            assert!(r.is_positive(), "the icon buttons are laid out");
+        }
         let click_at = |at: egui::Pos2, t: f64| {
             let mut got = frame(vec![egui::Event::PointerMoved(at)], t);
-            let mut add = |r: (bool, bool, bool)| got = (got.0 || r.0, got.1 || r.1, got.2 || r.2);
+            let mut add = |r: (bool, bool, bool, bool)| {
+                got = (got.0 || r.0, got.1 || r.1, got.2 || r.2, got.3 || r.3)
+            };
             for (i, pressed) in [true, false].into_iter().enumerate() {
                 add(frame(vec![click(at, pressed)], t + 0.05 * (i + 1) as f64));
             }
             add(frame(vec![], t + 0.2));
             got
         };
-        assert_eq!(click_at(load_at, 1.0), (false, true, false), "Load");
-        assert_eq!(click_at(save_at, 2.0), (true, false, false), "Save");
+        // The strip lays out right to left: load, save, star, reset.
         assert_eq!(
-            click_at(default_at, 3.0),
-            (false, false, true),
+            click_at(rects[0].center(), 1.0),
+            (false, true, false, false),
+            "Load"
+        );
+        assert_eq!(
+            click_at(rects[1].center(), 2.0),
+            (true, false, false, false),
+            "Save"
+        );
+        assert_eq!(
+            click_at(rects[2].center(), 3.0),
+            (false, false, true, false),
             "Save as default"
         );
         assert_eq!(
-            click_at(title_at, 4.0),
-            (false, false, false),
+            click_at(rects[3].center(), 4.0),
+            (false, false, false, true),
+            "Reset to default"
+        );
+        // Well left of the strip: the title, which must take no button's click.
+        assert_eq!(
+            click_at(egui::pos2(rects[3].min.x - 120.0, rects[1].center().y), 5.0),
+            (false, false, false, false),
             "the title itself"
         );
     }

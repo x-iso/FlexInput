@@ -1,16 +1,16 @@
+use crate::spike::SpikeFilter;
+use hidapi::{HidApi, HidDevice};
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use hidapi::{HidApi, HidDevice};
-use crate::spike::SpikeFilter;
 
 #[cfg(any(windows, target_os = "linux"))]
 use crate::dualsense_haptic;
 
-const SONY_VID: u16           = 0x054C;
-const DS4_PIDS: &[u16]       = &[0x05C4, 0x09CC];
+const SONY_VID: u16 = 0x054C;
+const DS4_PIDS: &[u16] = &[0x05C4, 0x09CC];
 const DUALSENSE_PIDS: &[u16] = &[0x0CE6, 0x0DF2]; // standard + DualSense Edge
-const SWITCH_VID: u16     = 0x057E;
+const SWITCH_VID: u16 = 0x057E;
 const SWITCH_PRO_PID: u16 = 0x2009;
 
 const USAGE_PAGE_GENERIC_DESKTOP: u16 = 0x0001;
@@ -29,14 +29,14 @@ pub const ACCEL_REF_G: f32 = 8.0;
 // Per-device sensitivities (physical deg/s or G per raw sensor LSB).
 // DS4 / DualSense: factory ±2000 dps gyro, ±8 G accel.
 const DS4_GYRO_DPS_PER_LSB: f32 = 2000.0 / 32767.0;
-const DS4_ACCEL_G_PER_LSB: f32  = 8.0   / 32767.0;
+const DS4_ACCEL_G_PER_LSB: f32 = 8.0 / 32767.0;
 // Switch Pro (ICM-20689): ±2000 dps, matching DS4/DualSense so a physical
 // rotation produces the SAME normalized value on every known controller (the
 // 3D orientation view confirmed the old 4000-based scale read exactly 2× too
 // large — it needed a 0.5 display scale to track reality). Uniformity beats
 // preserving old patches' feel per user decision 2026-07-17.
 const SWITCH_GYRO_DPS_PER_LSB: f32 = 2000.0 / 32767.0;
-const SWITCH_ACCEL_G_PER_LSB: f32  = 8.0   / 32767.0;
+const SWITCH_ACCEL_G_PER_LSB: f32 = 8.0 / 32767.0;
 
 // Retry open no more than once per N seconds to avoid hammering HidHide.
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -69,25 +69,41 @@ pub struct TouchPoint {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct DualSenseState {
     // Sticks: normalized [-1, 1]
-    pub lx: f32, pub ly: f32,
-    pub rx: f32, pub ry: f32,
+    pub lx: f32,
+    pub ly: f32,
+    pub rx: f32,
+    pub ry: f32,
     // Triggers: normalized [0, 1]
-    pub l2: f32, pub r2: f32,
+    pub l2: f32,
+    pub r2: f32,
     // Face buttons
-    pub btn_south: bool, pub btn_east: bool, pub btn_west: bool, pub btn_north: bool,
+    pub btn_south: bool,
+    pub btn_east: bool,
+    pub btn_west: bool,
+    pub btn_north: bool,
     // Shoulder / trigger digital
-    pub btn_l1: bool, pub btn_r1: bool,
-    pub btn_l2: bool, pub btn_r2: bool,
+    pub btn_l1: bool,
+    pub btn_r1: bool,
+    pub btn_l2: bool,
+    pub btn_r2: bool,
     // Stick clicks
-    pub btn_ls: bool, pub btn_rs: bool,
+    pub btn_ls: bool,
+    pub btn_rs: bool,
     // Menu / special
-    pub btn_options: bool, pub btn_create: bool, pub btn_ps: bool,
+    pub btn_options: bool,
+    pub btn_create: bool,
+    pub btn_ps: bool,
     // DPad
-    pub dpad_up: bool, pub dpad_down: bool, pub dpad_left: bool, pub dpad_right: bool,
+    pub dpad_up: bool,
+    pub dpad_down: bool,
+    pub dpad_left: bool,
+    pub dpad_right: bool,
     // DualSense Edge only: back buttons and Fn buttons (buttons[2] bits 4-7).
     // Read on every DualSense; only an Edge's publish (gilrs backend) uses them.
-    pub btn_back_l: bool, pub btn_back_r: bool,
-    pub btn_fn_l: bool, pub btn_fn_r: bool,
+    pub btn_back_l: bool,
+    pub btn_back_r: bool,
+    pub btn_fn_l: bool,
+    pub btn_fn_r: bool,
 }
 
 /// Switch Pro button state read directly from input report 0x30 bytes 3/4/5.
@@ -96,12 +112,24 @@ pub struct DualSenseState {
 /// Naming uses Nintendo's physical labels (A=east, B=south, X=north, Y=west).
 #[derive(Clone, Copy, Default, Debug)]
 pub struct SwitchProButtons {
-    pub btn_a: bool, pub btn_b: bool, pub btn_x: bool, pub btn_y: bool,
-    pub btn_l: bool, pub btn_r: bool, pub btn_zl: bool, pub btn_zr: bool,
-    pub btn_lstick: bool, pub btn_rstick: bool,
-    pub btn_minus: bool, pub btn_plus: bool,
-    pub btn_home: bool, pub btn_capture: bool,
-    pub dpad_up: bool, pub dpad_down: bool, pub dpad_left: bool, pub dpad_right: bool,
+    pub btn_a: bool,
+    pub btn_b: bool,
+    pub btn_x: bool,
+    pub btn_y: bool,
+    pub btn_l: bool,
+    pub btn_r: bool,
+    pub btn_zl: bool,
+    pub btn_zr: bool,
+    pub btn_lstick: bool,
+    pub btn_rstick: bool,
+    pub btn_minus: bool,
+    pub btn_plus: bool,
+    pub btn_home: bool,
+    pub btn_capture: bool,
+    pub dpad_up: bool,
+    pub dpad_down: bool,
+    pub dpad_left: bool,
+    pub dpad_right: bool,
     /// L-Stick analog X normalized to [-1, 1] (raw 12-bit calibrated value).
     pub lstick_x: f32,
     pub lstick_y: f32,
@@ -157,6 +185,14 @@ pub struct HidReading {
     /// pad's real charge. (Virtual pads always report 100% — see encode.rs — so
     /// this read path is purely informational and never feeds a virtual report.)
     pub battery: Option<f32>,
+    /// IMU die temperature, °C, decoded from the DualSense input report
+    /// (payload byte 31: the signed byte between the sensor timestamp and the
+    /// touch block, `reserved2` in the Linux struct, `Temperature` in
+    /// Switch2Connect's). `None` for pads that don't expose one: the DS4's
+    /// candidate byte is the battery level, and Switch Pro reports carry
+    /// nothing. Surfaced as the `temperature` source pin; the gyro warm-up
+    /// reads it to track how warm the pad is.
+    pub temperature: Option<f32>,
 }
 
 /// The mean of the IMU samples since the last poll. Gyro is a rate that aim adds
@@ -239,7 +275,10 @@ impl HidReading {
     fn hold_presses_from(&mut self, earlier: &Self) {
         self.touchpad_click |= earlier.touchpad_click;
         self.mic_button |= earlier.mic_button;
-        if let (Some(now), Some(then)) = (self.switch_buttons.as_mut(), earlier.switch_buttons.as_ref()) {
+        if let (Some(now), Some(then)) = (
+            self.switch_buttons.as_mut(),
+            earlier.switch_buttons.as_ref(),
+        ) {
             now.hold_presses_from(then);
         }
         if let (Some(now), Some(then)) = (self.dualsense.as_mut(), earlier.dualsense.as_ref()) {
@@ -258,7 +297,10 @@ impl HidReading {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Connection { Usb, Bt }
+enum Connection {
+    Usb,
+    Bt,
+}
 
 /// Per-axis stick calibration. center is the raw resting value; min/max are the
 /// raw extents at full deflection (each ~1500 LSB away from center, but varies
@@ -361,43 +403,43 @@ pub(crate) struct OutputState {
     // DualSense adaptive trigger — right
     // mode: index into `TriggerMode::ALL` — 0 Off, 1 Bow, 2 Feedback,
     // 3 Galloping, 4 Weapon, 5 Machine, 6 Vibration
-    trigger_r_mode:      u8,
-    trigger_r_start:     u8, // zone 0–9 (stored as raw zone; caller passes 0–9 already scaled)
-    trigger_r_end:       u8, // zone 0–9 (Bow, Galloping, Weapon, Machine)
-    trigger_r_strength:  u8, // force 0–7
-    trigger_r_freq:      u8, // 0–255 (Galloping, Machine, Vibration)
+    trigger_r_mode: u8,
+    trigger_r_start: u8, // zone 0–9 (stored as raw zone; caller passes 0–9 already scaled)
+    trigger_r_end: u8,   // zone 0–9 (Bow, Galloping, Weapon, Machine)
+    trigger_r_strength: u8, // force 0–7
+    trigger_r_freq: u8,  // 0–255 (Galloping, Machine, Vibration)
     trigger_r_strength2: u8, // second force 0–7 (Bow snap, Galloping 2nd foot, Machine B)
-    trigger_r_period:    u8, // 0–255 (Machine only)
+    trigger_r_period: u8, // 0–255 (Machine only)
     // DualSense adaptive trigger — left
-    trigger_l_mode:      u8,
-    trigger_l_start:     u8,
-    trigger_l_end:       u8,
-    trigger_l_strength:  u8,
-    trigger_l_freq:      u8,
+    trigger_l_mode: u8,
+    trigger_l_start: u8,
+    trigger_l_end: u8,
+    trigger_l_strength: u8,
+    trigger_l_freq: u8,
     trigger_l_strength2: u8,
-    trigger_l_period:    u8,
+    trigger_l_period: u8,
     // DualSense LEDs
     // player_led: 0=off, 1=P1(0x04), 2=P2(0x0A), 3=P3(0x15), 4=P4(0x1B)
     player_led: u8,
     // mic_led: 0=off, 1=on(orange), 2=pulsing
-    mic_led:    u8,
+    mic_led: u8,
     // HD Rumble carrier 1 (LF) — per-side amplitude + frequency (0–255 each, mapped at encode).
     // hd_l/r_amp:  0=silent, 255=max safe; perceptual power-law curve applied at encode.
     // hd_l/r_freq: 0–255 over the Switch Pro's table, 82–1253 Hz (indices 32–158,
     // an octave every 32); a DualSense reads it linearly over 80–500 Hz.
     // Device-agnostic: a Switch Pro packs this into its HD-rumble packet; a USB
     // DualSense synthesizes it as a PCM sine on the LRA.
-    hd_l_amp:  u8,
+    hd_l_amp: u8,
     hd_l_freq: u8,
-    hd_r_amp:  u8,
+    hd_r_amp: u8,
     hd_r_freq: u8,
     // HD Rumble carrier 2 (HF) — the SECOND simultaneous carrier per actuator.
     // Both LRA families play two carriers at once that mix on the actuator. Zero
     // amplitude ⇒ single-carrier behavior (carrier 1 only). The legacy ds_*_amp/freq
     // pins are routed to carrier 1 (hd_*) in set_output_byte.
-    hd2_l_amp:  u8,
+    hd2_l_amp: u8,
     hd2_l_freq: u8,
-    hd2_r_amp:  u8,
+    hd2_r_amp: u8,
     hd2_r_freq: u8,
     /// Which LEDs something in FlexInput has set ([`LED_LIGHTBAR`] …). Only
     /// those go out flagged valid: an LED nobody set stays the pad's own (or
@@ -435,54 +477,164 @@ impl OutputState {
     /// pin added here reaches all of them.
     pub(crate) fn stage(&mut self, pin_id: &str, byte: u8) -> bool {
         match pin_id {
-            "rumble_strong" => { self.rumble_strong = byte; true }
-            "rumble_weak"   => { self.rumble_weak   = byte; true }
+            "rumble_strong" => {
+                self.rumble_strong = byte;
+                true
+            }
+            "rumble_weak" => {
+                self.rumble_weak = byte;
+                true
+            }
             // Legacy amplitude-only HD rumble pins — route to per-side amp field.
-            "hd_rumble_l" => { self.hd_l_amp = byte; true }
-            "hd_rumble_r" => { self.hd_r_amp = byte; true }
+            "hd_rumble_l" => {
+                self.hd_l_amp = byte;
+                true
+            }
+            "hd_rumble_r" => {
+                self.hd_r_amp = byte;
+                true
+            }
             // HD rumble carrier 1 (LF) — amplitude + frequency per side. Shared by
             // Switch Pro (table encode) and DualSense (PCM synth).
-            "hd_l_amp"  => { self.hd_l_amp  = byte; true }
-            "hd_l_freq" => { self.hd_l_freq  = byte; true }
-            "hd_r_amp"  => { self.hd_r_amp   = byte; true }
-            "hd_r_freq" => { self.hd_r_freq  = byte; true }
+            "hd_l_amp" => {
+                self.hd_l_amp = byte;
+                true
+            }
+            "hd_l_freq" => {
+                self.hd_l_freq = byte;
+                true
+            }
+            "hd_r_amp" => {
+                self.hd_r_amp = byte;
+                true
+            }
+            "hd_r_freq" => {
+                self.hd_r_freq = byte;
+                true
+            }
             // HD rumble carrier 2 (HF) — the second simultaneous carrier.
-            "hd2_l_amp"  => { self.hd2_l_amp  = byte; true }
-            "hd2_l_freq" => { self.hd2_l_freq = byte; true }
-            "hd2_r_amp"  => { self.hd2_r_amp  = byte; true }
-            "hd2_r_freq" => { self.hd2_r_freq = byte; true }
+            "hd2_l_amp" => {
+                self.hd2_l_amp = byte;
+                true
+            }
+            "hd2_l_freq" => {
+                self.hd2_l_freq = byte;
+                true
+            }
+            "hd2_r_amp" => {
+                self.hd2_r_amp = byte;
+                true
+            }
+            "hd2_r_freq" => {
+                self.hd2_r_freq = byte;
+                true
+            }
             // DualSense HD haptics legacy aliases — amplitude + frequency per side
             // (USB only). Route to carrier 1 so old patches keep working.
-            "ds_l_amp"  => { self.hd_l_amp  = byte; true }
-            "ds_l_freq" => { self.hd_l_freq = byte; true }
-            "ds_r_amp"  => { self.hd_r_amp  = byte; true }
-            "ds_r_freq" => { self.hd_r_freq = byte; true }
-            "lightbar_r"    => { self.lightbar_r = byte; self.leds_owned |= LED_LIGHTBAR; true }
-            "lightbar_g"    => { self.lightbar_g = byte; self.leds_owned |= LED_LIGHTBAR; true }
-            "lightbar_b"    => { self.lightbar_b = byte; self.leds_owned |= LED_LIGHTBAR; true }
+            "ds_l_amp" => {
+                self.hd_l_amp = byte;
+                true
+            }
+            "ds_l_freq" => {
+                self.hd_l_freq = byte;
+                true
+            }
+            "ds_r_amp" => {
+                self.hd_r_amp = byte;
+                true
+            }
+            "ds_r_freq" => {
+                self.hd_r_freq = byte;
+                true
+            }
+            "lightbar_r" => {
+                self.lightbar_r = byte;
+                self.leds_owned |= LED_LIGHTBAR;
+                true
+            }
+            "lightbar_g" => {
+                self.lightbar_g = byte;
+                self.leds_owned |= LED_LIGHTBAR;
+                true
+            }
+            "lightbar_b" => {
+                self.lightbar_b = byte;
+                self.leds_owned |= LED_LIGHTBAR;
+                true
+            }
             // Adaptive trigger pins — caller passes Float 0–1 already scaled to
             // the appropriate range before calling set_output_byte:
             //   mode:      0–6  (index into `TriggerMode::ALL`)
             //   start/end: 0–9 (zone index along trigger travel)
             //   strength, strength2: 0–7 (force levels)
             //   freq, period: 0–255 (raw bytes)
-            "trigger_r_mode"      => { self.trigger_r_mode      = byte; true }
-            "trigger_r_start"     => { self.trigger_r_start     = byte; true }
-            "trigger_r_end"       => { self.trigger_r_end       = byte; true }
-            "trigger_r_strength"  => { self.trigger_r_strength  = byte; true }
-            "trigger_r_freq"      => { self.trigger_r_freq      = byte; true }
-            "trigger_r_strength2" => { self.trigger_r_strength2 = byte; true }
-            "trigger_r_period"    => { self.trigger_r_period    = byte; true }
-            "trigger_l_mode"      => { self.trigger_l_mode      = byte; true }
-            "trigger_l_start"     => { self.trigger_l_start     = byte; true }
-            "trigger_l_end"       => { self.trigger_l_end       = byte; true }
-            "trigger_l_strength"  => { self.trigger_l_strength  = byte; true }
-            "trigger_l_freq"      => { self.trigger_l_freq      = byte; true }
-            "trigger_l_strength2" => { self.trigger_l_strength2 = byte; true }
-            "trigger_l_period"    => { self.trigger_l_period    = byte; true }
+            "trigger_r_mode" => {
+                self.trigger_r_mode = byte;
+                true
+            }
+            "trigger_r_start" => {
+                self.trigger_r_start = byte;
+                true
+            }
+            "trigger_r_end" => {
+                self.trigger_r_end = byte;
+                true
+            }
+            "trigger_r_strength" => {
+                self.trigger_r_strength = byte;
+                true
+            }
+            "trigger_r_freq" => {
+                self.trigger_r_freq = byte;
+                true
+            }
+            "trigger_r_strength2" => {
+                self.trigger_r_strength2 = byte;
+                true
+            }
+            "trigger_r_period" => {
+                self.trigger_r_period = byte;
+                true
+            }
+            "trigger_l_mode" => {
+                self.trigger_l_mode = byte;
+                true
+            }
+            "trigger_l_start" => {
+                self.trigger_l_start = byte;
+                true
+            }
+            "trigger_l_end" => {
+                self.trigger_l_end = byte;
+                true
+            }
+            "trigger_l_strength" => {
+                self.trigger_l_strength = byte;
+                true
+            }
+            "trigger_l_freq" => {
+                self.trigger_l_freq = byte;
+                true
+            }
+            "trigger_l_strength2" => {
+                self.trigger_l_strength2 = byte;
+                true
+            }
+            "trigger_l_period" => {
+                self.trigger_l_period = byte;
+                true
+            }
             // DualSense LEDs — caller passes scaled byte
-            "player_led" => { self.player_led = byte; self.leds_owned |= LED_PLAYER; true }
-            "mic_led"    => { self.mic_led    = byte; self.leds_owned |= LED_MIC; true }
+            "player_led" => {
+                self.player_led = byte;
+                self.leds_owned |= LED_PLAYER;
+                true
+            }
+            "mic_led" => {
+                self.mic_led = byte;
+                self.leds_owned |= LED_MIC;
+                true
+            }
             _ => false,
         }
     }
@@ -604,22 +756,27 @@ impl GyroManager {
                             calib: o.calib,
                         },
                     };
-                    self.devices.insert(key, HidEntry {
-                        device: o.device,
-                        kind,
-                        last: HidReading::default(),
-                        out: OutputState::default(),
-                        last_sent: None,
-                        last_sent_at: None,
-                        output_active: false,
-                        event_count: 0,
-                        spike: SpikeFilter::new(),
-                        last_report_at: Instant::now(),
-                        stalled: false,
-                    });
+                    self.devices.insert(
+                        key,
+                        HidEntry {
+                            device: o.device,
+                            kind,
+                            last: HidReading::default(),
+                            out: OutputState::default(),
+                            last_sent: None,
+                            last_sent_at: None,
+                            output_active: false,
+                            event_count: 0,
+                            spike: SpikeFilter::new(),
+                            last_report_at: Instant::now(),
+                            stalled: false,
+                        },
+                    );
                 }
                 Some(_) => {} // key already live again — drop the duplicate handle
-                None => { self.failed_opens.insert(key, Instant::now()); }
+                None => {
+                    self.failed_opens.insert(key, Instant::now());
+                }
             }
         }
     }
@@ -653,7 +810,9 @@ impl GyroManager {
             let key = (vid, pid, idx);
             if !self.devices.contains_key(&key) {
                 let should_try = !self.opens_pending.contains(&key)
-                    && self.failed_opens.get(&key)
+                    && self
+                        .failed_opens
+                        .get(&key)
                         .map_or(true, |t| t.elapsed() >= RETRY_INTERVAL);
                 if should_try {
                     // Also ask the classify worker for a fresh device list —
@@ -665,7 +824,9 @@ impl GyroManager {
                         Some(tx) if tx.send(key).is_ok() => {
                             self.opens_pending.insert(key);
                         }
-                        _ => { self.failed_opens.insert(key, Instant::now()); }
+                        _ => {
+                            self.failed_opens.insert(key, Instant::now());
+                        }
                     }
                 }
                 return None; // nothing to read until the worker delivers
@@ -700,9 +861,9 @@ impl GyroManager {
             );
         }
         let last = entry.last; // ends the &mut borrow so we can drop the entry
-        // Past STALL_REOPEN it's not one of the Switch Pro's transient BT gaps —
-        // drop the handle so the open worker re-opens it with the cloak already
-        // in place (whitelisted), automating what a manual reconnect does.
+                               // Past STALL_REOPEN it's not one of the Switch Pro's transient BT gaps —
+                               // drop the handle so the open worker re-opens it with the cloak already
+                               // in place (whitelisted), automating what a manual reconnect does.
         if elapsed >= STALL_REOPEN {
             eprintln!(
                 "[gyro] {vid:04X}:{pid:04X} idx={idx} auto-reopening after {:.1}s stall \
@@ -747,11 +908,11 @@ impl GyroManager {
     /// previous call. Used by the I/O thread to attribute IMU activity to the
     /// per-device polling-rate readout.
     pub fn take_event_count(&mut self, vid: u16, pid: u16, idx: usize) -> u32 {
-        self.devices.get_mut(&(vid, pid, idx))
+        self.devices
+            .get_mut(&(vid, pid, idx))
             .map(|e| std::mem::take(&mut e.event_count))
             .unwrap_or(0)
     }
-
 
     /// Stage one byte of an output report (rumble/lightbar) for the Nth physical
     /// device with this VID/PID. Has no effect if the device isn't open. Call
@@ -762,7 +923,9 @@ impl GyroManager {
             None => return,
         };
         let updated = entry.out.stage(pin_id, byte);
-        if updated { entry.output_active = true; }
+        if updated {
+            entry.output_active = true;
+        }
     }
 
     /// Stage a signed float output value for AC rumble pins (hd_l_ac / hd_r_ac).
@@ -775,7 +938,9 @@ impl GyroManager {
         const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
         let now = std::time::Instant::now();
         for entry in self.devices.values_mut() {
-            if !entry.output_active { continue; }
+            if !entry.output_active {
+                continue;
+            }
             // Skip the USB write when the output state hasn't changed since
             // the last successful write AND we're within the heartbeat
             // window. This turns polling-rate-many redundant writes per
@@ -783,13 +948,22 @@ impl GyroManager {
             // gyro_flush_outputs goes from ~8 ms/iter to a few µs in the
             // steady state.
             let unchanged = entry.last_sent == Some(entry.out);
-            let within_heartbeat = entry.last_sent_at
+            let within_heartbeat = entry
+                .last_sent_at
                 .map(|t| now.duration_since(t) < HEARTBEAT)
                 .unwrap_or(false);
-            if unchanged && within_heartbeat { continue; }
-            let lights_too_soon = entry.last_sent.is_some_and(|sent| sent.differs_only_in_lights(&entry.out))
-                && entry.last_sent_at.is_some_and(|t| now.duration_since(t) < LED_MIN_GAP);
-            if lights_too_soon { continue; }
+            if unchanged && within_heartbeat {
+                continue;
+            }
+            let lights_too_soon = entry
+                .last_sent
+                .is_some_and(|sent| sent.differs_only_in_lights(&entry.out))
+                && entry
+                    .last_sent_at
+                    .is_some_and(|t| now.duration_since(t) < LED_MIN_GAP);
+            if lights_too_soon {
+                continue;
+            }
             // Snapshot the output state we're about to send so we can stamp
             // `last_sent` after the match without re-borrowing `entry`.
             let to_send = entry.out;
@@ -798,15 +972,21 @@ impl GyroManager {
             // let the unchanged-skip suppress the next packet (it would freeze the
             // flutter). Stamping `last_sent = None` forces a resend next tick.
             let mut force_continuous = false;
-            let HidEntry { device, kind, out, .. } = entry;
+            let HidEntry {
+                device, kind, out, ..
+            } = entry;
             match kind {
                 DeviceKind::Ds4 => {
                     hid_write(device, &build_ds4_usb_out(out));
                 }
                 DeviceKind::DualSense {
-                    connection, bt_seq, lightbar_set_up,
-                    #[cfg(any(windows, target_os = "linux"))] haptic,
-                    #[cfg(any(windows, target_os = "linux"))] container,
+                    connection,
+                    bt_seq,
+                    lightbar_set_up,
+                    #[cfg(any(windows, target_os = "linux"))]
+                    haptic,
+                    #[cfg(any(windows, target_os = "linux"))]
+                    container,
                 } => {
                     let setup = out.leds_owned & LED_LIGHTBAR != 0 && !*lightbar_set_up;
                     *lightbar_set_up |= setup;
@@ -826,25 +1006,38 @@ impl GyroManager {
                                 // BOTH carriers (LF = hd_*, HF = hd2_*) as PCM sines
                                 // on the LRAs. Open the stream lazily the first time
                                 // any carrier is non-zero.
-                                let want_haptic = out.hd_l_amp != 0 || out.hd_r_amp != 0
-                                    || out.hd2_l_amp != 0 || out.hd2_r_amp != 0;
+                                let want_haptic = out.hd_l_amp != 0
+                                    || out.hd_r_amp != 0
+                                    || out.hd2_l_amp != 0
+                                    || out.hd2_r_amp != 0;
                                 if want_haptic && haptic.is_none() {
-                                    *haptic = dualsense_haptic::HapticStream::open(container.as_ref());
+                                    *haptic =
+                                        dualsense_haptic::HapticStream::open(container.as_ref());
                                 }
                                 if let Some(h) = haptic.as_mut() {
                                     h.set_targets_dual(
-                                        out.hd_l_amp  as f32 / 255.0, out.hd_l_freq  as f32 / 255.0,
-                                        out.hd2_l_amp as f32 / 255.0, out.hd2_l_freq as f32 / 255.0,
-                                        out.hd_r_amp  as f32 / 255.0, out.hd_r_freq  as f32 / 255.0,
-                                        out.hd2_r_amp as f32 / 255.0, out.hd2_r_freq as f32 / 255.0,
+                                        out.hd_l_amp as f32 / 255.0,
+                                        out.hd_l_freq as f32 / 255.0,
+                                        out.hd2_l_amp as f32 / 255.0,
+                                        out.hd2_l_freq as f32 / 255.0,
+                                        out.hd_r_amp as f32 / 255.0,
+                                        out.hd_r_freq as f32 / 255.0,
+                                        out.hd2_r_amp as f32 / 255.0,
+                                        out.hd2_r_freq as f32 / 255.0,
                                     );
                                 }
                             }
                         }
                     }
                 }
-                DeviceKind::SwitchPro { initialized, packet_counter, .. } => {
-                    if !*initialized { continue; }
+                DeviceKind::SwitchPro {
+                    initialized,
+                    packet_counter,
+                    ..
+                } => {
+                    if !*initialized {
+                        continue;
+                    }
                     let (pkt, am) = switch_rumble_report(out, *packet_counter);
                     *packet_counter = packet_counter.wrapping_add(1);
                     hid_write(device, &pkt);
@@ -858,7 +1051,11 @@ impl GyroManager {
             // it; release silently swallows) we still record — re-trying
             // every 2 ms buys nothing, and the heartbeat will re-send
             // within a second anyway.
-            entry.last_sent = if force_continuous { None } else { Some(to_send) };
+            entry.last_sent = if force_continuous {
+                None
+            } else {
+                Some(to_send)
+            };
             entry.last_sent_at = Some(now);
         }
     }
@@ -903,9 +1100,7 @@ pub(crate) fn gamepad_device_list_of(api: &HidApi, vid: u16, pid: u16) -> Vec<hi
             paths = api
                 .device_list()
                 .filter(|d| {
-                    d.vendor_id() == vid
-                        && d.product_id() == pid
-                        && d.interface_number() == iface
+                    d.vendor_id() == vid && d.product_id() == pid && d.interface_number() == iface
                 })
                 .cloned()
                 .collect();
@@ -949,10 +1144,14 @@ fn open_and_init(api: &Arc<Mutex<HidApi>>, vid: u16, pid: u16, idx: usize) -> Op
             .collect();
 
         #[cfg(debug_assertions)]
-        eprintln!("[gyro] open_and_init vid={:04X} pid={:04X} idx={} iface={} path={:?}",
-            vid, pid, idx,
+        eprintln!(
+            "[gyro] open_and_init vid={:04X} pid={:04X} idx={} iface={} path={:?}",
+            vid,
+            pid,
+            idx,
             paths.get(idx).map_or(-1, |p| p.interface_number()),
-            paths.get(idx).map(|p| p.path()));
+            paths.get(idx).map(|p| p.path())
+        );
 
         let info = paths.get(idx)?;
         // A pad FlexInput hides from games opens through its private node.
@@ -1006,7 +1205,10 @@ fn open_and_init(api: &Arc<Mutex<HidApi>>, vid: u16, pid: u16, idx: usize) -> Op
         }
     }
     Some(OpenedDevice {
-        device, kind_tag, calib, packet_counter,
+        device,
+        kind_tag,
+        calib,
+        packet_counter,
         #[cfg(any(windows, target_os = "linux"))]
         container,
     })
@@ -1052,7 +1254,9 @@ pub(crate) fn classify_origin(api: &HidApi, vid: u16, pid: u16, idx: usize) -> P
 /// one for ours.
 fn path_origin(path: &str) -> PadOrigin {
     #[cfg(windows)]
-    if crate::devnode::hidmaestro_maker_of_interface(path) == Some(crate::devnode::HidMaestroMaker::OtherProgram) {
+    if crate::devnode::hidmaestro_maker_of_interface(path)
+        == Some(crate::devnode::HidMaestroMaker::OtherProgram)
+    {
         return PadOrigin::OtherProgram;
     }
     if path_is_own_virtual(path) {
@@ -1144,10 +1348,26 @@ pub(crate) fn switch_pro_calib_from_spi(
     // them as absolute is the difference between a stick that reaches its
     // corners and one that saturates early — the square response.
     Some(SwitchProCalib {
-        l_x: AxisCalib { min: l_x_ctr.saturating_sub(l_x_min), center: l_x_ctr, max: l_x_ctr.saturating_add(l_x_max) },
-        l_y: AxisCalib { min: l_y_ctr.saturating_sub(l_y_min), center: l_y_ctr, max: l_y_ctr.saturating_add(l_y_max) },
-        r_x: AxisCalib { min: r_x_ctr.saturating_sub(r_x_min), center: r_x_ctr, max: r_x_ctr.saturating_add(r_x_max) },
-        r_y: AxisCalib { min: r_y_ctr.saturating_sub(r_y_min), center: r_y_ctr, max: r_y_ctr.saturating_add(r_y_max) },
+        l_x: AxisCalib {
+            min: l_x_ctr.saturating_sub(l_x_min),
+            center: l_x_ctr,
+            max: l_x_ctr.saturating_add(l_x_max),
+        },
+        l_y: AxisCalib {
+            min: l_y_ctr.saturating_sub(l_y_min),
+            center: l_y_ctr,
+            max: l_y_ctr.saturating_add(l_y_max),
+        },
+        r_x: AxisCalib {
+            min: r_x_ctr.saturating_sub(r_x_min),
+            center: r_x_ctr,
+            max: r_x_ctr.saturating_add(r_x_max),
+        },
+        r_y: AxisCalib {
+            min: r_y_ctr.saturating_sub(r_y_min),
+            center: r_y_ctr,
+            max: r_y_ctr.saturating_add(r_y_max),
+        },
     })
 }
 
@@ -1160,10 +1380,26 @@ pub(crate) fn switch_pro_calib_from_spi(
 /// right thing to fall back to and the wrong thing to ship as the only option.
 pub(crate) fn switch_pro_fallback_calib() -> SwitchProCalib {
     SwitchProCalib {
-        l_x: AxisCalib { min: 548, center: 2048, max: 3548 },
-        l_y: AxisCalib { min: 548, center: 2048, max: 3548 },
-        r_x: AxisCalib { min: 548, center: 2048, max: 3548 },
-        r_y: AxisCalib { min: 548, center: 2048, max: 3548 },
+        l_x: AxisCalib {
+            min: 548,
+            center: 2048,
+            max: 3548,
+        },
+        l_y: AxisCalib {
+            min: 548,
+            center: 2048,
+            max: 3548,
+        },
+        r_x: AxisCalib {
+            min: 548,
+            center: 2048,
+            max: 3548,
+        },
+        r_y: AxisCalib {
+            min: 548,
+            center: 2048,
+            max: 3548,
+        },
     }
 }
 
@@ -1186,8 +1422,14 @@ fn init_switch_pro(
 ) -> bool {
     let mut buf = [0u8; 64];
     if kernel_set_up {
-        let reads = SWITCH_PRO_CALIB_READS.map(|(addr, len)| spi_read(device, addr, len, counter, &mut buf));
-        *calib = switch_pro_calib_from_spi(reads[0].as_deref(), reads[1].as_deref(), reads[2].as_deref(), reads[3].as_deref());
+        let reads = SWITCH_PRO_CALIB_READS
+            .map(|(addr, len)| spi_read(device, addr, len, counter, &mut buf));
+        *calib = switch_pro_calib_from_spi(
+            reads[0].as_deref(),
+            reads[1].as_deref(),
+            reads[2].as_deref(),
+            reads[3].as_deref(),
+        );
         eprintln!(
             "[gyro] Switch Pro set up by the kernel driver; read calibration only (cal={})",
             calib.is_some()
@@ -1231,8 +1473,8 @@ fn init_switch_pro(
     //   0x801B, 11 bytes: user R calibration (same magic format)
     let factory_l = spi_read(device, 0x6_03D, 9, counter, &mut buf);
     let factory_r = spi_read(device, 0x6_046, 9, counter, &mut buf);
-    let user_l    = spi_read(device, 0x8_010, 11, counter, &mut buf);
-    let user_r    = spi_read(device, 0x8_01B, 11, counter, &mut buf);
+    let user_l = spi_read(device, 0x8_010, 11, counter, &mut buf);
+    let user_r = spi_read(device, 0x8_01B, 11, counter, &mut buf);
 
     *calib = switch_pro_calib_from_spi(
         factory_l.as_deref(),
@@ -1260,7 +1502,9 @@ fn init_switch_pro(
     let mut post_ids: Vec<u8> = Vec::new();
     for _ in 0..8 {
         if let Ok(n) = device.read_timeout(&mut buf, 50) {
-            if n > 0 { post_ids.push(buf[0]); }
+            if n > 0 {
+                post_ids.push(buf[0]);
+            }
         }
     }
     let full_reports = post_ids.iter().any(|&id| id == 0x30);
@@ -1348,9 +1592,18 @@ pub(crate) fn switch_pro_spi_reply<'a>(report: &'a [u8], addr: u32, len: u8) -> 
     Some(&report[20..20 + len as usize])
 }
 
-fn spi_read(device: &HidDevice, addr: u32, len: u8, counter: &mut u8, buf: &mut [u8; 64]) -> Option<Vec<u8>> {
+fn spi_read(
+    device: &HidDevice,
+    addr: u32,
+    len: u8,
+    counter: &mut u8,
+    buf: &mut [u8; 64],
+) -> Option<Vec<u8>> {
     let args = spi_args(addr, len);
-    if device.write(&switch_pro_spi_request(addr, len, *counter)).is_err() {
+    if device
+        .write(&switch_pro_spi_request(addr, len, *counter))
+        .is_err()
+    {
         return None;
     }
     *counter = counter.wrapping_add(1);
@@ -1368,7 +1621,7 @@ fn spi_read(device: &HidDevice, addr: u32, len: u8, counter: &mut u8, buf: &mut 
 /// Unpack two consecutive 12-bit little-endian values from a 3-byte SPI calibration triple.
 /// Layout: [b0, b1, b2] → x = b0 | ((b1 & 0x0F) << 8), y = (b1 >> 4) | (b2 << 4).
 fn unpack_12bit_pair(data: &[u8], off: usize) -> (u16, u16) {
-    let b0 = data[off]     as u16;
+    let b0 = data[off] as u16;
     let b1 = data[off + 1] as u16;
     let b2 = data[off + 2] as u16;
     let x = b0 | ((b1 & 0x0F) << 8);
@@ -1399,11 +1652,19 @@ fn subcommand(counter: u8, id: u8, args: &[u8]) -> [u8; 64] {
     cmd[0] = 0x01; // output report ID
     cmd[1] = counter & 0x0F;
     // Neutral rumble data at bytes 2–9.
-    cmd[2] = 0x00; cmd[3] = 0x01; cmd[4] = 0x40; cmd[5] = 0x40;
-    cmd[6] = 0x00; cmd[7] = 0x01; cmd[8] = 0x40; cmd[9] = 0x40;
+    cmd[2] = 0x00;
+    cmd[3] = 0x01;
+    cmd[4] = 0x40;
+    cmd[5] = 0x40;
+    cmd[6] = 0x00;
+    cmd[7] = 0x01;
+    cmd[8] = 0x40;
+    cmd[9] = 0x40;
     cmd[10] = id;
     for (i, &b) in args.iter().enumerate() {
-        if 11 + i < 64 { cmd[11 + i] = b; }
+        if 11 + i < 64 {
+            cmd[11 + i] = b;
+        }
     }
     cmd
 }
@@ -1412,7 +1673,9 @@ fn subcommand(counter: u8, id: u8, args: &[u8]) -> [u8; 64] {
 fn pad64(prefix: impl AsRef<[u8]>) -> [u8; 64] {
     let mut buf = [0u8; 64];
     for (i, &b) in prefix.as_ref().iter().enumerate() {
-        if i < 64 { buf[i] = b; }
+        if i < 64 {
+            buf[i] = b;
+        }
     }
     buf
 }
@@ -1449,8 +1712,7 @@ fn drain_reports(entry: &mut HidEntry) -> bool {
                     // the six IMU axes are routed through it, and `r` keeps
                     // everything else from the freshest packet.
                     let imu = entry.spike.push([
-                        r.gyro_x, r.gyro_y, r.gyro_z,
-                        r.accel_x, r.accel_y, r.accel_z,
+                        r.gyro_x, r.gyro_y, r.gyro_z, r.accel_x, r.accel_y, r.accel_z,
                     ]);
                     r.set_imu(imu);
                     average.add(imu);
@@ -1477,7 +1739,9 @@ fn drain_reports(entry: &mut HidEntry) -> bool {
 }
 
 fn parse_report(buf: &[u8], kind: &mut DeviceKind) -> Option<HidReading> {
-    if buf.is_empty() { return None; }
+    if buf.is_empty() {
+        return None;
+    }
     match kind {
         DeviceKind::Ds4 => parse_ds4(buf),
         DeviceKind::DualSense { connection, .. } => parse_dualsense(buf, connection),
@@ -1509,29 +1773,29 @@ fn parse_ds4(buf: &[u8]) -> Option<HidReading> {
     // landing L2/R2 where the right stick should be). DualSense already does this;
     // without it, our emulated DS4 read-back falls through to the broken WGI path.
     let ds = DualSenseState {
-        lx:  (buf[po]     as f32 - 128.0) / 128.0,
+        lx: (buf[po] as f32 - 128.0) / 128.0,
         ly: -(buf[po + 1] as f32 - 128.0) / 128.0, // HID Y down → +Y up
-        rx:  (buf[po + 2] as f32 - 128.0) / 128.0,
+        rx: (buf[po + 2] as f32 - 128.0) / 128.0,
         ry: -(buf[po + 3] as f32 - 128.0) / 128.0,
         l2: buf[po + 7] as f32 / 255.0,
         r2: buf[po + 8] as f32 / 255.0,
-        btn_west:    btn0 & 0x10 != 0, // Square
-        btn_south:   btn0 & 0x20 != 0, // Cross
-        btn_east:    btn0 & 0x40 != 0, // Circle
-        btn_north:   btn0 & 0x80 != 0, // Triangle
-        btn_l1:      btn1 & 0x01 != 0,
-        btn_r1:      btn1 & 0x02 != 0,
-        btn_l2:      btn1 & 0x04 != 0,
-        btn_r2:      btn1 & 0x08 != 0,
-        btn_create:  btn1 & 0x10 != 0, // Share
+        btn_west: btn0 & 0x10 != 0,  // Square
+        btn_south: btn0 & 0x20 != 0, // Cross
+        btn_east: btn0 & 0x40 != 0,  // Circle
+        btn_north: btn0 & 0x80 != 0, // Triangle
+        btn_l1: btn1 & 0x01 != 0,
+        btn_r1: btn1 & 0x02 != 0,
+        btn_l2: btn1 & 0x04 != 0,
+        btn_r2: btn1 & 0x08 != 0,
+        btn_create: btn1 & 0x10 != 0, // Share
         btn_options: btn1 & 0x20 != 0,
-        btn_ls:      btn1 & 0x40 != 0,
-        btn_rs:      btn1 & 0x80 != 0,
-        btn_ps:      btn2 & 0x01 != 0,
-        dpad_up:    matches!(dpad, 0 | 1 | 7),
+        btn_ls: btn1 & 0x40 != 0,
+        btn_rs: btn1 & 0x80 != 0,
+        btn_ps: btn2 & 0x01 != 0,
+        dpad_up: matches!(dpad, 0 | 1 | 7),
         dpad_right: matches!(dpad, 1 | 2 | 3),
-        dpad_down:  matches!(dpad, 3 | 4 | 5),
-        dpad_left:  matches!(dpad, 5 | 6 | 7),
+        dpad_down: matches!(dpad, 3 | 4 | 5),
+        dpad_left: matches!(dpad, 5 | 6 | 7),
         // No back/Fn buttons on a DS4 (its buttons[2] high bits are a counter).
         ..Default::default()
     };
@@ -1546,7 +1810,7 @@ fn parse_ds4(buf: &[u8]) -> Option<HidReading> {
     let (t1, t2) = match buf[0] {
         0x01 => (35usize, 39usize),
         0x11 => (37usize, 41usize),
-        _    => (usize::MAX, usize::MAX),
+        _ => (usize::MAX, usize::MAX),
     };
     if t2 != usize::MAX && buf.len() >= t2 + 4 {
         r.has_touchpad = true;
@@ -1556,8 +1820,13 @@ fn parse_ds4(buf: &[u8]) -> Option<HidReading> {
     r.touchpad_click = btn2 & 0x02 != 0;
     // Battery: report byte 12 (USB) / 14 (BT, +2 prefix) — `po + 11`. Bounds-
     // checked; informational only (never feeds a virtual report).
+    // ❗ The Linux struct names this byte `sensor_temperature`, and the
+    // community documents a DS4v2 right-stick temperature there — but it is
+    // the same byte as the battery level, and DS4Windows reads battery from
+    // it. Battery wins the byte; a DS4 warms up, it just can't say so, so
+    // `temperature` stays None and the warm-up tracks its state by movement.
     r.battery = buf.get(po + 11).map(|&b| decode_battery(b));
-    r.dualsense      = Some(ds);
+    r.dualsense = Some(ds);
     Some(r)
 }
 
@@ -1577,7 +1846,7 @@ fn parse_dualsense(buf: &[u8], connection: &mut Option<Connection>) -> Option<Hi
         // 78 bytes with its id and CRC, hid-playstation's DS_INPUT_REPORT_BT_SIZE:
         // what hidraw and the dongle hand over. Windows pads every read to the
         // collection's longest report, so it never came up there.
-        0x31 if buf.len() >= 78 => (Connection::Bt,  2usize, 17, 23, 34, 38),
+        0x31 if buf.len() >= 78 => (Connection::Bt, 2usize, 17, 23, 34, 38),
         _ => return None,
     };
     *connection = Some(conn);
@@ -1590,47 +1859,53 @@ fn parse_dualsense(buf: &[u8], connection: &mut Option<Connection>) -> Option<Hi
     let dpad = btn0 & 0x0F;
 
     let ds = DualSenseState {
-        lx:  (buf[po]     as f32 - 128.0) / 128.0,
+        lx: (buf[po] as f32 - 128.0) / 128.0,
         ly: -(buf[po + 1] as f32 - 128.0) / 128.0, // HID Y increases downward; invert to +Y=up
-        rx:  (buf[po + 2] as f32 - 128.0) / 128.0,
+        rx: (buf[po + 2] as f32 - 128.0) / 128.0,
         ry: -(buf[po + 3] as f32 - 128.0) / 128.0, // same
         l2: buf[po + 4] as f32 / 255.0,
         r2: buf[po + 5] as f32 / 255.0,
-        btn_west:    btn0 & 0x10 != 0, // Square
-        btn_south:   btn0 & 0x20 != 0, // Cross
-        btn_east:    btn0 & 0x40 != 0, // Circle
-        btn_north:   btn0 & 0x80 != 0, // Triangle
-        btn_l1:      btn1 & 0x01 != 0,
-        btn_r1:      btn1 & 0x02 != 0,
-        btn_l2:      btn1 & 0x04 != 0,
-        btn_r2:      btn1 & 0x08 != 0,
-        btn_create:  btn1 & 0x10 != 0,
+        btn_west: btn0 & 0x10 != 0,  // Square
+        btn_south: btn0 & 0x20 != 0, // Cross
+        btn_east: btn0 & 0x40 != 0,  // Circle
+        btn_north: btn0 & 0x80 != 0, // Triangle
+        btn_l1: btn1 & 0x01 != 0,
+        btn_r1: btn1 & 0x02 != 0,
+        btn_l2: btn1 & 0x04 != 0,
+        btn_r2: btn1 & 0x08 != 0,
+        btn_create: btn1 & 0x10 != 0,
         btn_options: btn1 & 0x20 != 0,
-        btn_ls:      btn1 & 0x40 != 0,
-        btn_rs:      btn1 & 0x80 != 0,
-        btn_ps:      btn2 & 0x01 != 0,
-        dpad_up:    matches!(dpad, 0 | 1 | 7),
+        btn_ls: btn1 & 0x40 != 0,
+        btn_rs: btn1 & 0x80 != 0,
+        btn_ps: btn2 & 0x01 != 0,
+        dpad_up: matches!(dpad, 0 | 1 | 7),
         dpad_right: matches!(dpad, 1 | 2 | 3),
-        dpad_down:  matches!(dpad, 3 | 4 | 5),
-        dpad_left:  matches!(dpad, 5 | 6 | 7),
-        btn_fn_l:    btn2 & 0x10 != 0,
-        btn_fn_r:    btn2 & 0x20 != 0,
-        btn_back_l:  btn2 & 0x40 != 0,
-        btn_back_r:  btn2 & 0x80 != 0,
+        dpad_down: matches!(dpad, 3 | 4 | 5),
+        dpad_left: matches!(dpad, 5 | 6 | 7),
+        btn_fn_l: btn2 & 0x10 != 0,
+        btn_fn_r: btn2 & 0x20 != 0,
+        btn_back_l: btn2 & 0x40 != 0,
+        btn_back_r: btn2 & 0x80 != 0,
     };
 
     let mut r = build(buf, go, ao, DS4_GYRO_DPS_PER_LSB, DS4_ACCEL_G_PER_LSB);
-    r.has_touchpad    = true;
-    r.touch1          = parse_dualsense_touch(buf, t1);
-    r.touch2          = parse_dualsense_touch(buf, t2);
-    r.touchpad_click  = btn2 & 0x02 != 0;
-    r.mic_button      = btn2 & 0x04 != 0;
+    r.has_touchpad = true;
+    r.touch1 = parse_dualsense_touch(buf, t1);
+    r.touch2 = parse_dualsense_touch(buf, t2);
+    r.touchpad_click = btn2 & 0x02 != 0;
+    r.mic_button = btn2 & 0x04 != 0;
     // Battery: report byte 53 (USB) / 54 (BT, +1 for the BT prefix). Bounds-
     // checked separately from the parse guard above (a short report still yields
     // sticks/buttons without a battery reading).
     let bat_off = if conn == Connection::Usb { 53 } else { 54 };
     r.battery = buf.get(bat_off).map(|&b| decode_battery(b));
-    r.dualsense       = Some(ds);
+    // IMU die temperature: a signed byte of °C at payload 31, between the
+    // sensor timestamp and the touch block. The Linux struct marks the byte
+    // reserved; Switch2Connect's DualSense struct — a working implementation
+    // of this report — names it Temperature at exactly that offset. It is
+    // the number the gyro bias rides on, which is why the warm-up wants it.
+    r.temperature = buf.get(po + 31).map(|&b| b as i8 as f32);
+    r.dualsense = Some(ds);
     Some(r)
 }
 
@@ -1667,11 +1942,13 @@ pub(crate) fn hold_inactive_touch(cur: &mut TouchPoint, prev: &TouchPoint) {
 /// 12-bit (X 0..1919, Y 0..1079) and we normalise to roughly [-1, 1] with
 /// the centre of the touchpad mapping to 0.
 fn parse_dualsense_touch(buf: &[u8], off: usize) -> TouchPoint {
-    if off + 4 > buf.len() { return TouchPoint::default(); }
+    if off + 4 > buf.len() {
+        return TouchPoint::default();
+    }
     let contact = buf[off];
     let active = (contact & 0x80) == 0;
     let x_lo = buf[off + 1] as u16;
-    let mid  = buf[off + 2] as u16;
+    let mid = buf[off + 2] as u16;
     let y_hi = buf[off + 3] as u16;
     let raw_x = ((mid & 0x0F) << 8) | x_lo;
     let raw_y = (y_hi << 4) | ((mid & 0xF0) >> 4);
@@ -1680,7 +1957,7 @@ fn parse_dualsense_touch(buf: &[u8], off: usize) -> TouchPoint {
     const HALF_H: f32 = 1080.0 / 2.0;
     TouchPoint {
         active,
-        x:  (raw_x as f32 - HALF_W) / HALF_W,
+        x: (raw_x as f32 - HALF_W) / HALF_W,
         y: -(raw_y as f32 - HALF_H) / HALF_H, // touchpad Y increases downward; invert to +Y=up
     }
 }
@@ -1739,8 +2016,16 @@ pub(crate) fn push_switch_pro_buttons(
     f("left_stick_y", sb.lstick_y);
     f("right_stick_x", sb.rstick_x);
     f("right_stick_y", sb.rstick_y);
-    out.push((dev.into(), "left_stick".into(), Signal::Vec2(Vec2::new(sb.lstick_x, sb.lstick_y))));
-    out.push((dev.into(), "right_stick".into(), Signal::Vec2(Vec2::new(sb.rstick_x, sb.rstick_y))));
+    out.push((
+        dev.into(),
+        "left_stick".into(),
+        Signal::Vec2(Vec2::new(sb.lstick_x, sb.lstick_y)),
+    ));
+    out.push((
+        dev.into(),
+        "right_stick".into(),
+        Signal::Vec2(Vec2::new(sb.rstick_x, sb.rstick_y)),
+    ));
 
     let mut b = |pin: &str, v: bool| out.push((dev.into(), pin.into(), Signal::Bool(v)));
     // Face buttons by physical POSITION — Nintendo's labels are transposed
@@ -1767,10 +2052,25 @@ pub(crate) fn push_switch_pro_buttons(
     // ❗ Rebuilt from the button bits: the Bluetooth report carries no D-pad
     // AXIS at all. Diagonals get the unit-circle magnitude so a diagonal is not
     // 1.41x a cardinal.
-    let bx = if sb.dpad_right { 1.0f32 } else if sb.dpad_left { -1.0 } else { 0.0 };
-    let by = if sb.dpad_up { 1.0f32 } else if sb.dpad_down { -1.0 } else { 0.0 };
+    let bx = if sb.dpad_right {
+        1.0f32
+    } else if sb.dpad_left {
+        -1.0
+    } else {
+        0.0
+    };
+    let by = if sb.dpad_up {
+        1.0f32
+    } else if sb.dpad_down {
+        -1.0
+    } else {
+        0.0
+    };
     let (nx, ny) = if bx != 0.0 && by != 0.0 {
-        (bx * std::f32::consts::FRAC_1_SQRT_2, by * std::f32::consts::FRAC_1_SQRT_2)
+        (
+            bx * std::f32::consts::FRAC_1_SQRT_2,
+            by * std::f32::consts::FRAC_1_SQRT_2,
+        )
     } else {
         (bx, by)
     };
@@ -1796,17 +2096,29 @@ pub(crate) fn push_sony_reading(
     use flexinput_core::Signal;
     use glam::Vec2;
     if g.has_touchpad {
-        out.push((dev.into(), "touch1_x".into(),      Signal::Float(g.touch1.x)));
-        out.push((dev.into(), "touch1_y".into(),      Signal::Float(g.touch1.y)));
-        out.push((dev.into(), "touch1_active".into(), Signal::Bool(g.touch1.active)));
-        out.push((dev.into(), "touch2_x".into(),      Signal::Float(g.touch2.x)));
-        out.push((dev.into(), "touch2_y".into(),      Signal::Float(g.touch2.y)));
-        out.push((dev.into(), "touch2_active".into(), Signal::Bool(g.touch2.active)));
+        out.push((dev.into(), "touch1_x".into(), Signal::Float(g.touch1.x)));
+        out.push((dev.into(), "touch1_y".into(), Signal::Float(g.touch1.y)));
+        out.push((
+            dev.into(),
+            "touch1_active".into(),
+            Signal::Bool(g.touch1.active),
+        ));
+        out.push((dev.into(), "touch2_x".into(), Signal::Float(g.touch2.x)));
+        out.push((dev.into(), "touch2_y".into(), Signal::Float(g.touch2.y)));
+        out.push((
+            dev.into(),
+            "touch2_active".into(),
+            Signal::Bool(g.touch2.active),
+        ));
         // gilrs's Windows backend doesn't fire Button::C for the touchpad
         // click on DS4/DualSense, and DualSense's mute button isn't mapped
         // at all — so we override with the values parsed from the raw HID
         // report. Pushed last so the per-frame HashMap lookup wins.
-        out.push((dev.into(), "btn_touchpad".into(),  Signal::Bool(g.touchpad_click)));
+        out.push((
+            dev.into(),
+            "btn_touchpad".into(),
+            Signal::Bool(g.touchpad_click),
+        ));
     }
     if dualsense {
         out.push((dev.into(), "btn_mute".into(), Signal::Bool(g.mic_button)));
@@ -1819,51 +2131,97 @@ pub(crate) fn push_sony_reading(
     if let Some(bat) = g.battery {
         out.push((dev.into(), "battery".into(), Signal::Float(bat)));
     }
+    // DualSense IMU temperature (°C), for the same reason as the battery:
+    // informational, and consumed by the gyro warm-up.
+    if let Some(t) = g.temperature {
+        out.push((dev.into(), "temperature".into(), Signal::Float(t)));
+    }
     // DualSense: override all axes and buttons with raw HID values.
     // gilrs on Windows HID maps the 6 axes by USB Usage ID order rather than
     // logical gamepad position, placing L2/R2 where RightStickX/Y should be
     // and RX/RY under LeftZ/RightZ. Parsing the report directly avoids this.
     if let Some(ds) = g.dualsense {
-        out.push((dev.into(), "left_stick_x".into(),  Signal::Float(ds.lx)));
-        out.push((dev.into(), "left_stick_y".into(),  Signal::Float(ds.ly)));
+        out.push((dev.into(), "left_stick_x".into(), Signal::Float(ds.lx)));
+        out.push((dev.into(), "left_stick_y".into(), Signal::Float(ds.ly)));
         out.push((dev.into(), "right_stick_x".into(), Signal::Float(ds.rx)));
         out.push((dev.into(), "right_stick_y".into(), Signal::Float(ds.ry)));
-        out.push((dev.into(), "left_stick".into(),    Signal::Vec2(Vec2::new(ds.lx, ds.ly))));
-        out.push((dev.into(), "right_stick".into(),   Signal::Vec2(Vec2::new(ds.rx, ds.ry))));
-        out.push((dev.into(), "left_trigger".into(),  Signal::Float(ds.l2)));
+        out.push((
+            dev.into(),
+            "left_stick".into(),
+            Signal::Vec2(Vec2::new(ds.lx, ds.ly)),
+        ));
+        out.push((
+            dev.into(),
+            "right_stick".into(),
+            Signal::Vec2(Vec2::new(ds.rx, ds.ry)),
+        ));
+        out.push((dev.into(), "left_trigger".into(), Signal::Float(ds.l2)));
         out.push((dev.into(), "right_trigger".into(), Signal::Float(ds.r2)));
-        out.push((dev.into(), "btn_south".into(),   Signal::Bool(ds.btn_south)));
-        out.push((dev.into(), "btn_east".into(),    Signal::Bool(ds.btn_east)));
-        out.push((dev.into(), "btn_west".into(),    Signal::Bool(ds.btn_west)));
-        out.push((dev.into(), "btn_north".into(),   Signal::Bool(ds.btn_north)));
-        out.push((dev.into(), "btn_lb".into(),      Signal::Bool(ds.btn_l1)));
-        out.push((dev.into(), "btn_rb".into(),      Signal::Bool(ds.btn_r1)));
-        out.push((dev.into(), "btn_lt_dig".into(),  Signal::Bool(ds.btn_l2)));
-        out.push((dev.into(), "btn_rt_dig".into(),  Signal::Bool(ds.btn_r2)));
-        out.push((dev.into(), "btn_ls".into(),      Signal::Bool(ds.btn_ls)));
-        out.push((dev.into(), "btn_rs".into(),      Signal::Bool(ds.btn_rs)));
-        out.push((dev.into(), "btn_start".into(),   Signal::Bool(ds.btn_options)));
-        out.push((dev.into(), "btn_back".into(),    Signal::Bool(ds.btn_create)));
-        out.push((dev.into(), "btn_guide".into(),   Signal::Bool(ds.btn_ps)));
-        out.push((dev.into(), "dpad_up".into(),     Signal::Bool(ds.dpad_up)));
-        out.push((dev.into(), "dpad_down".into(),   Signal::Bool(ds.dpad_down)));
-        out.push((dev.into(), "dpad_left".into(),   Signal::Bool(ds.dpad_left)));
-        out.push((dev.into(), "dpad_right".into(),  Signal::Bool(ds.dpad_right)));
-        let dx = if ds.dpad_right { 1.0f32 } else if ds.dpad_left { -1.0 } else { 0.0 };
-        let dy = if ds.dpad_up    { 1.0f32 } else if ds.dpad_down { -1.0 } else { 0.0 };
+        out.push((dev.into(), "btn_south".into(), Signal::Bool(ds.btn_south)));
+        out.push((dev.into(), "btn_east".into(), Signal::Bool(ds.btn_east)));
+        out.push((dev.into(), "btn_west".into(), Signal::Bool(ds.btn_west)));
+        out.push((dev.into(), "btn_north".into(), Signal::Bool(ds.btn_north)));
+        out.push((dev.into(), "btn_lb".into(), Signal::Bool(ds.btn_l1)));
+        out.push((dev.into(), "btn_rb".into(), Signal::Bool(ds.btn_r1)));
+        out.push((dev.into(), "btn_lt_dig".into(), Signal::Bool(ds.btn_l2)));
+        out.push((dev.into(), "btn_rt_dig".into(), Signal::Bool(ds.btn_r2)));
+        out.push((dev.into(), "btn_ls".into(), Signal::Bool(ds.btn_ls)));
+        out.push((dev.into(), "btn_rs".into(), Signal::Bool(ds.btn_rs)));
+        out.push((dev.into(), "btn_start".into(), Signal::Bool(ds.btn_options)));
+        out.push((dev.into(), "btn_back".into(), Signal::Bool(ds.btn_create)));
+        out.push((dev.into(), "btn_guide".into(), Signal::Bool(ds.btn_ps)));
+        out.push((dev.into(), "dpad_up".into(), Signal::Bool(ds.dpad_up)));
+        out.push((dev.into(), "dpad_down".into(), Signal::Bool(ds.dpad_down)));
+        out.push((dev.into(), "dpad_left".into(), Signal::Bool(ds.dpad_left)));
+        out.push((dev.into(), "dpad_right".into(), Signal::Bool(ds.dpad_right)));
+        let dx = if ds.dpad_right {
+            1.0f32
+        } else if ds.dpad_left {
+            -1.0
+        } else {
+            0.0
+        };
+        let dy = if ds.dpad_up {
+            1.0f32
+        } else if ds.dpad_down {
+            -1.0
+        } else {
+            0.0
+        };
         let (ndx, ndy) = if dx != 0.0 && dy != 0.0 {
-            (dx * std::f32::consts::FRAC_1_SQRT_2, dy * std::f32::consts::FRAC_1_SQRT_2)
-        } else { (dx, dy) };
-        out.push((dev.into(), "dpad_x".into(),  Signal::Float(ndx)));
-        out.push((dev.into(), "dpad_y".into(),  Signal::Float(ndy)));
-        out.push((dev.into(), "dpad".into(),    Signal::Vec2(Vec2::new(ndx, ndy))));
+            (
+                dx * std::f32::consts::FRAC_1_SQRT_2,
+                dy * std::f32::consts::FRAC_1_SQRT_2,
+            )
+        } else {
+            (dx, dy)
+        };
+        out.push((dev.into(), "dpad_x".into(), Signal::Float(ndx)));
+        out.push((dev.into(), "dpad_y".into(), Signal::Float(ndy)));
+        out.push((dev.into(), "dpad".into(), Signal::Vec2(Vec2::new(ndx, ndy))));
         // DualSense Edge: back buttons and Fn buttons, which gilrs
         // doesn't report at all (see layouts::outputs_for_pad).
         if edge {
-            out.push((dev.into(), "btn_paddle_l1".into(), Signal::Bool(ds.btn_back_l)));
-            out.push((dev.into(), "btn_paddle_r1".into(), Signal::Bool(ds.btn_back_r)));
-            out.push((dev.into(), "btn_paddle_l2".into(), Signal::Bool(ds.btn_fn_l)));
-            out.push((dev.into(), "btn_paddle_r2".into(), Signal::Bool(ds.btn_fn_r)));
+            out.push((
+                dev.into(),
+                "btn_paddle_l1".into(),
+                Signal::Bool(ds.btn_back_l),
+            ));
+            out.push((
+                dev.into(),
+                "btn_paddle_r1".into(),
+                Signal::Bool(ds.btn_back_r),
+            ));
+            out.push((
+                dev.into(),
+                "btn_paddle_l2".into(),
+                Signal::Bool(ds.btn_fn_l),
+            ));
+            out.push((
+                dev.into(),
+                "btn_paddle_r2".into(),
+                Signal::Bool(ds.btn_fn_r),
+            ));
         }
     }
 }
@@ -1881,11 +2239,14 @@ pub(crate) fn output_pin_byte(pin_id: &str, f: f32) -> u8 {
             TriggerMode::ALL.iter().position(|x| *x == m).unwrap_or(0) as u8
         }
         // Trigger zones: 0–9 along trigger travel → scale to 0–9
-        "trigger_r_start" | "trigger_r_end" |
-        "trigger_l_start" | "trigger_l_end" => (f * 9.0).round() as u8,
+        "trigger_r_start" | "trigger_r_end" | "trigger_l_start" | "trigger_l_end" => {
+            (f * 9.0).round() as u8
+        }
         // Trigger forces: 0–7 → scale to 0–7
-        "trigger_r_strength" | "trigger_l_strength" |
-        "trigger_r_strength2" | "trigger_l_strength2" => (f * 7.0).round() as u8,
+        "trigger_r_strength"
+        | "trigger_l_strength"
+        | "trigger_r_strength2"
+        | "trigger_l_strength2" => (f * 7.0).round() as u8,
         // Machine's period: a raw byte, like the frequency.
         "trigger_r_period" | "trigger_l_period" => (f * 255.0).round() as u8,
         // Player LED: 0=off, 1=P1, 2=P2, 3=P3, 4=P4 → scale to 0–4
@@ -1938,11 +2299,13 @@ fn parse_switch_pro(buf: &[u8], calib: Option<&SwitchProCalib>) -> Option<HidRea
     //   bytes 6..9   = left analog stick  (3 bytes packed 12-bit X / 12-bit Y)
     //   bytes 9..12  = right analog stick (same packing)
     //   bytes 13/25/37 = three IMU samples [ax, ay, az, gx, gy, gz] i16 LE each.
-    if buf[0] != 0x30 || buf.len() < 49 { return None; }
+    if buf[0] != 0x30 || buf.len() < 49 {
+        return None;
+    }
 
-    let right  = buf[3];
+    let right = buf[3];
     let shared = buf[4];
-    let left   = buf[5];
+    let left = buf[5];
 
     // Raw 12-bit stick values, unpacked from the same packed-pair layout as SPI.
     let (lx_raw, ly_raw) = unpack_12bit_pair(buf, 6);
@@ -1956,36 +2319,39 @@ fn parse_switch_pro(buf: &[u8], calib: Option<&SwitchProCalib>) -> Option<HidRea
     let ry = normalize_axis(ry_raw, c.r_y);
 
     let switch_buttons = SwitchProButtons {
-        btn_y:       right  & 0x01 != 0,
-        btn_x:       right  & 0x02 != 0,
-        btn_b:       right  & 0x04 != 0,
-        btn_a:       right  & 0x08 != 0,
-        btn_r:       right  & 0x40 != 0,
-        btn_zr:      right  & 0x80 != 0,
-        btn_minus:   shared & 0x01 != 0,
-        btn_plus:    shared & 0x02 != 0,
-        btn_rstick:  shared & 0x04 != 0,
-        btn_lstick:  shared & 0x08 != 0,
-        btn_home:    shared & 0x10 != 0,
+        btn_y: right & 0x01 != 0,
+        btn_x: right & 0x02 != 0,
+        btn_b: right & 0x04 != 0,
+        btn_a: right & 0x08 != 0,
+        btn_r: right & 0x40 != 0,
+        btn_zr: right & 0x80 != 0,
+        btn_minus: shared & 0x01 != 0,
+        btn_plus: shared & 0x02 != 0,
+        btn_rstick: shared & 0x04 != 0,
+        btn_lstick: shared & 0x08 != 0,
+        btn_home: shared & 0x10 != 0,
         btn_capture: shared & 0x20 != 0,
-        dpad_down:   left   & 0x01 != 0,
-        dpad_up:     left   & 0x02 != 0,
-        dpad_right:  left   & 0x04 != 0,
-        dpad_left:   left   & 0x08 != 0,
-        btn_l:       left   & 0x40 != 0,
-        btn_zl:      left   & 0x80 != 0,
-        lstick_x: lx, lstick_y: ly, rstick_x: rx, rstick_y: ry,
+        dpad_down: left & 0x01 != 0,
+        dpad_up: left & 0x02 != 0,
+        dpad_right: left & 0x04 != 0,
+        dpad_left: left & 0x08 != 0,
+        btn_l: left & 0x40 != 0,
+        btn_zl: left & 0x80 != 0,
+        lstick_x: lx,
+        lstick_y: ly,
+        rstick_x: rx,
+        rstick_y: ry,
     };
 
     let (mut ax, mut ay, mut az) = (0i32, 0i32, 0i32);
     let (mut gx, mut gy, mut gz) = (0i32, 0i32, 0i32);
     for s in 0..3usize {
         let o = 13 + s * 12;
-        ax += ri16(buf, o)      as i32;
-        ay += ri16(buf, o + 2)  as i32;
-        az += ri16(buf, o + 4)  as i32;
-        gx += ri16(buf, o + 6)  as i32;
-        gy += ri16(buf, o + 8)  as i32;
+        ax += ri16(buf, o) as i32;
+        ay += ri16(buf, o + 2) as i32;
+        az += ri16(buf, o + 4) as i32;
+        gx += ri16(buf, o + 6) as i32;
+        gy += ri16(buf, o + 8) as i32;
         gz += ri16(buf, o + 10) as i32;
     }
     let gs = SWITCH_GYRO_DPS_PER_LSB / GYRO_REF_DPS;
@@ -1994,7 +2360,7 @@ fn parse_switch_pro(buf: &[u8], calib: Option<&SwitchProCalib>) -> Option<HidRea
     // already lands in (forward, side, vertical), so accel passes straight
     // through and the Sony parser is the one that permutes to match this.
     Some(HidReading {
-        gyro_x:  (gx / 3) as f32 * gs,
+        gyro_x: (gx / 3) as f32 * gs,
         gyro_y: -(gy / 3) as f32 * gs,
         gyro_z: -(gz / 3) as f32 * gs,
         accel_x: (ax / 3) as f32 * as_,
@@ -2005,9 +2371,15 @@ fn parse_switch_pro(buf: &[u8], calib: Option<&SwitchProCalib>) -> Option<HidRea
     })
 }
 
-fn build(buf: &[u8], gyro_off: usize, accel_off: usize, gyro_dps_per_lsb: f32, accel_g_per_lsb: f32) -> HidReading {
-    let gs  = gyro_dps_per_lsb  / GYRO_REF_DPS;
-    let as_ = accel_g_per_lsb   / ACCEL_REF_G;
+fn build(
+    buf: &[u8],
+    gyro_off: usize,
+    accel_off: usize,
+    gyro_dps_per_lsb: f32,
+    accel_g_per_lsb: f32,
+) -> HidReading {
+    let gs = gyro_dps_per_lsb / GYRO_REF_DPS;
+    let as_ = accel_g_per_lsb / ACCEL_REF_G;
     // Sony (DS4 + DualSense — same IMU mounting, one parser) → the canonical
     // frame documented on `HidReading`. Raw gyro order is (pitch, yaw, roll) at
     // offsets [0,+2,+4]; raw accel order is (side, vertical, fwd-tilt).
@@ -2024,12 +2396,12 @@ fn build(buf: &[u8], gyro_off: usize, accel_off: usize, gyro_dps_per_lsb: f32, a
     //   accel_y (side,    + right-grip)   = -raw side
     //   accel_z (vertical,+ flat)         =  raw vertical
     HidReading {
-        gyro_x: -ri16(buf, gyro_off + 4)  as f32 * gs,   // raw[2] roll, negated to match Switch Pro
-        gyro_y:  ri16(buf, gyro_off)      as f32 * gs,   // raw[0] pitch
-        gyro_z: -ri16(buf, gyro_off + 2)  as f32 * gs,   // raw[1] yaw, negated: right=positive
+        gyro_x: -ri16(buf, gyro_off + 4) as f32 * gs, // raw[2] roll, negated to match Switch Pro
+        gyro_y: ri16(buf, gyro_off) as f32 * gs,      // raw[0] pitch
+        gyro_z: -ri16(buf, gyro_off + 2) as f32 * gs, // raw[1] yaw, negated: right=positive
         accel_x: -ri16(buf, accel_off + 4) as f32 * as_, // -raw[2] fwd-tilt → forward, + nose-up
-        accel_y: -ri16(buf, accel_off)     as f32 * as_, // -raw[0] side     → side, + right-grip-down
-        accel_z:  ri16(buf, accel_off + 2) as f32 * as_, //  raw[1] vertical → vertical, + flat
+        accel_y: -ri16(buf, accel_off) as f32 * as_,  // -raw[0] side     → side, + right-grip-down
+        accel_z: ri16(buf, accel_off + 2) as f32 * as_, //  raw[1] vertical → vertical, + flat
         ..HidReading::default()
     }
 }
@@ -2044,13 +2416,17 @@ fn ri16(buf: &[u8], off: usize) -> i16 {
 /// Sets rumble (heavy/light motors) and lightbar RGB.
 fn build_ds4_usb_out(out: &OutputState) -> [u8; 32] {
     let mut r = [0u8; 32];
-    r[0] = 0x05;                // Report ID
-    // valid: bit0 = rumble, bit1 = lightbar, bit2 = flash. The lightbar only
-    // once FlexInput sets it (see `OutputState::leds_owned`).
-    r[1] = if out.leds_owned & LED_LIGHTBAR != 0 { 0x07 } else { 0x01 };
-    r[2] = 0x04;                // packet type — must be 0x04
-    r[4] = out.rumble_weak;     // small motor (high-freq / right)
-    r[5] = out.rumble_strong;   // large motor (low-freq  / left)
+    r[0] = 0x05; // Report ID
+                 // valid: bit0 = rumble, bit1 = lightbar, bit2 = flash. The lightbar only
+                 // once FlexInput sets it (see `OutputState::leds_owned`).
+    r[1] = if out.leds_owned & LED_LIGHTBAR != 0 {
+        0x07
+    } else {
+        0x01
+    };
+    r[2] = 0x04; // packet type — must be 0x04
+    r[4] = out.rumble_weak; // small motor (high-freq / right)
+    r[5] = out.rumble_strong; // large motor (low-freq  / left)
     r[6] = out.lightbar_r;
     r[7] = out.lightbar_g;
     r[8] = out.lightbar_b;
@@ -2064,7 +2440,17 @@ fn build_ds4_usb_out(out: &OutputState) -> [u8; 32] {
 /// caller's heartbeat renews.
 pub(crate) fn xbox_bt_rumble(out: &OutputState) -> [u8; 9] {
     let magnitude = |b: u8| (b as u32 * 100 / 255) as u8;
-    [0x03, 0x0F, 0x00, 0x00, magnitude(out.rumble_strong), magnitude(out.rumble_weak), 0xFF, 0x00, 0xEB]
+    [
+        0x03,
+        0x0F,
+        0x00,
+        0x00,
+        magnitude(out.rumble_strong),
+        magnitude(out.rumble_weak),
+        0xFF,
+        0x00,
+        0xEB,
+    ]
 }
 
 /// DualShock 4 Bluetooth output report 0x11 (78 bytes incl. report ID), per
@@ -2074,7 +2460,7 @@ fn build_ds4_bt_out(out: &OutputState) -> [u8; 78] {
     let mut r = [0u8; 78];
     r[0] = 0x11;
     r[1] = 0xC0; // hw_control: HID data (0x80) + CRC32 (0x40)
-    // r[2] audio_control: 0
+                 // r[2] audio_control: 0
     r[3..13].copy_from_slice(&build_ds4_usb_out(out)[1..11]);
     let crc = dualsense_bt_crc32(&r[..74]);
     r[74..78].copy_from_slice(&crc.to_le_bytes());
@@ -2099,21 +2485,43 @@ pub(crate) struct SwitchRumblePacer {
 }
 
 fn switch_rumble_level(o: &OutputState) -> u8 {
-    [o.rumble_strong, o.rumble_weak, o.hd_l_amp, o.hd_r_amp, o.hd2_l_amp, o.hd2_r_amp]
-        .into_iter().max().unwrap_or(0)
+    [
+        o.rumble_strong,
+        o.rumble_weak,
+        o.hd_l_amp,
+        o.hd_r_amp,
+        o.hd2_l_amp,
+        o.hd2_r_amp,
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(0)
 }
 
 impl SwitchRumblePacer {
     pub(crate) fn new(gap: std::time::Duration) -> Self {
-        Self { gap, sent: None, sent_at: None, peak: None, modulated: false }
+        Self {
+            gap,
+            sent: None,
+            sent_at: None,
+            peak: None,
+            modulated: false,
+        }
     }
 
     /// The state to write now, if any, given the state asked for now: the
     /// strongest since the last write where that was stronger than this and not
     /// yet sent, else this one — when it changed, while it is modulated, or on
     /// the heartbeat.
-    pub(crate) fn next(&mut self, now: std::time::Instant, out: &OutputState) -> Option<OutputState> {
-        if self.peak.is_none_or(|p| switch_rumble_level(out) > switch_rumble_level(&p)) {
+    pub(crate) fn next(
+        &mut self,
+        now: std::time::Instant,
+        out: &OutputState,
+    ) -> Option<OutputState> {
+        if self
+            .peak
+            .is_none_or(|p| switch_rumble_level(out) > switch_rumble_level(&p))
+        {
             self.peak = Some(*out);
         }
         let since = self.sent_at.map(|t| now.duration_since(t));
@@ -2121,12 +2529,14 @@ impl SwitchRumblePacer {
             return None;
         }
         let peak = self.peak.take().unwrap_or(*out);
-        let pick = if Some(peak) != self.sent && switch_rumble_level(&peak) > switch_rumble_level(out) {
-            peak
-        } else {
-            *out
-        };
-        let due = Some(pick) != self.sent || self.modulated
+        let pick =
+            if Some(peak) != self.sent && switch_rumble_level(&peak) > switch_rumble_level(out) {
+                peak
+            } else {
+                *out
+            };
+        let due = Some(pick) != self.sent
+            || self.modulated
             || since.is_none_or(|d| d >= SWITCH_RUMBLE_HEARTBEAT);
         if !due {
             return None;
@@ -2155,26 +2565,35 @@ pub(crate) fn switch_rumble_report(out: &OutputState, counter: u8) -> ([u8; 64],
     // legacy, so the two paths never fight.
     // Both carriers count as "HD set" — carrier 2 (hd2_*) alone is
     // enough to take the HD path.
-    let hd_set = out.hd_l_amp != 0 || out.hd_r_amp != 0
-        || out.hd2_l_amp != 0 || out.hd2_r_amp != 0;
+    let hd_set = out.hd_l_amp != 0 || out.hd_r_amp != 0 || out.hd2_l_amp != 0 || out.hd2_r_amp != 0;
     // Per side: carrier 1 (LF) + carrier 2 (HF). In legacy fallback
     // (no HD wiring) the classic rumble pins drive carrier 1 only at
     // FlexInput's default pitch for the pad, with carrier 2 silent.
-    let (l_lf_a, l_lf_f, l_hf_a, l_hf_f,
-         r_lf_a, r_lf_f, r_hf_a, r_hf_f) = if hd_set {
+    let (l_lf_a, l_lf_f, l_hf_a, l_hf_f, r_lf_a, r_lf_f, r_hf_a, r_hf_f) = if hd_set {
         (
-            out.hd_l_amp  as f32 / 255.0, out.hd_l_freq  as f32 / 255.0,
-            out.hd2_l_amp as f32 / 255.0, out.hd2_l_freq as f32 / 255.0,
-            out.hd_r_amp  as f32 / 255.0, out.hd_r_freq  as f32 / 255.0,
-            out.hd2_r_amp as f32 / 255.0, out.hd2_r_freq as f32 / 255.0,
+            out.hd_l_amp as f32 / 255.0,
+            out.hd_l_freq as f32 / 255.0,
+            out.hd2_l_amp as f32 / 255.0,
+            out.hd2_l_freq as f32 / 255.0,
+            out.hd_r_amp as f32 / 255.0,
+            out.hd_r_freq as f32 / 255.0,
+            out.hd2_r_amp as f32 / 255.0,
+            out.hd2_r_freq as f32 / 255.0,
         )
     } else {
-        let default_freq = flexinput_core::automap::switch_hd_freq(flexinput_core::automap::SWITCH_RUMBLE_HZ);
+        let default_freq =
+            flexinput_core::automap::switch_hd_freq(flexinput_core::automap::SWITCH_RUMBLE_HZ);
         let l = out.rumble_strong as f32 / 255.0;
         let r = out.rumble_weak as f32 / 255.0;
         (
-            l, if l > 0.0 { default_freq } else { 0.0 }, 0.0, 0.0,
-            r, if r > 0.0 { default_freq } else { 0.0 }, 0.0, 0.0,
+            l,
+            if l > 0.0 { default_freq } else { 0.0 },
+            0.0,
+            0.0,
+            r,
+            if r > 0.0 { default_freq } else { 0.0 },
+            0.0,
+            0.0,
         )
     };
     // HF "texture" = amplitude modulation of the LF carrier. Advance
@@ -2182,11 +2601,13 @@ pub(crate) fn switch_rumble_report(out: &OutputState, counter: u8) -> ([u8; 64],
     // the flutter is smooth regardless of when packets actually go
     // out): phase = elapsed_secs * (2π · mod_rate_hz). hd2_*_amp is the
     // mod DEPTH, hd2_*_freq the mod RATE.
-    let t = SWITCH_AM_EPOCH.get_or_init(std::time::Instant::now)
-        .elapsed().as_secs_f32();
+    let t = SWITCH_AM_EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32();
     let l_phase = t * am_rate_rad_per_sec(l_hf_f);
     let r_phase = t * am_rate_rad_per_sec(r_hf_f);
-    let left  = switch_rumble_encode_am(l_lf_a, l_lf_f, l_hf_a, l_hf_f, l_phase);
+    let left = switch_rumble_encode_am(l_lf_a, l_lf_f, l_hf_a, l_hf_f, l_phase);
     let right = switch_rumble_encode_am(r_lf_a, r_lf_f, r_hf_a, r_hf_f, r_phase);
     let pkt = build_switch_rumble_only(counter, left, right);
     (pkt, l_hf_a > 0.0 || r_hf_a > 0.0)
@@ -2196,8 +2617,8 @@ pub(crate) fn switch_rumble_report(out: &OutputState, counter: u8) -> ([u8; 64],
 /// `left` / `right` are the encoded 4-byte rumble packets per side.
 fn build_switch_rumble_only(counter: u8, left: [u8; 4], right: [u8; 4]) -> [u8; 64] {
     let mut r = [0u8; 64];
-    r[0] = 0x10;                  // Report ID
-    r[1] = counter & 0x0F;        // Sequence (low nibble)
+    r[0] = 0x10; // Report ID
+    r[1] = counter & 0x0F; // Sequence (low nibble)
     r[2..6].copy_from_slice(&left);
     r[6..10].copy_from_slice(&right);
     r
@@ -2299,12 +2720,12 @@ fn switch_carrier_fields(amp: f32, freq: f32) -> (u16, u8, u8, u16) {
     // the HF band alone, the LF band silent as in the neutral packet. The fh field
     // is NOT linear (wraps at 94→95), so it's an opaque lookup key — never
     // interpolate between entries.
-    const FREQ_LO: usize = 32;  // 82 Hz
-    const LF_TOP: usize = 126;  // 626 Hz
+    const FREQ_LO: usize = 32; // 82 Hz
+    const LF_TOP: usize = 126; // 626 Hz
     const FREQ_HI: usize = 158; // 1253 Hz
     const LF_SILENT_FREQ: u8 = 0x40;
-    let f_idx = ((FREQ_LO as f32 + freq.clamp(0.0, 1.0) * (FREQ_HI - FREQ_LO) as f32)
-        .round() as usize)
+    let f_idx = ((FREQ_LO as f32 + freq.clamp(0.0, 1.0) * (FREQ_HI - FREQ_LO) as f32).round()
+        as usize)
         .clamp(FREQ_LO, FREQ_HI);
     let (fh, fl) = SWITCH_FREQ_TABLE[f_idx];
     // Perceptual amplitude: 0–1 → power-law (exp 1.8); skip index 0 for any non-zero
@@ -2361,7 +2782,11 @@ const AM_RATE_MAX_HZ: f32 = 150.0;
 /// freq low field + amp low — exactly the proven [`switch_carrier_fields`] layout
 /// (the encoding that's actually felt).
 fn switch_rumble_encode_am(
-    lf_amp: f32, lf_freq: f32, mod_depth: f32, mod_rate: f32, mod_phase: f32,
+    lf_amp: f32,
+    lf_freq: f32,
+    mod_depth: f32,
+    mod_rate: f32,
+    mod_phase: f32,
 ) -> [u8; 4] {
     let lf_a = lf_amp.clamp(0.0, 1.0);
     let depth = mod_depth.clamp(0.0, 1.0);
@@ -2370,8 +2795,8 @@ fn switch_rumble_encode_am(
     // unipolar pulse so the rumble never inverts, only dips. mod_rate selects the
     // flutter frequency; the actual sin() uses the phase the caller advances.
     let env = if depth > 0.0 {
-        let s = mod_phase.sin().abs();      // 0..1
-        (1.0 - depth) + depth * s           // (1-depth)..1
+        let s = mod_phase.sin().abs(); // 0..1
+        (1.0 - depth) + depth * s // (1-depth)..1
     } else {
         1.0
     };
@@ -2446,7 +2871,10 @@ fn encode_trigger_effect(t: TriggerParams) -> [u8; 11] {
         let e = end.max(s + 1).min(end_max);
         (1u16 << s) | (1u16 << e)
     };
-    let mode = TriggerMode::ALL.get(t.mode as usize).copied().unwrap_or(TriggerMode::Off);
+    let mode = TriggerMode::ALL
+        .get(t.mode as usize)
+        .copied()
+        .unwrap_or(TriggerMode::Off);
     match mode {
         TriggerMode::Feedback => {
             // Constant resistance from `start` on.
@@ -2576,9 +3004,9 @@ fn hd_on_motors(out: &OutputState) -> OutputState {
 
 fn build_dualsense_bt_out(out: &OutputState, seq: u8, lightbar_setup: bool) -> [u8; 78] {
     let mut r = [0u8; 78];
-    r[0] = 0x31;                       // report id
-    r[1] = (seq & 0x0F) << 4;          // seq_tag: high nibble = sequence, low nibble = 0
-    r[2] = 0x10;                       // DS_OUTPUT_TAG
+    r[0] = 0x31; // report id
+    r[1] = (seq & 0x0F) << 4; // seq_tag: high nibble = sequence, low nibble = 0
+    r[2] = 0x10; // DS_OUTPUT_TAG
     fill_dualsense_common(&mut r[3..50], &hd_on_motors(out), lightbar_setup);
     // bytes 50..73 = reserved (zero)
     let crc = dualsense_bt_crc32(&r[..74]);
@@ -2606,10 +3034,20 @@ fn fill_dualsense_common(dst: &mut [u8], out: &OutputState, lightbar_setup: bool
     //   bit4 PLAYER_INDICATOR_CONTROL_ENABLE
     //   bit7 AUDIO_CONTROL2_ENABLE
     // The three LED bits only for the LEDs FlexInput sets (`leds_owned`).
-    dst[1] = 0xE2
-        | if out.leds_owned & LED_MIC != 0 { 0x01 } else { 0 }
-        | if out.leds_owned & LED_LIGHTBAR != 0 { 0x04 } else { 0 }
-        | if out.leds_owned & LED_PLAYER != 0 { 0x10 } else { 0 };
+    dst[1] =
+        0xE2 | if out.leds_owned & LED_MIC != 0 {
+            0x01
+        } else {
+            0
+        } | if out.leds_owned & LED_LIGHTBAR != 0 {
+            0x04
+        } else {
+            0
+        } | if out.leds_owned & LED_PLAYER != 0 {
+            0x10
+        } else {
+            0
+        };
     // +2 motor_right (weak / high-freq), +3 motor_left (strong / low-freq)
     dst[2] = out.rumble_weak;
     dst[3] = out.rumble_strong;
@@ -2675,13 +3113,17 @@ fn crc32_le_update(mut crc: u32, data: &[u8]) -> u32 {
 
 // ── VID/PID classification ─────────────────────────────────────────────────────
 
-enum KindTag { Ds4, DualSense, SwitchPro }
+enum KindTag {
+    Ds4,
+    DualSense,
+    SwitchPro,
+}
 
 fn classify(vid: u16, pid: u16) -> Option<KindTag> {
     match vid {
-        SONY_VID   if DS4_PIDS.contains(&pid)      => Some(KindTag::Ds4),
-        SONY_VID   if DUALSENSE_PIDS.contains(&pid) => Some(KindTag::DualSense),
-        SWITCH_VID if pid == SWITCH_PRO_PID      => Some(KindTag::SwitchPro),
+        SONY_VID if DS4_PIDS.contains(&pid) => Some(KindTag::Ds4),
+        SONY_VID if DUALSENSE_PIDS.contains(&pid) => Some(KindTag::DualSense),
+        SWITCH_VID if pid == SWITCH_PRO_PID => Some(KindTag::SwitchPro),
         _ => None,
     }
 }
@@ -2730,16 +3172,25 @@ mod tests {
     fn sony_accel_maps_to_canonical_frame() {
         // Flat, face up: only vertical → canonical +Z.
         let (x, y, z) = sony_canonical_accel(0, 8000, 0);
-        assert!(x.abs() < 1e-3 && y.abs() < 1e-3 && z > 0.0, "flat → +Z, got ({x},{y},{z})");
+        assert!(
+            x.abs() < 1e-3 && y.abs() < 1e-3 && z > 0.0,
+            "flat → +Z, got ({x},{y},{z})"
+        );
 
         // Nose (USB) up: raw fwd-tilt negative → canonical +X (forward, nose-up).
         let (x, y, z) = sony_canonical_accel(0, 0, -8000);
-        assert!(x > 0.0 && y.abs() < 1e-3 && z.abs() < 1e-3, "nose-up → +X, got ({x},{y},{z})");
+        assert!(
+            x > 0.0 && y.abs() < 1e-3 && z.abs() < 1e-3,
+            "nose-up → +X, got ({x},{y},{z})"
+        );
 
         // Right grip down: raw side negative (side + is LEFT grip) → canonical
         // +Y (side, + right-grip-down).
         let (x, y, z) = sony_canonical_accel(-8000, 0, 0);
-        assert!(y > 0.0 && x.abs() < 1e-3 && z.abs() < 1e-3, "right-grip-down → +Y, got ({x},{y},{z})");
+        assert!(
+            y > 0.0 && x.abs() < 1e-3 && z.abs() < 1e-3,
+            "right-grip-down → +Y, got ({x},{y},{z})"
+        );
     }
 
     #[test]
@@ -2749,8 +3200,11 @@ mod tests {
         // the peak must equal the unmodulated (depth 0) packet.
         let peak = std::f32::consts::FRAC_PI_2;
         let unmod = switch_rumble_encode_am(1.0, 0.4, 0.0, 0.5, peak);
-        let modd  = switch_rumble_encode_am(1.0, 0.4, 1.0, 0.5, peak);
-        assert_eq!(unmod, modd, "AM peak must equal unmodulated: unmod={unmod:?} mod={modd:?}");
+        let modd = switch_rumble_encode_am(1.0, 0.4, 1.0, 0.5, peak);
+        assert_eq!(
+            unmod, modd,
+            "AM peak must equal unmodulated: unmod={unmod:?} mod={modd:?}"
+        );
     }
 
     #[test]
@@ -2760,10 +3214,12 @@ mod tests {
         // low) must drop well below the unmodulated peak.
         let trough = 0.0;
         let peak = std::f32::consts::FRAC_PI_2;
-        let at_peak   = switch_rumble_encode_am(1.0, 0.4, 1.0, 0.5, peak);
+        let at_peak = switch_rumble_encode_am(1.0, 0.4, 1.0, 0.5, peak);
         let at_trough = switch_rumble_encode_am(1.0, 0.4, 1.0, 0.5, trough);
-        assert!(at_trough[3] < at_peak[3],
-            "full-depth trough must dip amplitude vs peak: peak={at_peak:?} trough={at_trough:?}");
+        assert!(
+            at_trough[3] < at_peak[3],
+            "full-depth trough must dip amplitude vs peak: peak={at_peak:?} trough={at_trough:?}"
+        );
     }
 
     #[test]
@@ -2794,7 +3250,10 @@ mod tests {
         let unmod_silent = switch_rumble_encode_am(0.0, 0.5, 0.0, 0.5, 0.0);
         for phase in [0.0, std::f32::consts::FRAC_PI_2, 1.234, 3.1] {
             let p = switch_rumble_encode_am(0.0, 0.5, 1.0, 0.5, phase);
-            assert_eq!(p, unmod_silent, "silent LF must stay silent under AM @{phase}: {p:?}");
+            assert_eq!(
+                p, unmod_silent,
+                "silent LF must stay silent under AM @{phase}: {p:?}"
+            );
         }
     }
 
@@ -2809,27 +3268,36 @@ mod tests {
         //   [1]=LX [2]=LY [3]=RX [4]=RY [5]=btn0 [6]=btn1 [7]=btn2 [8]=L2 [9]=R2
         let mut buf = [0u8; 25];
         buf[0] = 0x01;
-        buf[1] = 255;   // LX full right → +1
-        buf[2] = 128;   // LY center
-        buf[3] = 128;   // RX center
-        buf[4] = 0;     // RY raw 0 → +1 after inversion (HID up)
+        buf[1] = 255; // LX full right → +1
+        buf[2] = 128; // LY center
+        buf[3] = 128; // RX center
+        buf[4] = 0; // RY raw 0 → +1 after inversion (HID up)
         buf[5] = 0x20 | 0x08; // btn0: Cross (bit5) + dpad nibble 8 (neutral)
         buf[6] = 0x04 | 0x20; // btn1: L2 digital (bit2) + Options (bit5)
-        buf[7] = 0x01;  // btn2: PS
-        buf[8] = 255;   // L2 analog full
-        buf[9] = 0;     // R2 analog
+        buf[7] = 0x01; // btn2: PS
+        buf[8] = 255; // L2 analog full
+        buf[9] = 0; // R2 analog
 
         let r = parse_ds4(&buf).expect("valid DS4 report");
-        let ds = r.dualsense.expect("DS4 must populate dualsense override state");
+        let ds = r
+            .dualsense
+            .expect("DS4 must populate dualsense override state");
         assert!((ds.lx - 1.0).abs() < 0.02, "LX full right, got {}", ds.lx);
         assert!((ds.ly - 0.0).abs() < 0.02, "LY center, got {}", ds.ly);
-        assert!((ds.ry - 1.0).abs() < 0.02, "RY raw 0 → +1 (inverted), got {}", ds.ry);
+        assert!(
+            (ds.ry - 1.0).abs() < 0.02,
+            "RY raw 0 → +1 (inverted), got {}",
+            ds.ry
+        );
         assert!(ds.btn_south, "Cross/south set");
         assert!(ds.btn_l2, "L2 digital set");
         assert!(ds.btn_options, "Options set");
         assert!(ds.btn_ps, "PS set");
         assert!((ds.l2 - 1.0).abs() < 0.01, "L2 analog full");
-        assert!(!ds.btn_north && !ds.btn_east && !ds.btn_west, "no other faces");
+        assert!(
+            !ds.btn_north && !ds.btn_east && !ds.btn_west,
+            "no other faces"
+        );
     }
 
     // DS4 physical touchpad must decode (it was previously deferred, so the
@@ -2840,7 +3308,9 @@ mod tests {
     fn parse_ds4_decodes_touchpad() {
         let mut buf = [0u8; 64]; // full-length DS4 USB report
         buf[0] = 0x01;
-        buf[2] = 128; buf[3] = 128; buf[4] = 128; // sticks centred-ish (avoid panics)
+        buf[2] = 128;
+        buf[3] = 128;
+        buf[4] = 128; // sticks centred-ish (avoid panics)
         buf[5] = 0x08; // dpad neutral
 
         // Finger 0 @35: active (bit7 clear), centre of pad → raw (960, 540).
@@ -2857,8 +3327,16 @@ mod tests {
         assert!(r.has_touchpad, "DS4 now reports a touchpad");
         assert!(r.touch1.active, "finger 0 active");
         // Centre maps to ≈0 on both axes (within one LSB of the normalisation).
-        assert!(r.touch1.x.abs() < 0.01, "finger 0 x≈0 at centre, got {}", r.touch1.x);
-        assert!(r.touch1.y.abs() < 0.01, "finger 0 y≈0 at centre, got {}", r.touch1.y);
+        assert!(
+            r.touch1.x.abs() < 0.01,
+            "finger 0 x≈0 at centre, got {}",
+            r.touch1.x
+        );
+        assert!(
+            r.touch1.y.abs() < 0.01,
+            "finger 0 y≈0 at centre, got {}",
+            r.touch1.y
+        );
         assert!(!r.touch2.active, "finger 1 inactive");
     }
 
@@ -2867,7 +3345,10 @@ mod tests {
         // Discharging: low nibble = capacity 0..10 → min(level*10+5,100).
         assert!((decode_battery(0x00) - 0.05).abs() < 0.001, "empty-ish");
         assert!((decode_battery(0x05) - 0.55).abs() < 0.001, "mid");
-        assert!((decode_battery(0x0A) - 1.0).abs() < 0.001, "level 10 → 100%");
+        assert!(
+            (decode_battery(0x0A) - 1.0).abs() < 0.001,
+            "level 10 → 100%"
+        );
         // Charging-complete status (high nibble 0x2) → full regardless of level.
         assert_eq!(decode_battery(0x20), 1.0);
     }
@@ -2882,7 +3363,11 @@ mod tests {
         buf[12] = 0x05; // battery capacity 5 → 55%
         let r = parse_ds4(&buf).expect("valid DS4 report");
         assert!(r.battery.is_some(), "DS4 battery decoded");
-        assert!((r.battery.unwrap() - 0.55).abs() < 0.01, "got {:?}", r.battery);
+        assert!(
+            (r.battery.unwrap() - 0.55).abs() < 0.01,
+            "got {:?}",
+            r.battery
+        );
     }
 
     // A short DS4 report (no touch bytes) must NOT claim a touchpad — IMU/buttons
@@ -2913,11 +3398,47 @@ mod tests {
                 let mut conn = None;
                 let r = parse_dualsense(&buf, &mut conn).expect("valid DualSense report");
                 let ds = r.dualsense.expect("full state");
-                assert_eq!([ds.btn_back_l, ds.btn_back_r, ds.btn_fn_l, ds.btn_fn_r], want,
-                    "report {rid:#04x}, bits {bits:#04x}");
+                assert_eq!(
+                    [ds.btn_back_l, ds.btn_back_r, ds.btn_fn_l, ds.btn_fn_r],
+                    want,
+                    "report {rid:#04x}, bits {bits:#04x}"
+                );
                 assert!(r.mic_button && !ds.btn_ps && !r.touchpad_click);
             }
         }
+    }
+
+    /// The IMU die temperature is a signed °C byte at payload 31 — byte 32 of
+    /// a USB 0x01 report, 33 of a BT 0x31 one. The gyro warm-up rides on it.
+    #[test]
+    fn parse_dualsense_decodes_imu_temperature() {
+        for (rid, len, at) in [(0x01u8, 64usize, 32usize), (0x31, 79, 33)] {
+            for (bits, want) in [(0x1Fu8, 31.0f32), (0xF6, -10.0)] {
+                let mut buf = vec![0u8; len];
+                buf[0] = rid;
+                buf[at] = bits;
+                let mut conn = None;
+                let r = parse_dualsense(&buf, &mut conn).expect("valid DualSense report");
+                assert_eq!(
+                    r.temperature,
+                    Some(want),
+                    "report {rid:#04x}, byte {bits:#04x}"
+                );
+            }
+        }
+        // A report too short to reach the byte decodes no temperature, not zero.
+        let mut buf = [0u8; 25];
+        buf[0] = 0x01;
+        let mut conn = None;
+        let r = parse_dualsense(&buf, &mut conn);
+        assert!(
+            r.map(|r| r.temperature.is_none()).unwrap_or(true),
+            "short report: no temperature"
+        );
+        assert!(
+            r.map(|r| r.temperature.is_none()).unwrap_or(true),
+            "short report: no temperature"
+        );
     }
 
     /// Reflected IEEE CRC32 of the empty input is 0 (the canonical identity).
@@ -2942,23 +3463,23 @@ mod tests {
     fn dualsense_usb_and_bt_share_common_payload() {
         let mut out = OutputState::default();
         out.rumble_strong = 0xAB;
-        out.rumble_weak   = 0xCD;
-        out.lightbar_r    = 0x10;
-        out.lightbar_g    = 0x20;
-        out.lightbar_b    = 0x30;
+        out.rumble_weak = 0xCD;
+        out.lightbar_r = 0x10;
+        out.lightbar_g = 0x20;
+        out.lightbar_b = 0x30;
         let usb = build_dualsense_usb_out(&out, false);
-        let bt  = build_dualsense_bt_out(&out, 0, false);
+        let bt = build_dualsense_bt_out(&out, 0, false);
         assert_eq!(&usb[1..48], &bt[3..50], "common struct must be identical");
     }
 
     #[test]
     fn dualsense_bt_report_has_correct_framing() {
         let out = OutputState::default();
-        let bt  = build_dualsense_bt_out(&out, 0x5, false);
-        assert_eq!(bt[0], 0x31);              // report id
-        assert_eq!(bt[1], 0x50);              // seq high-nibble = 5, low = 0
-        assert_eq!(bt[2], 0x10);              // DS_OUTPUT_TAG
-        assert_eq!(bt.len(), 78);             // DS_OUTPUT_REPORT_BT_SIZE
+        let bt = build_dualsense_bt_out(&out, 0x5, false);
+        assert_eq!(bt[0], 0x31); // report id
+        assert_eq!(bt[1], 0x50); // seq high-nibble = 5, low = 0
+        assert_eq!(bt[2], 0x10); // DS_OUTPUT_TAG
+        assert_eq!(bt.len(), 78); // DS_OUTPUT_REPORT_BT_SIZE
     }
 
     // A click shorter than the gap still plays, then ends, and no two writes
@@ -2973,11 +3494,17 @@ mod tests {
         let mut p = SwitchRumblePacer::new(std::time::Duration::from_millis(12));
         assert!(p.next(at(0), &idle) == Some(idle), "first write");
         assert!(p.next(at(3), &on).is_none(), "too soon");
-        assert!(p.next(at(6), &idle).is_none(), "the click is over, and still too soon");
+        assert!(
+            p.next(at(6), &idle).is_none(),
+            "the click is over, and still too soon"
+        );
         assert!(p.next(at(12), &idle) == Some(on), "but it plays");
         assert!(p.next(at(18), &idle).is_none());
         assert!(p.next(at(24), &idle) == Some(idle), "and ends");
-        assert!(p.next(at(500), &idle).is_none(), "unchanged waits for the heartbeat");
+        assert!(
+            p.next(at(500), &idle).is_none(),
+            "unchanged waits for the heartbeat"
+        );
         assert!(p.next(at(1100), &idle) == Some(idle), "and gets it");
     }
 
@@ -2989,7 +3516,11 @@ mod tests {
         let fields = |hz: f32| switch_carrier_fields(1.0, switch_hd_freq(hz));
         assert_eq!(fields(163.5).0, SWITCH_FREQ_TABLE[64].0);
         assert_eq!(fields(320.0).0, SWITCH_FREQ_TABLE[95].0);
-        assert_eq!(switch_carrier_fields(1.0, 1.0).0, SWITCH_FREQ_TABLE[158].0, "the table's top");
+        assert_eq!(
+            switch_carrier_fields(1.0, 1.0).0,
+            SWITCH_FREQ_TABLE[158].0,
+            "the table's top"
+        );
     }
 
     // Both bands play a pitch both reach. Above the LF band's top its field would
@@ -3000,7 +3531,11 @@ mod tests {
         use flexinput_core::automap::switch_hd_freq;
         let pack = |hz: f32| switch_rumble_encode(1.0, switch_hd_freq(hz));
         assert_eq!(pack(626.0)[2] & 0x7F, 0x7F, "the LF band's last pitch");
-        assert_eq!(pack(626.0)[3], SWITCH_AMP_TABLE[100].1 as u8, "at full strength");
+        assert_eq!(
+            pack(626.0)[3],
+            SWITCH_AMP_TABLE[100].1 as u8,
+            "at full strength"
+        );
         for hz in [640.0, 900.0, 1253.0] {
             let p = pack(hz);
             assert_eq!((p[2], p[3]), (0x40, 0x40), "{hz}: LF silent");
@@ -3018,15 +3553,19 @@ mod tests {
         let bt = build_dualsense_bt_out(&out, 0, false);
         assert_eq!((bt[3 + 3], bt[3 + 2]), (200, 120), "strong, weak");
         let usb = build_dualsense_usb_out(&out, false);
-        assert_eq!((usb[1 + 3], usb[1 + 2]), (0, 120), "USB plays them as audio");
+        assert_eq!(
+            (usb[1 + 3], usb[1 + 2]),
+            (0, 120),
+            "USB plays them as audio"
+        );
     }
 
     #[test]
     fn dualsense_usb_report_has_correct_framing() {
         let out = OutputState::default();
         let usb = build_dualsense_usb_out(&out, false);
-        assert_eq!(usb[0], 0x02);             // report id
-        assert_eq!(usb.len(), 63);            // DS_OUTPUT_REPORT_USB_SIZE
+        assert_eq!(usb[0], 0x02); // report id
+        assert_eq!(usb.len(), 63); // DS_OUTPUT_REPORT_USB_SIZE
     }
 
     /// The DS4's Bluetooth report carries the USB report's common block
@@ -3035,13 +3574,17 @@ mod tests {
     fn ds4_bt_report_wraps_the_usb_block() {
         let mut out = OutputState::default();
         out.rumble_strong = 0xAB;
-        out.rumble_weak   = 0xCD;
+        out.rumble_weak = 0xCD;
         let usb = build_ds4_usb_out(&out);
-        let bt  = build_ds4_bt_out(&out);
+        let bt = build_ds4_bt_out(&out);
         assert_eq!(bt[0], 0x11);
         assert_eq!(bt[1], 0xC0, "HID data + CRC32 flags");
         assert_eq!(&bt[3..13], &usb[1..11]);
-        assert_eq!((bt[6], bt[7]), (0xCD, 0xAB), "right (weak), then left (strong)");
+        assert_eq!(
+            (bt[6], bt[7]),
+            (0xCD, 0xAB),
+            "right (weak), then left (strong)"
+        );
         assert_eq!(bt[74..78], dualsense_bt_crc32(&bt[..74]).to_le_bytes());
     }
 
@@ -3055,7 +3598,10 @@ mod tests {
         r[2] = 0xFF; // left stick X full right (payload base 2)
         let g = parse_sony_bt(&r, true).expect("a 78-byte 0x31 report must parse");
         assert!(g.dualsense.unwrap().lx > 0.99);
-        assert!(parse_sony_bt(&r[..77], true).is_none(), "a truncated report must not");
+        assert!(
+            parse_sony_bt(&r[..77], true).is_none(),
+            "a truncated report must not"
+        );
         // The short report a pad sends before it is asked for the full one.
         assert!(parse_sony_bt(&[0x01, 0x80, 0x80, 0x80, 0x80, 0x08, 0, 0, 0, 0], true).is_none());
         // And a DS4's full report is not a DualSense's.
@@ -3074,14 +3620,26 @@ mod tests {
         out.stage("rumble_strong", 0x80);
         let usb = build_dualsense_usb_out(&out, false);
         assert_eq!(usb[2] & 0x15, 0, "no mic / lightbar / player-LED control");
-        assert_eq!((usb[39], usb[42]), (0, 0), "no brightness, no lightbar setup");
+        assert_eq!(
+            (usb[39], usb[42]),
+            (0, 0),
+            "no brightness, no lightbar setup"
+        );
         assert_eq!(build_ds4_usb_out(&out)[1], 0x01, "DS4: rumble only");
 
         out.stage("lightbar_b", 0xFF);
         let usb = build_dualsense_usb_out(&out, true);
         assert_eq!(usb[2] & 0x15, 0x04, "the lightbar, and only it");
-        assert_eq!((usb[39], usb[42]), (0x03, 0x02), "brightness + the one-shot fade out");
-        assert_eq!(build_dualsense_usb_out(&out, false)[42], 0, "fade out only when asked");
+        assert_eq!(
+            (usb[39], usb[42]),
+            (0x03, 0x02),
+            "brightness + the one-shot fade out"
+        );
+        assert_eq!(
+            build_dualsense_usb_out(&out, false)[42],
+            0,
+            "fade out only when asked"
+        );
         assert_eq!(build_ds4_usb_out(&out)[1], 0x07, "DS4: rumble + lightbar");
 
         out.stage("player_led", 1);
@@ -3093,7 +3651,7 @@ mod tests {
     fn dualsense_common_motor_bytes_match_layout() {
         // motor_right at struct offset +2, motor_left at +3 (XInput-style).
         let mut out = OutputState::default();
-        out.rumble_weak   = 0xAA; // → motor_right
+        out.rumble_weak = 0xAA; // → motor_right
         out.rumble_strong = 0xBB; // → motor_left
         let usb = build_dualsense_usb_out(&out, false);
         assert_eq!(usb[3], 0xAA, "motor_right (rumble_weak) at USB byte 3");
@@ -3140,7 +3698,11 @@ mod switch_pro_stick_calibration_tests {
 
     /// Pack two 12-bit values the way the SPI blob does.
     fn pack(a: u16, b: u16) -> [u8; 3] {
-        [(a & 0xFF) as u8, (((a >> 8) & 0x0F) as u8) | (((b & 0x0F) as u8) << 4), (b >> 4) as u8]
+        [
+            (a & 0xFF) as u8,
+            (((a >> 8) & 0x0F) as u8) | (((b & 0x0F) as u8) << 4),
+            (b >> 4) as u8,
+        ]
     }
 
     /// A factory L blob: (max, centre, min) as OFFSETS from centre.
@@ -3168,9 +3730,30 @@ mod switch_pro_stick_calibration_tests {
         // long before the corners.
         let c = switch_pro_calib_from_spi(Some(&factory_l()), Some(&factory_r()), None, None)
             .expect("factory blobs are enough");
-        assert_eq!(c.l_x, AxisCalib { min: 2100 - 1500, center: 2100, max: 2100 + 1400 });
-        assert_eq!(c.l_y, AxisCalib { min: 1950 - 1350, center: 1950, max: 1950 + 1300 });
-        assert_eq!(c.r_x, AxisCalib { min: 2000 - 1450, center: 2000, max: 2000 + 1380 });
+        assert_eq!(
+            c.l_x,
+            AxisCalib {
+                min: 2100 - 1500,
+                center: 2100,
+                max: 2100 + 1400
+            }
+        );
+        assert_eq!(
+            c.l_y,
+            AxisCalib {
+                min: 1950 - 1350,
+                center: 1950,
+                max: 1950 + 1300
+            }
+        );
+        assert_eq!(
+            c.r_x,
+            AxisCalib {
+                min: 2000 - 1450,
+                center: 2000,
+                max: 2000 + 1380
+            }
+        );
     }
 
     #[test]
@@ -3185,14 +3768,17 @@ mod switch_pro_stick_calibration_tests {
         user.extend_from_slice(&pack(1200, 1100)); // max offsets
         user.extend_from_slice(&pack(1900, 2000)); // centre, moved
         user.extend_from_slice(&pack(1250, 1150)); // min offsets
-        let c = switch_pro_calib_from_spi(
-            Some(&factory_l()),
-            Some(&factory_r()),
-            Some(&user),
-            None,
-        )
-        .expect("user blob is valid");
-        assert_eq!(c.l_x, AxisCalib { min: 1900 - 1250, center: 1900, max: 1900 + 1200 });
+        let c =
+            switch_pro_calib_from_spi(Some(&factory_l()), Some(&factory_r()), Some(&user), None)
+                .expect("user blob is valid");
+        assert_eq!(
+            c.l_x,
+            AxisCalib {
+                min: 1900 - 1250,
+                center: 1900,
+                max: 1900 + 1200
+            }
+        );
         assert_ne!(c.l_x.center, 2100, "the factory centre must not survive");
         // The right stick had no user blob, so it keeps the factory numbers.
         assert_eq!(c.r_x.center, 2000);
@@ -3236,7 +3822,14 @@ mod switch_pro_stick_calibration_tests {
         // Documents what the Bluetooth Classic path has been running on, so a
         // change to it is a deliberate act rather than a silent drift.
         let f = switch_pro_fallback_calib();
-        assert_eq!(f.l_x, AxisCalib { min: 548, center: 2048, max: 3548 });
+        assert_eq!(
+            f.l_x,
+            AxisCalib {
+                min: 548,
+                center: 2048,
+                max: 3548
+            }
+        );
         assert_eq!(f.l_x, f.r_y);
     }
 }
@@ -3280,7 +3873,10 @@ mod switch_pro_spi_tests {
     #[test]
     fn a_matching_reply_yields_exactly_its_payload() {
         let r = reply(0x6_046, 9, 0xAB);
-        assert_eq!(switch_pro_spi_reply(&r, 0x6_046, 9).expect("matches"), &[0xAB; 9]);
+        assert_eq!(
+            switch_pro_spi_reply(&r, 0x6_046, 9).expect("matches"),
+            &[0xAB; 9]
+        );
     }
 
     #[test]
@@ -3327,7 +3923,10 @@ mod trigger_encode_tests {
     const VIBRATION: u8 = 6;
 
     fn enc(mode: u8, f: impl FnOnce(&mut TriggerParams)) -> [u8; 11] {
-        let mut t = TriggerParams { mode, ..TriggerParams::default() };
+        let mut t = TriggerParams {
+            mode,
+            ..TriggerParams::default()
+        };
         f(&mut t);
         encode_trigger_effect(t)
     }
@@ -3339,27 +3938,52 @@ mod trigger_encode_tests {
     #[test]
     fn every_effect_matches_the_reference_layout() {
         // Bow(start 1, end 6, strength 5, snapForce 8).
-        let b = enc(BOW, |t| { t.start = 1; t.end = 6; t.strength = 4; t.strength2 = 7; });
+        let b = enc(BOW, |t| {
+            t.start = 1;
+            t.end = 6;
+            t.strength = 4;
+            t.strength2 = 7;
+        });
         assert_eq!(b, [0x22, 0x42, 0x00, 0x3C, 0, 0, 0, 0, 0, 0, 0]);
         // Galloping(start 2, end 8, firstFoot 3, secondFoot 6, freq 20): the
         // second foot sits in the low bits.
         let g = enc(GALLOPING, |t| {
-            t.start = 2; t.end = 8; t.strength = 3; t.strength2 = 6; t.freq = 20;
+            t.start = 2;
+            t.end = 8;
+            t.strength = 3;
+            t.strength2 = 6;
+            t.freq = 20;
         });
         assert_eq!(g, [0x23, 0x04, 0x01, 0x1E, 20, 0, 0, 0, 0, 0, 0]);
         // Machine(start 1, end 9, A 2, B 5, freq 30, period 12).
         let m = enc(MACHINE, |t| {
-            t.start = 1; t.end = 9; t.strength = 2; t.strength2 = 5; t.freq = 30; t.period = 12;
+            t.start = 1;
+            t.end = 9;
+            t.strength = 2;
+            t.strength2 = 5;
+            t.freq = 30;
+            t.period = 12;
         });
         assert_eq!(m, [0x27, 0x02, 0x02, 0x2A, 30, 12, 0, 0, 0, 0, 0]);
         // Weapon(start 4, end 7, strength 6).
-        let w = enc(WEAPON, |t| { t.start = 4; t.end = 7; t.strength = 5; });
+        let w = enc(WEAPON, |t| {
+            t.start = 4;
+            t.end = 7;
+            t.strength = 5;
+        });
         assert_eq!(w, [0x25, 0x90, 0x00, 5, 0, 0, 0, 0, 0, 0, 0]);
         // Feedback(position 8, strength 8): zones 8 and 9, force 7 in each.
-        let f = enc(FEEDBACK, |t| { t.start = 8; t.strength = 7; });
+        let f = enc(FEEDBACK, |t| {
+            t.start = 8;
+            t.strength = 7;
+        });
         assert_eq!(f, [0x21, 0x00, 0x03, 0x00, 0x00, 0x00, 0x3F, 0, 0, 0, 0]);
         // Vibration(position 9, amplitude 3, frequency 40).
-        let v = enc(VIBRATION, |t| { t.start = 9; t.strength = 2; t.freq = 40; });
+        let v = enc(VIBRATION, |t| {
+            t.start = 9;
+            t.strength = 2;
+            t.freq = 40;
+        });
         assert_eq!(v, [0x26, 0x00, 0x02, 0x00, 0x00, 0x00, 0x10, 0, 0, 40, 0]);
         assert_eq!(enc(OFF, |_| {}), [0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
@@ -3370,13 +3994,36 @@ mod trigger_encode_tests {
     /// before its second.
     #[test]
     fn out_of_range_parameters_are_brought_into_range() {
-        let b = enc(BOW, |t| { t.start = 5; t.end = 2; t.strength = 3; t.strength2 = 3; });
-        assert_eq!(u16::from_le_bytes([b[1], b[2]]), (1 << 5) | (1 << 6), "end moved past start");
-        let g = enc(GALLOPING, |t| { t.start = 0; t.end = 9; t.strength = 7; t.strength2 = 4; t.freq = 1; });
+        let b = enc(BOW, |t| {
+            t.start = 5;
+            t.end = 2;
+            t.strength = 3;
+            t.strength2 = 3;
+        });
+        assert_eq!(
+            u16::from_le_bytes([b[1], b[2]]),
+            (1 << 5) | (1 << 6),
+            "end moved past start"
+        );
+        let g = enc(GALLOPING, |t| {
+            t.start = 0;
+            t.end = 9;
+            t.strength = 7;
+            t.strength2 = 4;
+            t.freq = 1;
+        });
         assert_eq!(g[3] & 0x7, 4, "second foot");
         assert_eq!(g[3] >> 3, 3, "first foot kept below the second");
-        let w = enc(WEAPON, |t| { t.start = 0; t.end = 0; t.strength = 1; });
-        assert_eq!(u16::from_le_bytes([w[1], w[2]]), (1 << 2) | (1 << 3), "weapon starts at 2 at the earliest");
+        let w = enc(WEAPON, |t| {
+            t.start = 0;
+            t.end = 0;
+            t.strength = 1;
+        });
+        assert_eq!(
+            u16::from_le_bytes([w[1], w[2]]),
+            (1 << 2) | (1 << 3),
+            "weapon starts at 2 at the earliest"
+        );
     }
 }
 
@@ -3431,7 +4078,10 @@ mod between_polls_tests {
         }
         let poll = samples.len() as f32 * 0.002;
         assert!((a.mean().unwrap()[0] * poll - turned).abs() < 1e-5);
-        assert!((samples[3] * poll - turned).abs() > 0.1, "the newest alone is well off");
+        assert!(
+            (samples[3] * poll - turned).abs() > 0.1,
+            "the newest alone is well off"
+        );
     }
 
     #[test]
@@ -3439,13 +4089,30 @@ mod between_polls_tests {
         let pressed = HidReading {
             touchpad_click: true,
             mic_button: true,
-            dualsense: Some(DualSenseState { btn_south: true, btn_fn_r: true, dpad_up: true, lx: 0.9, ..Default::default() }),
-            switch_buttons: Some(SwitchProButtons { btn_a: true, dpad_left: true, lstick_x: 0.9, ..Default::default() }),
+            dualsense: Some(DualSenseState {
+                btn_south: true,
+                btn_fn_r: true,
+                dpad_up: true,
+                lx: 0.9,
+                ..Default::default()
+            }),
+            switch_buttons: Some(SwitchProButtons {
+                btn_a: true,
+                dpad_left: true,
+                lstick_x: 0.9,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let released = HidReading {
-            dualsense: Some(DualSenseState { lx: 0.1, ..Default::default() }),
-            switch_buttons: Some(SwitchProButtons { lstick_x: 0.1, ..Default::default() }),
+            dualsense: Some(DualSenseState {
+                lx: 0.1,
+                ..Default::default()
+            }),
+            switch_buttons: Some(SwitchProButtons {
+                lstick_x: 0.1,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let mut now = released;

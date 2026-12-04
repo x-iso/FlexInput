@@ -230,11 +230,7 @@ pub fn gyro_map() -> [(usize, f32); 3] {
 /// The same approach settled the yaw gain: a factor found by feel, then
 /// confirmed against captures at 4.15 / 4.29 / 4.14. If a coefficient here
 /// turns out to work, it becomes the new default with that evidence recorded.
-pub const GYRO_MIX: [[f32; 3]; 3] = [
-    [1.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, 1.0],
-];
+pub const GYRO_MIX: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// [`GYRO_MIX`], overridable by `FLEXINPUT_JC2_GYRO_MIX` (nine numbers).
 pub fn gyro_mix() -> [[f32; 3]; 3] {
@@ -243,7 +239,10 @@ pub fn gyro_mix() -> [[f32; 3]; 3] {
         let Ok(raw) = std::env::var("FLEXINPUT_JC2_GYRO_MIX") else {
             return GYRO_MIX;
         };
-        let v: Vec<f32> = raw.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let v: Vec<f32> = raw
+            .split(',')
+            .filter_map(|p| p.trim().parse().ok())
+            .collect();
         if v.len() == 9 && v.iter().all(|x| x.is_finite()) {
             let m = [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]];
             eprintln!("[jc2] gyro mix overridden: {m:?}");
@@ -309,7 +308,10 @@ pub fn field_gain() -> [f32; 3] {
         let Ok(raw) = std::env::var("FLEXINPUT_JC2_FIELD_GAIN") else {
             return FIELD_GAIN;
         };
-        let parts: Vec<f32> = raw.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let parts: Vec<f32> = raw
+            .split(',')
+            .filter_map(|p| p.trim().parse().ok())
+            .collect();
         // All three or none: a partial parse would silently mix a user value
         // with a default and be very hard to explain afterwards.
         if parts.len() == 3 && parts.iter().all(|v| v.is_finite() && *v != 0.0) {
@@ -317,7 +319,9 @@ pub fn field_gain() -> [f32; 3] {
             eprintln!("[jc2] field gain overridden: {g:?}");
             g
         } else {
-            eprintln!("[jc2] FLEXINPUT_JC2_FIELD_GAIN={raw:?} is not three non-zero numbers — ignoring");
+            eprintln!(
+                "[jc2] FLEXINPUT_JC2_FIELD_GAIN={raw:?} is not three non-zero numbers — ignoring"
+            );
             FIELD_GAIN
         }
     })
@@ -553,6 +557,21 @@ pub struct Motion {
     /// so the two can be compared on hardware instead of one silently replacing
     /// the other.
     pub std_accel: Option<[i16; 3]>,
+    /// IMU die temperature, °C, from the two bytes immediately before the
+    /// standard block (`0x2E..0x30`).
+    ///
+    /// The layout is Switch2Connect's — the project this file already cites
+    /// for the standard block's offsets — which decodes bytes 46–47 as
+    /// `25 + u16/127`, the InvenSense IMU temperature formula (this pad's
+    /// 4096 LSB/g is an ICM-42688-family signature, whose datasheet scale is
+    /// `25 + i16/127.5`; signed, so a cold pad reads cold).
+    ///
+    /// `None` when the standard block is off, and when the word is exactly
+    /// zero: every capture this project made under the old `0x37` feature
+    /// mask has these bytes constant zero (see the note on [`Motion::tick`]),
+    /// and a literal 25.0 °C would be indistinguishable from an unheated
+    /// pad. Zero is read as absence, not as a temperature.
+    pub temp_c: Option<f32>,
 }
 
 impl Motion {
@@ -609,7 +628,12 @@ pub fn decode_motion_quat(b: &[u8]) -> Option<[f32; 4]> {
     }
     let m = wxyz.iter().map(|v| v * v).sum::<f64>().sqrt();
     let s = if wxyz[0] < 0.0 { -1.0 / m } else { 1.0 / m };
-    Some([(wxyz[1] * s) as f32, (wxyz[2] * s) as f32, (wxyz[3] * s) as f32, (wxyz[0] * s) as f32])
+    Some([
+        (wxyz[1] * s) as f32,
+        (wxyz[2] * s) as f32,
+        (wxyz[3] * s) as f32,
+        (wxyz[0] * s) as f32,
+    ])
 }
 
 /// Modulus of the [`Motion::angle`] field — its WIDTH, 24 bits.
@@ -1017,8 +1041,6 @@ pub fn tilt_from_accel(accel: [i32; 3]) -> (f32, f32) {
     (y.atan2(z), x.atan2((y * y + z * z).sqrt()))
 }
 
-
-
 /// Measures resting drift over long stationary periods, straight from a running
 /// session.
 ///
@@ -1210,7 +1232,13 @@ impl DriftProbe {
     /// Feed one sample. `rate_dps` is the raw per-field rate BEFORE any
     /// correction — the point is to measure what the hardware does, not what is
     /// left after the estimator has had a go at it.
-    pub fn update(&mut self, rate_dps: [f32; 3], dt: f32, still: bool, side: crate::protocol::Side) {
+    pub fn update(
+        &mut self,
+        rate_dps: [f32; 3],
+        dt: f32,
+        still: bool,
+        side: crate::protocol::Side,
+    ) {
         if !still || !(1e-6..0.5).contains(&dt) {
             // Movement, or an implausible gap. Either way this run is over.
             if self.secs >= DRIFT_REPORT_SECS {
@@ -1702,7 +1730,11 @@ impl QuatBias {
                 self.restart();
             }
         }
-        [raw[0] - self.bias[0], raw[1] - self.bias[1], raw[2] - self.bias[2]]
+        [
+            raw[0] - self.bias[0],
+            raw[1] - self.bias[1],
+            raw[2] - self.bias[2],
+        ]
     }
 
     fn learn(&mut self) {
@@ -1718,7 +1750,11 @@ impl QuatBias {
         }
         // The first quiet window is adopted outright, so a pad set down after
         // connecting is clean within half a second.
-        let k = if self.seeded { (self.secs / QUAT_BIAS_TAU_SECS).min(1.0) } else { 1.0 };
+        let k = if self.seeded {
+            (self.secs / QUAT_BIAS_TAU_SECS).min(1.0)
+        } else {
+            1.0
+        };
         for i in 0..3 {
             self.bias[i] += (mean[i] - self.bias[i]) * k;
         }
@@ -1866,13 +1902,7 @@ impl GhostCancel {
     /// `field` is the canonical roll/pitch rate from the fields; `tilt` the
     /// gravity-derived roll and pitch; `trusted` whether gravity is currently
     /// measuring gravity alone. Returns the corrected roll/pitch rate.
-    fn correct(
-        &mut self,
-        field: [f32; 2],
-        tilt: (f32, f32),
-        dt: f32,
-        trusted: bool,
-    ) -> [f32; 2] {
+    fn correct(&mut self, field: [f32; 2], tilt: (f32, f32), dt: f32, trusted: bool) -> [f32; 2] {
         let prev = self.prev_tilt.replace(tilt);
         // ❗ The correction is only UPDATED while gravity is trustworthy; it is
         // still APPLIED at all times. During a hard flick the accelerometer
@@ -1916,7 +1946,10 @@ impl StillDetector {
     /// Feed one gravity direction and the time since the previous one.
     fn observe(&mut self, dir: [f32; 3], dt: f32) -> bool {
         let anchor = self.anchor.unwrap_or(dir);
-        let d = (0..3).map(|i| (dir[i] - anchor[i]).powi(2)).sum::<f32>().sqrt();
+        let d = (0..3)
+            .map(|i| (dir[i] - anchor[i]).powi(2))
+            .sum::<f32>()
+            .sqrt();
         if d > STILL_GRAVITY_STEP {
             // Left the neighbourhood: re-anchor here, and make stillness be
             // earned again from scratch. A pan that keeps moving keeps failing.
@@ -2047,7 +2080,13 @@ impl TickClock {
         self.dt_at_mod(stamp, None, fallback_hz, now)
     }
 
-    fn dt_at_mod(&mut self, stamp: u32, modulus: Option<u32>, fallback_hz: f32, now: std::time::Instant) -> Option<f32> {
+    fn dt_at_mod(
+        &mut self,
+        stamp: u32,
+        modulus: Option<u32>,
+        fallback_hz: f32,
+        now: std::time::Instant,
+    ) -> Option<f32> {
         let host = self
             .prev_at
             .replace(now)
@@ -2146,7 +2185,11 @@ impl OrientationTracker {
         let step = apply_mount([step_raw[1], -step_raw[0], step_raw[2]], mount);
         let dt = if dt > 1e-6 { dt } else { 1.0 / hz };
         // Right-handed body rates, canonical axes (x forward, y left, z up).
-        let raw_dps = [step[0].to_degrees() / dt, step[1].to_degrees() / dt, step[2].to_degrees() / dt];
+        let raw_dps = [
+            step[0].to_degrees() / dt,
+            step[1].to_degrees() / dt,
+            step[2].to_degrees() / dt,
+        ];
         let _ = device_still; // the gravity-only stillness test cannot see yaw — see `QuatBias`
         let gravity_ok = gdir.is_some() && (gmag - 1.0).abs() < STILL_GRAVITY_TOLERANCE;
         let body_dps = self.quat_bias.correct(raw_dps, dt, gravity_ok);
@@ -2169,7 +2212,10 @@ impl OrientationTracker {
                 if sn > 1e-6 {
                     let err = sn.atan2(w[2]);
                     let k = (dt / LEVEL_TAU_SECS).min(1.0) * err / sn;
-                    q = quat::normalise(quat::mul(quat::from_rotvec([axis[0] * k, axis[1] * k, 0.0]), q));
+                    q = quat::normalise(quat::mul(
+                        quat::from_rotvec([axis[0] * k, axis[1] * k, 0.0]),
+                        q,
+                    ));
                 }
             }
         }
@@ -2341,7 +2387,6 @@ impl OrientationTracker {
             None => REPORT_HZ,
         };
 
-
         // The real gyro: difference the angle fields, drop the glitches, divide
         // by the DEVICE's elapsed time, and only then remove the resting bias.
         //
@@ -2421,15 +2466,26 @@ impl OrientationTracker {
             counts[2] * per_sec / ANGLE_COUNTS_PER_DEG,
         ];
         self.drift_probe.update(raw_dps, dt, device_still, side);
-        self.imu_diag.update(raw_dps, counts, angle, dt, device_still, side,
-                             self.resting_override, ca, gmag, motion.gyro);
+        self.imu_diag.update(
+            raw_dps,
+            counts,
+            angle,
+            dt,
+            device_still,
+            side,
+            self.resting_override,
+            ca,
+            gmag,
+            motion.gyro,
+        );
 
         // ⭐ The decoded firmware quaternion, when there is no real gyro block.
         // Everything below this point is the older recovery from the bare fields
         // and only runs for a controller that does not send the quaternion.
         if motion.gyro.is_none() {
             if let Some(cur) = motion.quat {
-                if let Some(o) = self.update_from_quat(cur, gdir, gmag, dt, hz, device_still, mount) {
+                if let Some(o) = self.update_from_quat(cur, gdir, gmag, dt, hz, device_still, mount)
+                {
                     return o;
                 }
             }
@@ -2438,11 +2494,14 @@ impl OrientationTracker {
         // Subtract the reproducible resting drift FIRST, so the estimator only
         // has the session-specific remainder to find — see `RESTING_DRIFT_*`.
         let fixed = self.resting_override.unwrap_or_else(|| resting_drift(side));
-        let euler_dps = self.field_bias.correct_gated([
-            counts[0] * per_sec / ANGLE_COUNTS_PER_DEG - fixed[0],
-            counts[1] * per_sec / ANGLE_COUNTS_PER_DEG - fixed[1],
-            counts[2] * per_sec / ANGLE_COUNTS_PER_DEG - fixed[2],
-        ], device_still);
+        let euler_dps = self.field_bias.correct_gated(
+            [
+                counts[0] * per_sec / ANGLE_COUNTS_PER_DEG - fixed[0],
+                counts[1] * per_sec / ANGLE_COUNTS_PER_DEG - fixed[1],
+                counts[2] * per_sec / ANGLE_COUNTS_PER_DEG - fixed[2],
+            ],
+            device_still,
+        );
 
         // ⭐ If the controller is sending its REAL gyro, use it and throw all of
         // the above away — no wrap seam, no per-axis gain, no drift beyond the
@@ -2463,8 +2522,16 @@ impl OrientationTracker {
                 let g = field_gain();
                 let o = orientation_gain();
                 (
-                    [euler_dps[0] * g[0], euler_dps[1] * g[1], euler_dps[2] * g[2]],
-                    [euler_dps[0] * o[0], euler_dps[1] * o[1], euler_dps[2] * o[2]],
+                    [
+                        euler_dps[0] * g[0],
+                        euler_dps[1] * g[1],
+                        euler_dps[2] * g[2],
+                    ],
+                    [
+                        euler_dps[0] * o[0],
+                        euler_dps[1] * o[1],
+                        euler_dps[2] * o[2],
+                    ],
                 )
             }
         };
@@ -2741,11 +2808,20 @@ impl MouseTracker {
             self.rests += 1;
         }
         let (enc, why) = if big {
-            (MouseEncoding::Absolute, format!("a value of {cur:?} is too large for one report's step"))
+            (
+                MouseEncoding::Absolute,
+                format!("a value of {cur:?} is too large for one report's step"),
+            )
         } else if self.repeats >= Self::ABS_REPEATS {
-            (MouseEncoding::Absolute, format!("it held {cur:?} unchanged at rest"))
+            (
+                MouseEncoding::Absolute,
+                format!("it held {cur:?} unchanged at rest"),
+            )
         } else if self.rests >= Self::DELTA_RESTS {
-            (MouseEncoding::Delta, "it returned to (0, 0) on a surface after moving".to_string())
+            (
+                MouseEncoding::Delta,
+                "it returned to (0, 0) on a surface after moving".to_string(),
+            )
         } else {
             return None;
         };
@@ -2766,7 +2842,9 @@ impl MouseTracker {
     /// shown it is live, and once the reports stop.
     pub fn contact(&self, now: std::time::Instant) -> bool {
         self.contact
-            && self.last.is_some_and(|t| now.duration_since(t).as_secs_f32() <= Self::STALE_S)
+            && self
+                .last
+                .is_some_and(|t| now.duration_since(t).as_secs_f32() <= Self::STALE_S)
     }
 
     pub fn encoding(&self) -> MouseEncoding {
@@ -2947,7 +3025,11 @@ pub fn parse_common_input(side: Side, payload: &[u8]) -> Option<PadSnapshot> {
         return None;
     }
     let mut snap = PadSnapshot {
-        buttons: parse_buttons(side, payload[COMMON_OFF_BUTTONS], payload[COMMON_OFF_BUTTONS + 1]),
+        buttons: parse_buttons(
+            side,
+            payload[COMMON_OFF_BUTTONS],
+            payload[COMMON_OFF_BUTTONS + 1],
+        ),
         ..Default::default()
     };
     let stick = match side {
@@ -2973,6 +3055,12 @@ pub fn parse_common_input(side: Side, payload: &[u8]) -> Option<PadSnapshot> {
         accel: [accel[0] as i32, accel[1] as i32, accel[2] as i32],
         std_accel: Some(accel),
         gyro: Some(gyro),
+        // The two bytes before the accel block, under the same zero means
+        // absence rule as the per-side decode above.
+        temp_c: (accel != [0, 0, 0])
+            .then(|| i16le(payload, OFF_STD_ACCEL - 2))
+            .filter(|&raw| raw != 0)
+            .map(|raw| 25.0 + raw as f32 / 127.5),
         ..Default::default()
     };
     snap.motion_len = 30;
@@ -3060,7 +3148,10 @@ pub fn parse_input(side: Side, payload: &[u8]) -> Option<PadSnapshot> {
             }
             snap.motion = Motion {
                 timestamp: u32::from_le_bytes([
-                    payload[t], payload[t + 1], payload[t + 2], payload[t + 3],
+                    payload[t],
+                    payload[t + 1],
+                    payload[t + 2],
+                    payload[t + 3],
                 ]),
                 tick: Some(u16::from_le_bytes([payload[t], payload[t + 1]]) & 0x0FFF),
                 // i16 on a 4-byte stride, widened for the caller. The two
@@ -3110,6 +3201,10 @@ pub fn parse_input(side: Side, payload: &[u8]) -> Option<PadSnapshot> {
                         i16le(payload, OFF_STD_GYRO + 2),
                         i16le(payload, OFF_STD_GYRO + 4),
                     ]);
+                    let raw = i16le(payload, OFF_STD_ACCEL - 2);
+                    if raw != 0 {
+                        snap.motion.temp_c = Some(25.0 + raw as f32 / 127.5);
+                    }
                 }
             }
         }
@@ -3323,8 +3418,8 @@ impl GyroBias {
     pub fn correct_gated(&mut self, raw: [f32; 3], device_still: bool) -> [f32; 3] {
         let s = [raw[0] as f32, raw[1] as f32, raw[2] as f32];
 
-        let stable = self.have_last
-            && (0..3).all(|i| (s[i] - self.last[i]).abs() < STILL_DELTA_LSB);
+        let stable =
+            self.have_last && (0..3).all(|i| (s[i] - self.last[i]).abs() < STILL_DELTA_LSB);
         let plausible = s.iter().all(|v| v.abs() < MAX_BIAS_LSB);
         self.last = s;
         self.have_last = true;
@@ -3348,7 +3443,11 @@ impl GyroBias {
             self.still_count = 0;
         }
 
-        [s[0] - self.bias[0], s[1] - self.bias[1], s[2] - self.bias[2]]
+        [
+            s[0] - self.bias[0],
+            s[1] - self.bias[1],
+            s[2] - self.bias[2],
+        ]
     }
 
     /// Current estimate, in raw LSB. Exposed for diagnostics.
@@ -3370,7 +3469,13 @@ mod tests {
     /// nibble-order mistake can't hide behind a hand-picked example.
     #[test]
     fn stick_unpack_recovers_both_channels() {
-        for &(x, y) in &[(0u16, 0u16), (4095, 0), (0, 4095), (2048, 2048), (1234, 3210)] {
+        for &(x, y) in &[
+            (0u16, 0u16),
+            (4095, 0),
+            (0, 4095),
+            (2048, 2048),
+            (1234, 3210),
+        ] {
             let packed = [
                 (x & 0xFF) as u8,
                 (((y & 0x0F) << 4) | (x >> 8)) as u8,
@@ -3470,8 +3575,14 @@ mod tests {
         let [x, y] = m.velocity(t);
         assert!((x - 3.0).abs() < 1e-3 && (y + 6.0).abs() < 1e-3, "{x} {y}");
         assert!(m.contact(t));
-        assert_eq!(m.velocity(t + std::time::Duration::from_millis(150)), [0.0, 0.0]);
-        assert!(!m.contact(t + std::time::Duration::from_millis(150)), "no reports, no contact");
+        assert_eq!(
+            m.velocity(t + std::time::Duration::from_millis(150)),
+            [0.0, 0.0]
+        );
+        assert!(
+            !m.contact(t + std::time::Duration::from_millis(150)),
+            "no reports, no contact"
+        );
     }
 
     /// A position at rest is absolute; motion is then the wrapped difference,
@@ -3488,11 +3599,19 @@ mod tests {
         assert!((x - 3.0).abs() < 1e-3 && (y + 6.0).abs() < 1e-3, "{x} {y}");
         // Wrap: i16::MAX → i16::MIN is one count forward.
         let (m, t) = track(&[(0, 0, 12), (i16::MAX, 5, 0), (i16::MIN, 5, 0)]);
-        assert_eq!(m.encoding(), MouseEncoding::Absolute, "a value that large is a position");
+        assert_eq!(
+            m.encoding(),
+            MouseEncoding::Absolute,
+            "a value that large is a position"
+        );
         assert!((m.velocity(t)[0] - 1.0).abs() < 1e-3, "{:?}", m.velocity(t));
         s.extend([(0, 0, 12), (900, 900, 0)]);
         let (m, t) = track(&s);
-        assert_eq!(m.velocity(t), [0.0, 0.0], "setting it down again is not motion");
+        assert_eq!(
+            m.velocity(t),
+            [0.0, 0.0],
+            "setting it down again is not motion"
+        );
     }
 
     /// Contact is distance 0, debounced on and dropped at once — but only after
@@ -3500,7 +3619,10 @@ mod tests {
     #[test]
     fn contact_needs_a_live_distance_field() {
         let (m, t) = track(&[(0, 0, 0); 10]);
-        assert!(!m.contact(t), "never seen non-zero: no sensor, not a covered one");
+        assert!(
+            !m.contact(t),
+            "never seen non-zero: no sensor, not a covered one"
+        );
         assert_eq!(m.encoding(), MouseEncoding::Unknown);
         assert_eq!(m.velocity(t), [0.0, 0.0]);
         let (m, t) = track(&[(0, 0, 12), (0, 0, 0)]);
@@ -3541,10 +3663,8 @@ mod tests {
     fn the_left_half_report_is_shifted_one_byte_earlier() {
         let mut buf = vec![0u8; INPUT_REPORT_LEN];
         buf[OFF_MOTION_LEN - 1] = 30;
-        buf[OFF_MOTION_ACCEL - 1..OFF_MOTION_ACCEL + 1]
-            .copy_from_slice(&(-86i16).to_le_bytes());
-        buf[OFF_MOTION_ACCEL + 7..OFF_MOTION_ACCEL + 9]
-            .copy_from_slice(&4136i16.to_le_bytes());
+        buf[OFF_MOTION_ACCEL - 1..OFF_MOTION_ACCEL + 1].copy_from_slice(&(-86i16).to_le_bytes());
+        buf[OFF_MOTION_ACCEL + 7..OFF_MOTION_ACCEL + 9].copy_from_slice(&4136i16.to_le_bytes());
 
         let l = parse_input(Side::Left, &buf).unwrap();
         assert_eq!(l.motion_len, 30, "left reads motion_len one byte earlier");
@@ -3602,7 +3722,11 @@ mod tests {
         // Step forward across the +2^23 / -2^23 boundary. The raw difference
         // is -16_776_000; modulo 2^24 that is +1216.
         let r = g.rate([-8_388_000, 0, 0]);
-        assert_eq!(r[0], 1216.0, "wrap read as {} instead of a small step", r[0]);
+        assert_eq!(
+            r[0], 1216.0,
+            "wrap read as {} instead of a small step",
+            r[0]
+        );
 
         // And the same going the other way.
         let mut g = AngleGyro::default();
@@ -3765,7 +3889,10 @@ mod tests {
         assert_eq!(c.dt(1000, 100.0), None, "first sample has no predecessor");
         // A normal advance answers, using the fallback until calibrated.
         let d = c.dt(1012, 100.0).expect("a normal step must produce a dt");
-        assert!((d - 0.01).abs() < 1e-6, "expected the fallback 1/100 s, got {d}");
+        assert!(
+            (d - 0.01).abs() < 1e-6,
+            "expected the fallback 1/100 s, got {d}"
+        );
         // A repeated timestamp is not time passing.
         assert_eq!(c.dt(1012, 100.0), None, "zero ticks is not a duration");
         // A gap far beyond a dropped report or two: a counter wrap or a stall.
@@ -3817,15 +3944,23 @@ mod tests {
     fn the_console_tick_wraps_at_4096_and_ignores_the_delta_field() {
         let mut c = TickClock::default();
         assert_eq!(c.dt_mod(4090, 4096, 100.0), None);
-        let one = c.dt_mod(6, 4096, 100.0).expect("4090 -> 6 is a 12-tick step");
-        assert!((one - 0.01).abs() < 1e-6, "fallback until calibrated, got {one}");
+        let one = c
+            .dt_mod(6, 4096, 100.0)
+            .expect("4090 -> 6 is a 12-tick step");
+        assert!(
+            (one - 0.01).abs() < 1e-6,
+            "fallback until calibrated, got {one}"
+        );
         // A raw word whose delta field (bits 12-19) changes is what used to break.
         let w1 = 0x0C00_8000u32 | 18; // 8 ticks since the report before
         let w2 = 0x0C01_8000u32 | 42; // 24 ticks later, and the field says 24
         let (t1, t2) = ((w1 & 0xFFF) as u32, (w2 & 0xFFF) as u32);
         let mut c = TickClock::default();
         c.dt_mod(t1, 4096, 100.0);
-        assert!(c.dt_mod(t2, 4096, 100.0).is_some(), "bundled report must still have a dt");
+        assert!(
+            c.dt_mod(t2, 4096, 100.0).is_some(),
+            "bundled report must still have a dt"
+        );
         assert_eq!(TickClock::default().dt_mod(t1, 4096, 100.0), None);
     }
 
@@ -3834,9 +3969,20 @@ mod tests {
     #[test]
     fn an_empty_motion_frame_holds_the_last_output() {
         let mut t = OrientationTracker::default();
-        let m = Motion { accel: [0, 0, ACCEL_LSB_PER_G as i32], quat: Some([0.0, 0.0, 0.0, 1.0]), tick: Some(100), ..Default::default() };
+        let m = Motion {
+            accel: [0, 0, ACCEL_LSB_PER_G as i32],
+            quat: Some([0.0, 0.0, 0.0, 1.0]),
+            tick: Some(100),
+            ..Default::default()
+        };
         t.update(&m, Side::Right);
-        let held = t.update(&Motion { tick: Some(112), ..m }, Side::Right);
+        let held = t.update(
+            &Motion {
+                tick: Some(112),
+                ..m
+            },
+            Side::Right,
+        );
         let empty = t.update(&Motion::default(), Side::Right);
         assert_eq!(empty, held);
     }
@@ -3856,7 +4002,10 @@ mod tests {
         let mut snap = parse_input(Side::Right, &odd).expect("40-byte frame");
         assert!(snap.motion.is_empty(), "a 40-byte block is refused");
         snap.carry_motion(&prev);
-        assert_eq!(snap.motion.accel, prev.motion.accel, "accel dropped to zero");
+        assert_eq!(
+            snap.motion.accel, prev.motion.accel,
+            "accel dropped to zero"
+        );
         assert_eq!(snap.motion_len, 40, "the frame's own length is kept");
 
         // A real frame replaces the carried one.
@@ -3879,7 +4028,11 @@ mod tests {
             out = b.correct([truth[0] + w, truth[1] - w, truth[2] + w], 0.0075, true);
         }
         for i in 0..3 {
-            assert!((b.bias[i] - truth[i]).abs() < 0.03, "axis {i}: learned {:?}", b.bias);
+            assert!(
+                (b.bias[i] - truth[i]).abs() < 0.03,
+                "axis {i}: learned {:?}",
+                b.bias
+            );
             assert!(out[i].abs() < 0.15, "axis {i} residual {:?}", out);
         }
     }
@@ -3894,7 +4047,11 @@ mod tests {
             for _ in 0..2000 {
                 b.correct([0.0, 0.0, yaw], 0.0075, true);
             }
-            assert!(b.bias[2].abs() < 1e-6, "{yaw} deg/s turn learned as bias {:?}", b.bias);
+            assert!(
+                b.bias[2].abs() < 1e-6,
+                "{yaw} deg/s turn learned as bias {:?}",
+                b.bias
+            );
         }
     }
 
@@ -3920,7 +4077,10 @@ mod tests {
         assert_eq!(c.dt(u32::MAX - 5, 100.0), None);
         // Crosses the wrap: MAX-5 -> 6 is 12 ticks, not -4294967284.
         let d = c.dt(6, 100.0).expect("a wrap is an ordinary 12-tick step");
-        assert!(d > 0.0 && d < 1.0, "dt {d} is not a plausible report interval");
+        assert!(
+            d > 0.0 && d < 1.0,
+            "dt {d} is not a plausible report interval"
+        );
     }
 
     /// An ordinary rotation is passed through unchanged.
@@ -3960,7 +4120,11 @@ mod tests {
         assert_eq!(g.rate([90_000, 0, 0])[0], 90_000.0);
         // Same value again: the pad did not stop, the field carried no fresh
         // sample.
-        assert_eq!(g.rate([90_000, 0, 0])[0], 90_000.0, "a stall read as a stop");
+        assert_eq!(
+            g.rate([90_000, 0, 0])[0],
+            90_000.0,
+            "a stall read as a stop"
+        );
         // ⭐ The catch-up step covers TWO reports, so it is HALF the rate — not
         // the doubled spike it used to be. The field moved 90 000 counts in the
         // time two reports took; that is what it did, and reporting it as one
@@ -4076,7 +4240,13 @@ mod tests {
         assert_eq!(s.motion_len, 30);
         assert_eq!(s.motion.accel, [2342, 172, 3388]);
 
-        let g = (s.motion.accel.iter().map(|v| (*v as f64).powi(2)).sum::<f64>()).sqrt();
+        let g = (s
+            .motion
+            .accel
+            .iter()
+            .map(|v| (*v as f64).powi(2))
+            .sum::<f64>())
+        .sqrt();
         assert!(
             (g - ACCEL_LSB_PER_G as f64).abs() < 100.0,
             "gravity magnitude {g} is not ~{ACCEL_LSB_PER_G} LSB — accel offset is wrong",
@@ -4101,6 +4271,28 @@ mod tests {
         assert_eq!(s.motion.probe, [30720, -153, -767, -24, -1536, 32752]);
     }
 
+    /// With the standard block switched on (the `0x2f` mask, IMU_RAW), the
+    /// temperature sits in the two bytes immediately before the accel block —
+    /// same offsets in both reports, and the capture above shows why the
+    /// decoder treats a zero word as absence: every block in every capture
+    /// made under the old `0x37` mask is all-zero, 46–47 included.
+    #[test]
+    fn the_per_side_standard_block_carries_a_temperature() {
+        let mut v = vec![0u8; INPUT_REPORT_LEN];
+        v[OFF_MOTION_LEN] = 30;
+        for (i, a) in [1000i16, -2000, 4096].iter().enumerate() {
+            v[OFF_STD_ACCEL + i * 2..OFF_STD_ACCEL + i * 2 + 2].copy_from_slice(&a.to_le_bytes());
+        }
+        v[OFF_STD_ACCEL - 2..OFF_STD_ACCEL].copy_from_slice(&510i16.to_le_bytes());
+        let s = parse_input(Side::Right, &v).expect("report parses");
+        assert_eq!(s.motion.std_accel, Some([1000, -2000, 4096]));
+        assert_eq!(s.motion.temp_c, Some(29.0));
+        // Zero word: absence, not 25.0 — the M12-S case.
+        v[OFF_STD_ACCEL - 2..OFF_STD_ACCEL].copy_from_slice(&0i16.to_le_bytes());
+        let s = parse_input(Side::Right, &v).expect("report parses");
+        assert_eq!(s.motion.temp_c, None);
+    }
+
     /// The probe block is the twelve bytes between the timestamp and the two
     /// zero bytes before the accelerometer, read little-endian in byte order.
     ///
@@ -4110,8 +4302,9 @@ mod tests {
     fn the_probe_block_is_six_little_endian_i16_in_byte_order() {
         let mut buf = vec![0u8; INPUT_REPORT_LEN];
         buf[OFF_MOTION_LEN] = 30;
-        let bytes: [u8; MOTION_PROBE_LEN] =
-            [0x01, 0x00, 0x00, 0x80, 0xff, 0xff, 0x34, 0x12, 0x00, 0x00, 0xd0, 0x07];
+        let bytes: [u8; MOTION_PROBE_LEN] = [
+            0x01, 0x00, 0x00, 0x80, 0xff, 0xff, 0x34, 0x12, 0x00, 0x00, 0xd0, 0x07,
+        ];
         buf[OFF_MOTION_PROBE..OFF_MOTION_PROBE + MOTION_PROBE_LEN].copy_from_slice(&bytes);
 
         let s = parse_input(Side::Right, &buf).unwrap();
@@ -4124,9 +4317,11 @@ mod tests {
 
         let mut lbuf = vec![0u8; INPUT_REPORT_LEN];
         lbuf[OFF_MOTION_LEN - 1] = 30;
-        lbuf[OFF_MOTION_PROBE - 1..OFF_MOTION_PROBE - 1 + MOTION_PROBE_LEN]
-            .copy_from_slice(&bytes);
-        assert_eq!(parse_input(Side::Left, &lbuf).unwrap().motion.probe, s.motion.probe);
+        lbuf[OFF_MOTION_PROBE - 1..OFF_MOTION_PROBE - 1 + MOTION_PROBE_LEN].copy_from_slice(&bytes);
+        assert_eq!(
+            parse_input(Side::Left, &lbuf).unwrap().motion.probe,
+            s.motion.probe
+        );
     }
 
     /// The probe and the angle fields must read the SAME twelve bytes.
@@ -4136,7 +4331,11 @@ mod tests {
     /// point of exposing both is lost.
     #[test]
     fn the_probe_and_the_angles_cover_the_same_twelve_bytes() {
-        assert_eq!(OFF_MOTION_ANGLE, OFF_MOTION_PROBE + 1, "angles start on the first tag byte");
+        assert_eq!(
+            OFF_MOTION_ANGLE,
+            OFF_MOTION_PROBE + 1,
+            "angles start on the first tag byte"
+        );
         assert_eq!(
             OFF_MOTION_PROBE + MOTION_PROBE_LEN,
             OFF_MOTION_ANGLE + 11,
@@ -4274,7 +4473,10 @@ mod orientation_tests {
     const G: i32 = ACCEL_LSB_PER_G as i32;
 
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     /// Two 30-byte motion blocks captured from an M12-S-R: lying flat just
@@ -4284,8 +4486,14 @@ mod orientation_tests {
     #[test]
     fn the_motion_quaternion_decodes_captured_blocks() {
         let cases = [
-            ("F8C7000C0068D4FF011E41FF00B438800000230000000D000000F40F0000", [35.0f32, 13.0, 4084.0]),
-            ("F68A010C016844C20162EF0E01649FFE0000C801000040100000C3FF0000", [456.0, 4160.0, -61.0]),
+            (
+                "F8C7000C0068D4FF011E41FF00B438800000230000000D000000F40F0000",
+                [35.0f32, 13.0, 4084.0],
+            ),
+            (
+                "F68A010C016844C20162EF0E01649FFE0000C801000040100000C3FF0000",
+                [456.0, 4160.0, -61.0],
+            ),
         ];
         for (block, acc) in cases {
             let b = hex(block);
@@ -4324,7 +4532,11 @@ mod orientation_tests {
             last = t.update(&m, Side::Right);
         }
         let want = REPORT_HZ; // 1 degree per report at the fallback rate
-        assert!((last.pin_rate_dps[2] + want).abs() < 0.05 * want, "yaw pin {:?}", last.pin_rate_dps);
+        assert!(
+            (last.pin_rate_dps[2] + want).abs() < 0.05 * want,
+            "yaw pin {:?}",
+            last.pin_rate_dps
+        );
         assert!(last.pin_rate_dps[0].abs() < 0.5 && last.pin_rate_dps[1].abs() < 0.5);
         assert!(last.euler_rad[2] > 0.5, "model yaw {}", last.euler_rad[2]);
     }
@@ -4345,7 +4557,11 @@ mod orientation_tests {
             };
             last = t.update(&m, Side::Right);
         }
-        assert!(last.pin_rate_dps[1] > 0.4 * REPORT_HZ, "pitch pin {:?}", last.pin_rate_dps);
+        assert!(
+            last.pin_rate_dps[1] > 0.4 * REPORT_HZ,
+            "pitch pin {:?}",
+            last.pin_rate_dps
+        );
     }
 
     /// A motion block carrying just the two fields these tests exercise.
@@ -4356,7 +4572,11 @@ mod orientation_tests {
     /// keep working, since it is what runs for the first fraction of a second
     /// after every connect.
     fn sample(accel: [i32; 3], angle: [i32; 3]) -> Motion {
-        Motion { accel, angle, ..Default::default() }
+        Motion {
+            accel,
+            angle,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -4373,7 +4593,11 @@ mod orientation_tests {
         // Rolled onto its side: gravity moves off vertical into the side axis,
         // and roll goes to +90 with pitch untouched.
         let (roll, pitch) = tilt_from_accel([0, G, 0]);
-        assert!((roll.to_degrees() - 90.0).abs() < 0.5, "roll {}", roll.to_degrees());
+        assert!(
+            (roll.to_degrees() - 90.0).abs() < 0.5,
+            "roll {}",
+            roll.to_degrees()
+        );
         assert!(pitch.abs() < 1e-6);
 
         // ❗ Gravity on canonical +x means the NOSE IS UP, and the contract
@@ -4381,14 +4605,22 @@ mod orientation_tests {
         // negated form here was self-consistent and still inverted `gyro_y`
         // against every other pad.
         let (roll, pitch) = tilt_from_accel([G, 0, 0]);
-        assert!((pitch.to_degrees() - 90.0).abs() < 0.5, "pitch {}", pitch.to_degrees());
+        assert!(
+            (pitch.to_degrees() - 90.0).abs() < 0.5,
+            "pitch {}",
+            pitch.to_degrees()
+        );
         assert!(roll.abs() < 1e-6);
 
         // A 45 degree roll, checked against the arithmetic rather than a
         // hand-picked constant.
         let h = (G as f32 / 2f32.sqrt()) as i32;
         let (roll, _) = tilt_from_accel([0, h, h]);
-        assert!((roll.to_degrees() - 45.0).abs() < 0.5, "roll {}", roll.to_degrees());
+        assert!(
+            (roll.to_degrees() - 45.0).abs() < 0.5,
+            "roll {}",
+            roll.to_degrees()
+        );
     }
 
     #[test]
@@ -4444,7 +4676,10 @@ mod orientation_tests {
         // arbitrary — so a pad lying flat and pointing at the screen produced
         // whatever heading it happened to hold, and the 3D model faced a random
         // direction. Yaw is integrated from the rate now, so neutral is neutral.
-        assert_eq!(o.euler_rad[2], 0.0, "yaw must start at neutral, not at the raw heading");
+        assert_eq!(
+            o.euler_rad[2], 0.0,
+            "yaw must start at neutral, not at the raw heading"
+        );
         // Roll and pitch remain absolute and available immediately.
         assert!(o.euler_rad[0].abs() < 1e-6 && o.euler_rad[1].abs() < 1e-6);
     }
@@ -4535,7 +4770,9 @@ mod orientation_tests {
         let mut last = [0.0f32; 3];
         for _ in 0..2000 {
             angle = angle.wrapping_add(200_000);
-            last = t.update(&sample(held, [angle, angle, angle]), Side::Right).euler_rad;
+            last = t
+                .update(&sample(held, [angle, angle, angle]), Side::Right)
+                .euler_rad;
         }
         // Roll pinned at +90 by gravity, pitch at zero. Neither may wander.
         assert!(
@@ -4565,8 +4802,7 @@ mod orientation_tests {
         p[0..4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
         // accel 0x30: 1000, -2000, 4096
         for (i, v) in [1000i16, -2000, 4096].iter().enumerate() {
-            p[OFF_STD_ACCEL + i * 2..OFF_STD_ACCEL + i * 2 + 2]
-                .copy_from_slice(&v.to_le_bytes());
+            p[OFF_STD_ACCEL + i * 2..OFF_STD_ACCEL + i * 2 + 2].copy_from_slice(&v.to_le_bytes());
         }
         // gyro 0x36: -300, 150, 12000
         for (i, v) in [-300i16, 150, 12000].iter().enumerate() {
@@ -4575,11 +4811,31 @@ mod orientation_tests {
 
         let snap = parse_common_input(crate::protocol::Side::Left, &p).expect("should decode");
         assert_eq!(snap.motion.timestamp, 0x1234_5678);
-        assert_eq!(snap.motion.gyro, Some([-300, 150, 12000]), "gyro offsets wrong");
-        assert_eq!(snap.motion.std_accel, Some([1000, -2000, 4096]), "accel offsets wrong");
+        assert_eq!(
+            snap.motion.gyro,
+            Some([-300, 150, 12000]),
+            "gyro offsets wrong"
+        );
+        assert_eq!(
+            snap.motion.std_accel,
+            Some([1000, -2000, 4096]),
+            "accel offsets wrong"
+        );
         // ⭐ Contiguous, not strided: a 4-byte stride would read the NEXT axis
         // as zero, which is how the other block is laid out.
         assert_ne!(snap.motion.gyro, Some([-300, 0, 150]));
+        // The two bytes before the accel block, the ICM-family temperature
+        // formula: ±510 counts read exactly 4 °C off centre.
+        p[OFF_STD_ACCEL - 2..OFF_STD_ACCEL].copy_from_slice(&510i16.to_le_bytes());
+        let snap = parse_common_input(crate::protocol::Side::Left, &p).expect("should decode");
+        assert_eq!(snap.motion.temp_c, Some(29.0));
+        p[OFF_STD_ACCEL - 2..OFF_STD_ACCEL].copy_from_slice(&(-510i16).to_le_bytes());
+        let snap = parse_common_input(crate::protocol::Side::Left, &p).expect("should decode");
+        assert_eq!(snap.motion.temp_c, Some(21.0));
+        // Zero means the word is empty, not 25.0 °C — see the field's doc.
+        p[OFF_STD_ACCEL - 2..OFF_STD_ACCEL].copy_from_slice(&0i16.to_le_bytes());
+        let snap = parse_common_input(crate::protocol::Side::Left, &p).expect("should decode");
+        assert_eq!(snap.motion.temp_c, None, "a zero word is absence");
         // Too short to hold the gyro block is refused, not half-decoded.
         assert!(parse_common_input(crate::protocol::Side::Left, &p[..OFF_STD_GYRO + 4]).is_none());
     }
@@ -4643,7 +4899,7 @@ mod orientation_tests {
         let build = |len: u8| {
             let mut p = vec![0u8; 64];
             p[OFF_MOTION_LEN - 1] = len; // left half: shifted one earlier
-            // Gravity where the 30-byte layout puts it, 4-byte stride.
+                                         // Gravity where the 30-byte layout puts it, 4-byte stride.
             let a = OFF_MOTION_ACCEL - 1;
             for (i, v) in [100i16, 200, 4000].iter().enumerate() {
                 p[a + i * 4..a + i * 4 + 2].copy_from_slice(&v.to_le_bytes());
@@ -4652,7 +4908,11 @@ mod orientation_tests {
         };
 
         let good = parse_input(Side::Left, &build(30)).expect("30-byte block");
-        assert_eq!(good.motion.accel, [100, 200, 4000], "the known block must decode");
+        assert_eq!(
+            good.motion.accel,
+            [100, 200, 4000],
+            "the known block must decode"
+        );
 
         // ⭐ The 40-byte variant carries no accelerometer at these offsets, so
         // decoding it here is how nonsense reaches the estimator.
@@ -4662,7 +4922,10 @@ mod orientation_tests {
             [0, 0, 0],
             "a 40-byte block was decoded with the 30-byte layout"
         );
-        assert_eq!(odd.motion_len, 40, "the length is still reported for diagnosis");
+        assert_eq!(
+            odd.motion_len, 40,
+            "the length is still reported for diagnosis"
+        );
     }
 
     /// ⛔ An unreadable frame must not reset the settle timer.
@@ -4719,7 +4982,10 @@ mod orientation_tests {
                 worst_out = worst_out.max(dps(out, dt).abs());
             }
         }
-        assert!(worst_in > 3.0, "input is not the measured noise: {worst_in:.2}");
+        assert!(
+            worst_in > 3.0,
+            "input is not the measured noise: {worst_in:.2}"
+        );
         assert!(
             worst_out < worst_in / 2.0,
             "jitter barely reduced: {worst_in:.2} -> {worst_out:.2} deg/s"
@@ -4756,7 +5022,6 @@ mod orientation_tests {
         );
     }
 
-
     /// ⛔ An uncalibrated controller gets NO drift correction, not somebody
     /// else's.
     ///
@@ -4792,7 +5057,10 @@ mod orientation_tests {
         }
         assert!(p.secs > 89.0, "accumulated only {:.1} s", p.secs);
         let mean0 = p.sum[0] / p.secs;
-        assert!((mean0 + 1.2).abs() < 1e-3, "measured {mean0} deg/s, expected -1.2");
+        assert!(
+            (mean0 + 1.2).abs() < 1e-3,
+            "measured {mean0} deg/s, expected -1.2"
+        );
 
         // Movement ends the run outright — a drift figure spanning a movement
         // is not a drift figure.
@@ -4816,10 +5084,18 @@ mod orientation_tests {
         // sign and order of magnitude, which is what a wrong edit would get
         // wrong.
         let l = RESTING_DRIFT_LEFT;
-        assert!((-0.50..=-0.30).contains(&l[0]), "left field#0 drift {} deg/s", l[0]);
+        assert!(
+            (-0.50..=-0.30).contains(&l[0]),
+            "left field#0 drift {} deg/s",
+            l[0]
+        );
         assert!(l[1].abs() < 0.15 && l[2].abs() < 0.15, "left {l:?}");
         let r = RESTING_DRIFT_RIGHT;
-        assert!((-0.45..=-0.25).contains(&r[0]), "right field#0 drift {} deg/s", r[0]);
+        assert!(
+            (-0.45..=-0.25).contains(&r[0]),
+            "right field#0 drift {} deg/s",
+            r[0]
+        );
         assert!(r[1].abs() < 0.15 && r[2].abs() < 0.15, "right {r:?}");
         // And the two halves must differ — they are separate sensors, and
         // sharing one table would silently apply the wrong correction to one.
@@ -4840,13 +5116,17 @@ mod orientation_tests {
         for _ in 0..50 {
             t.update(&sample([0, 0, G], [0, 0, 0]), Side::Right);
         }
-        let level = t.update(&sample([0, 0, G], [0, 0, 0]), Side::Right).euler_rad;
+        let level = t
+            .update(&sample([0, 0, G], [0, 0, 0]), Side::Right)
+            .euler_rad;
 
         // A hard sideways shove: magnitude far from 1 g, so not gravity.
         for _ in 0..50 {
             t.update(&sample([0, G, G], [0, 0, 0]), Side::Right);
         }
-        let shoved = t.update(&sample([0, G, G], [0, 0, 0]), Side::Right).euler_rad;
+        let shoved = t
+            .update(&sample([0, G, G], [0, 0, 0]), Side::Right)
+            .euler_rad;
         assert!(
             (shoved[0] - level[0]).abs() < 0.02 && (shoved[1] - level[1]).abs() < 0.02,
             "a shove moved the attitude from {level:?} to {shoved:?}",
@@ -4866,7 +5146,9 @@ mod orientation_tests {
         }
         // Tipped onto its side: still exactly 1 g, just pointing elsewhere.
         // Raw axis 0 maps to canonical -y, so right-grip-down is NEGATIVE here.
-        let tipped = t.update(&sample([-G, 0, 0], [0, 0, 0]), Side::Right).euler_rad;
+        let tipped = t
+            .update(&sample([-G, 0, 0], [0, 0, 0]), Side::Right)
+            .euler_rad;
         assert!(
             (tipped[0] - std::f32::consts::FRAC_PI_2).abs() < 0.05,
             "rotation was rejected as well: roll {} rad",
@@ -4922,7 +5204,10 @@ mod orientation_tests {
         // On its side: canonical up is now +y, so that same z rate is no longer
         // yaw at all and must contribute nothing.
         let sideways = canonical_yaw_rate([0.0, 0.0, 50.0], [0.0, 1.0, 0.0]);
-        assert!(sideways.abs() < 1e-4, "a body-axis rate leaked into yaw: {sideways}");
+        assert!(
+            sideways.abs() < 1e-4,
+            "a body-axis rate leaked into yaw: {sideways}"
+        );
     }
 
     /// ⛔ A field claiming a rotation gravity cannot see must be cancelled.
@@ -5062,9 +5347,12 @@ mod orientation_tests {
                     first_still = Some(i as f32 * dt);
                 }
             }
-            let t = first_still
-                .unwrap_or_else(|| panic!("never settled at {hz} Hz — no drift \
-                                           would ever be learned"));
+            let t = first_still.unwrap_or_else(|| {
+                panic!(
+                    "never settled at {hz} Hz — no drift \
+                                           would ever be learned"
+                )
+            });
             assert!(
                 t < STILL_SETTLE_SECS * 2.0,
                 "took {t} s to settle at {hz} Hz, expected about {STILL_SETTLE_SECS}",
@@ -5096,8 +5384,14 @@ mod orientation_tests {
         t.update(&sample([0, 0, G], [0, 0, 0]), Side::Right);
         let o = t.update(&sample([0, 0, G], [0, 0, per_report]), Side::Right);
 
-        assert!(o.yaw_rate_dps.abs() > 1.0, "no yaw rate to check the sign of");
-        assert!(o.rate_dps[2].abs() > 1.0, "no orientation yaw to compare against");
+        assert!(
+            o.yaw_rate_dps.abs() > 1.0,
+            "no yaw rate to check the sign of"
+        );
+        assert!(
+            o.rate_dps[2].abs() > 1.0,
+            "no orientation yaw to compare against"
+        );
         assert!(
             o.yaw_rate_dps.signum() != o.rate_dps[2].signum(),
             "the yaw pin ({}) and the orientation yaw ({}) agree in sign — one \
@@ -5138,7 +5432,9 @@ mod orientation_tests {
                 (G as f32 * th.cos()) as i32,
             ];
             angle += counts;
-            out = t.update(&sample(accel, [0, 0, angle]), Side::Right).field_rate_dps[2];
+            out = t
+                .update(&sample(accel, [0, 0, angle]), Side::Right)
+                .field_rate_dps[2];
         }
         let expect = RATE_DPS * FIELD_GAIN[2];
         assert!(
@@ -5167,7 +5463,8 @@ mod orientation_tests {
         let mut out = 0.0;
         for _ in 0..(REPORT_HZ * 20.0) as usize {
             angle += counts;
-            out = t.update(&sample([12, -8, G], [0, 0, angle]), Side::Right)
+            out = t
+                .update(&sample([12, -8, G], [0, 0, angle]), Side::Right)
                 .field_rate_dps[2];
         }
         assert!(
@@ -5209,12 +5506,18 @@ mod orientation_tests {
                 settled = settled.max(o.rate_dps.iter().fold(0.0, |a: f32, v| a.max(v.abs())));
             }
         }
-        assert!(settled < 1e-3, "still drifting at {settled} deg/s after settling");
+        assert!(
+            settled < 1e-3,
+            "still drifting at {settled} deg/s after settling"
+        );
         // Everything the injected offset managed to integrate before the
         // estimator caught it. Measured at 0.010°; a tenth of a degree is a
         // generous ceiling and still far below anything visible.
         let wandered = t.yaw_rad.to_degrees().abs();
-        assert!(wandered < 0.1, "yaw wandered {wandered} deg while sitting still");
+        assert!(
+            wandered < 0.1,
+            "yaw wandered {wandered} deg while sitting still"
+        );
     }
 }
 
@@ -5230,16 +5533,18 @@ mod real_frame_tests {
     /// have completely different fixes. Running the REAL parse path over REAL
     /// captured bytes decides it offline, with no hardware and no guessing.
     const LEFT_RESTING: [u8; 63] = [
-        0x29, 0x18, 0x00, 0x00, 0x07, 0x00, 0xf8, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e, 0x55,
-        0xc4, 0x00, 0x0c, 0x00, 0x1a, 0x90, 0xf7, 0x01, 0x0f, 0xe3, 0x00, 0x01, 0xd4, 0xb5, 0x7e, 0x00,
-        0x00, 0x9f, 0xff, 0x00, 0x00, 0xf5, 0xff, 0x00, 0x00, 0x11, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x29, 0x18, 0x00, 0x00, 0x07, 0x00, 0xf8, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e,
+        0x55, 0xc4, 0x00, 0x0c, 0x00, 0x1a, 0x90, 0xf7, 0x01, 0x0f, 0xe3, 0x00, 0x01, 0xd4, 0xb5,
+        0x7e, 0x00, 0x00, 0x9f, 0xff, 0x00, 0x00, 0xf5, 0xff, 0x00, 0x00, 0x11, 0x10, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00,
     ];
     const RIGHT_RESTING: [u8; 63] = [
-        0x9c, 0x18, 0x00, 0x00, 0x07, 0xb2, 0xa7, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e,
-        0xef, 0xc0, 0x00, 0x0c, 0x00, 0x94, 0x8d, 0xfd, 0x01, 0x1d, 0x5b, 0xff, 0x80, 0x5f, 0xa2, 0x80,
-        0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0xe3, 0x0f, 0x00, 0x00, 0x00, 0x00,
+        0x9c, 0x18, 0x00, 0x00, 0x07, 0xb2, 0xa7, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x1e, 0xef, 0xc0, 0x00, 0x0c, 0x00, 0x94, 0x8d, 0xfd, 0x01, 0x1d, 0x5b, 0xff, 0x80, 0x5f,
+        0xa2, 0x80, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0xe3, 0x0f, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00,
     ];
 
     #[test]
@@ -5257,7 +5562,10 @@ mod real_frame_tests {
             // two are near zero. Catches an offset slip that still happens to
             // produce a plausible magnitude.
             assert!(a[2].abs() > 3500, "{side:?} vertical axis {a:?}");
-            assert!(a[0].abs() < 400 && a[1].abs() < 400, "{side:?} level axes {a:?}");
+            assert!(
+                a[0].abs() < 400 && a[1].abs() < 400,
+                "{side:?} level axes {a:?}"
+            );
         }
     }
 

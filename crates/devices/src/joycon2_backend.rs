@@ -63,7 +63,11 @@ struct RumblePins {
 impl RumblePins {
     /// Take one pin's value; `false` for a pin that is not rumble.
     fn set(&mut self, pin: &str, v: f32) -> bool {
-        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let v = if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         match pin {
             "hd_l_amp" => self.hd_amp = v,
             "hd_l_freq" => self.hd_freq = v,
@@ -84,8 +88,14 @@ impl RumblePins {
         if self.hd_amp > 0.0 || self.hd2_amp > 0.0 {
             let scale = jc2_pitch_scale();
             Rumble {
-                low: Band { hz: scale.hz(self.hd_freq), amp: self.hd_amp },
-                high: Band { hz: scale.hz(self.hd2_freq), amp: self.hd2_amp },
+                low: Band {
+                    hz: scale.hz(self.hd_freq),
+                    amp: self.hd_amp,
+                },
+                high: Band {
+                    hz: scale.hz(self.hd2_freq),
+                    amp: self.hd2_amp,
+                },
             }
         } else {
             Rumble::classic(self.strong, self.weak)
@@ -99,8 +109,12 @@ impl RumblePins {
 fn jc2_pitch_scale() -> PitchScale {
     static SCALE: std::sync::OnceLock<PitchScale> = std::sync::OnceLock::new();
     *SCALE.get_or_init(|| {
-        let pins: Vec<String> = layouts::inputs_for(ControllerKind::JoyCon2L).into_iter().map(|p| p.id).collect();
-        PitchScale::of_pin("hd_l_freq", pins.iter().map(String::as_str)).unwrap_or(PitchScale::DualSense)
+        let pins: Vec<String> = layouts::inputs_for(ControllerKind::JoyCon2L)
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        PitchScale::of_pin("hd_l_freq", pins.iter().map(String::as_str))
+            .unwrap_or(PitchScale::DualSense)
     })
 }
 
@@ -242,7 +256,11 @@ fn pre_gain_drift(post_gain: [f32; 3], gain: [f32; 3]) -> [f32; 3] {
 /// between sessions and silently repoint a user's saved wiring at the other
 /// controller. The address is stable for the life of the hardware.
 fn device_id(key: &PadKey) -> String {
-    format!("jc2:{}:{}", kind_for(key.side).id_slug(), key.address_slug())
+    format!(
+        "jc2:{}:{}",
+        kind_for(key.side).id_slug(),
+        key.address_slug()
+    )
 }
 
 fn kind_for(side: Side) -> ControllerKind {
@@ -353,9 +371,16 @@ fn push_common(
         let [mx, my] = pad.mouse.velocity(now);
         let motion = glam::Vec2::new(mx, -my) * MOUSE_PIN_PER_COUNT;
         out.push((dev.into(), "optical_motion".into(), Signal::Vec2(motion)));
-        out.push((dev.into(), "optical_contact".into(), Signal::Bool(pad.mouse.contact(now))));
-        for (pin, v) in [("optical_x", motion.x), ("optical_y", motion.y),
-                         ("optical_distance", pad.snapshot.mouse.distance as f32)] {
+        out.push((
+            dev.into(),
+            "optical_contact".into(),
+            Signal::Bool(pad.mouse.contact(now)),
+        ));
+        for (pin, v) in [
+            ("optical_x", motion.x),
+            ("optical_y", motion.y),
+            ("optical_distance", pad.snapshot.mouse.distance as f32),
+        ] {
             out.push((dev.into(), pin.into(), Signal::Float(v)));
         }
     }
@@ -399,6 +424,12 @@ fn push_common(
     f("accel_x", imu[3]);
     f("accel_y", imu[4]);
     f("accel_z", imu[5]);
+    // IMU die temperature (°C), when the pad reports one — the gyro warm-up
+    // tracks it. The decoder reads a zero word as absence, so pads whose
+    // block carries no sensor (measured: every M12-S capture) push nothing.
+    if let Some(t) = pad.snapshot.motion.temp_c {
+        f("temperature", t);
+    }
 
     // Absolute orientation. Pushed here rather than beside the accel pins
     // because `f` above holds a unique borrow of `out` for its whole scope.
@@ -421,7 +452,11 @@ fn push_left(out: &mut Vec<(String, String, Signal)>, dev: &str, pad: &PadState)
     let b = pad.snapshot.buttons;
     let (x, y) = pad.stick;
 
-    out.push((dev.into(), "left_stick".into(), Signal::Vec2(glam::Vec2::new(x, y))));
+    out.push((
+        dev.into(),
+        "left_stick".into(),
+        Signal::Vec2(glam::Vec2::new(x, y)),
+    ));
     out.push((dev.into(), "left_stick_x".into(), Signal::Float(x)));
     out.push((dev.into(), "left_stick_y".into(), Signal::Float(y)));
 
@@ -430,7 +465,11 @@ fn push_left(out: &mut Vec<(String, String, Signal)>, dev: &str, pad: &PadState)
     // axis_dpad_to_button).
     let dx = (b.dpad_right as i8 - b.dpad_left as i8) as f32;
     let dy = (b.dpad_up as i8 - b.dpad_down as i8) as f32;
-    out.push((dev.into(), "dpad".into(), Signal::Vec2(glam::Vec2::new(dx, dy))));
+    out.push((
+        dev.into(),
+        "dpad".into(),
+        Signal::Vec2(glam::Vec2::new(dx, dy)),
+    ));
     out.push((dev.into(), "dpad_x".into(), Signal::Float(dx)));
     out.push((dev.into(), "dpad_y".into(), Signal::Float(dy)));
 
@@ -464,7 +503,11 @@ fn push_right(out: &mut Vec<(String, String, Signal)>, dev: &str, pad: &PadState
     let b = pad.snapshot.buttons;
     let (x, y) = pad.stick;
 
-    out.push((dev.into(), "right_stick".into(), Signal::Vec2(glam::Vec2::new(x, y))));
+    out.push((
+        dev.into(),
+        "right_stick".into(),
+        Signal::Vec2(glam::Vec2::new(x, y)),
+    ));
     out.push((dev.into(), "right_stick_x".into(), Signal::Float(x)));
     out.push((dev.into(), "right_stick_y".into(), Signal::Float(y)));
 
@@ -496,9 +539,17 @@ fn push_right(out: &mut Vec<(String, String, Signal)>, dev: &str, pad: &PadState
 }
 
 impl DeviceBackend for Joycon2Backend {
-    fn name(&self) -> &'static str { "Joy-Con 2" }
+    fn name(&self) -> &'static str {
+        "Joy-Con 2"
+    }
 
-    fn set_spike_filter(&mut self, device_id: &str, enabled: bool, sensitivity_pct: f32, window: u8) {
+    fn set_spike_filter(
+        &mut self,
+        device_id: &str,
+        enabled: bool,
+        sensitivity_pct: f32,
+        window: u8,
+    ) {
         // Create on demand: settings are pushed every I/O tick and may arrive
         // before the pad's first poll. `set_config` is a no-op when unchanged.
         let f = self.spike.entry(device_id.to_string()).or_default();
@@ -583,9 +634,7 @@ impl DeviceBackend for Joycon2Backend {
         else {
             return;
         };
-        let pre_gain = drift.map(|d| {
-            pre_gain_drift(d, flexinput_joycon2::reports::field_gain())
-        });
+        let pre_gain = drift.map(|d| pre_gain_drift(d, flexinput_joycon2::reports::field_gain()));
         flexinput_joycon2::cal::set_field_drift(pad.key, pre_gain);
     }
 
@@ -614,7 +663,13 @@ impl DeviceBackend for Joycon2Backend {
         } else {
             let mut pins = RumblePins::default();
             if pins.set(pin_id, signal.as_float()) {
-                self.rumble.insert(device_id_in.to_string(), RumbleOut { pins, ..Default::default() });
+                self.rumble.insert(
+                    device_id_in.to_string(),
+                    RumbleOut {
+                        pins,
+                        ..Default::default()
+                    },
+                );
                 return;
             }
         }
@@ -644,7 +699,10 @@ impl DeviceBackend for Joycon2Backend {
         let now = Instant::now();
         let due = |out: &RumbleOut, r: &Rumble| {
             out.pushed != Some(*r)
-                || (r.is_active() && out.pushed_at.is_none_or(|t| now.duration_since(t) >= RUMBLE_REFRESH))
+                || (r.is_active()
+                    && out
+                        .pushed_at
+                        .is_none_or(|t| now.duration_since(t) >= RUMBLE_REFRESH))
         };
         if !self.rumble.values().any(|out| due(out, &out.pins.rumble())) {
             return;
@@ -679,14 +737,22 @@ fn emitted_pins(side: Side) -> Vec<(String, String, Signal)> {
         display_name: String::new(),
         connected: true,
         streaming: true,
-        snapshot: Default::default(),
+        // A warm die: `temperature` is a conditional pin (a pad whose block
+        // reads zero pushes nothing), so the fixture supplies one to drive it.
+        snapshot: flexinput_joycon2::reports::PadSnapshot {
+            motion: flexinput_joycon2::reports::Motion {
+                temp_c: Some(28.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         stick: (0.0, 0.0),
         gyro: [0.0; 3],
         field_rate: [0.0; 3],
         yaw_rate: 0.0,
         pin_rate: [0.0; 3],
         orientation: [0.0; 3],
-                orientation_quat: [0.0, 0.0, 0.0, 1.0],
+        orientation_quat: [0.0, 0.0, 0.0, 1.0],
         mouse: Default::default(),
         events: 0,
     };
@@ -714,7 +780,11 @@ mod tests {
     /// scale, the one its labels promise.
     #[test]
     fn rumble_pins_pick_hd_over_classic_on_the_layouts_scale() {
-        assert_eq!(jc2_pitch_scale(), PitchScale::DualSense, "the hd*_freq labels say 80-500 Hz");
+        assert_eq!(
+            jc2_pitch_scale(),
+            PitchScale::DualSense,
+            "the hd*_freq labels say 80-500 Hz"
+        );
         let mut p = RumblePins::default();
         assert!(p.set("rumble_strong", 0.8));
         assert!(p.set("rumble_weak", 0.2));
@@ -725,15 +795,28 @@ mod tests {
         p.set("hd_l_freq", 0.0);
         let r = p.rumble();
         assert_eq!(r.low, Band { hz: 80.0, amp: 0.5 });
-        assert_eq!(r.high.amp, 0.0, "carrier 2 silent: the classic weak motor does not leak in");
+        assert_eq!(
+            r.high.amp, 0.0,
+            "carrier 2 silent: the classic weak motor does not leak in"
+        );
 
         p.set("hd_l_amp", 0.0);
         p.set("hd2_l_amp", 0.3);
         p.set("hd2_l_freq", 1.0);
-        assert_eq!(p.rumble().high, Band { hz: 500.0, amp: 0.3 });
+        assert_eq!(
+            p.rumble().high,
+            Band {
+                hz: 500.0,
+                amp: 0.3
+            }
+        );
 
         p.set("hd2_l_amp", f32::NAN);
-        assert_eq!(p.rumble(), Rumble::classic(0.8, 0.2), "a bad value is silence, not noise");
+        assert_eq!(
+            p.rumble(),
+            Rumble::classic(0.8, 0.2),
+            "a bad value is silence, not noise"
+        );
     }
 
     /// Every pin the backend emits must be declared in the layout, or a sink
@@ -743,8 +826,10 @@ mod tests {
     fn every_emitted_pin_is_declared_in_the_layout() {
         for side in [Side::Left, Side::Right] {
             let kind = kind_for(side);
-            let declared: HashSet<String> =
-                layouts::outputs_for(kind).into_iter().map(|p| p.id).collect();
+            let declared: HashSet<String> = layouts::outputs_for(kind)
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
             for (_, pin, _) in emitted_pins(side) {
                 assert!(
                     declared.contains(&pin),
@@ -767,7 +852,10 @@ mod tests {
                 if pin == "automap_out" {
                     continue;
                 }
-                assert!(emitted.contains(&pin), "{kind:?} declares `{pin}` but never drives it");
+                assert!(
+                    emitted.contains(&pin),
+                    "{kind:?} declares `{pin}` but never drives it"
+                );
             }
         }
     }
@@ -776,8 +864,14 @@ mod tests {
     /// why the BLE address is in there.
     #[test]
     fn two_left_joycons_get_distinct_ids() {
-        let a = PadKey { side: Side::Left, address: [0xAA; 6] };
-        let b = PadKey { side: Side::Left, address: [0xBB; 6] };
+        let a = PadKey {
+            side: Side::Left,
+            address: [0xAA; 6],
+        };
+        let b = PadKey {
+            side: Side::Left,
+            address: [0xBB; 6],
+        };
         assert_ne!(device_id(&a), device_id(&b));
         assert!(device_id(&a).starts_with("jc2:joycon2_l:"));
     }
@@ -813,7 +907,9 @@ mod tests {
             assert!(
                 (recovered[i] - truth[i]).abs() < 1e-6,
                 "axis {i}: recovered {} from {}, expected {}",
-                recovered[i], on_pins[i], truth[i],
+                recovered[i],
+                on_pins[i],
+                truth[i],
             );
         }
         // And the conversion must actually DO something on yaw — a silent
@@ -884,12 +980,17 @@ mod tests {
     /// against every other pad.
     #[test]
     fn the_orientation_brings_measured_gravity_back_to_vertical() {
-        use flexinput_joycon2::reports::{
-            tilt_from_accel, to_canonical_accel, ACCEL_LSB_PER_G,
-        };
+        use flexinput_joycon2::reports::{tilt_from_accel, to_canonical_accel, ACCEL_LSB_PER_G};
         let g = ACCEL_LSB_PER_G as i32;
         let h = (g as f32 / 2f32.sqrt()) as i32;
-        for raw in [[0, 0, g], [0, g, 0], [g, 0, 0], [0, h, h], [h, 0, h], [-h, h, 0]] {
+        for raw in [
+            [0, 0, g],
+            [0, g, 0],
+            [g, 0, 0],
+            [0, h, h],
+            [h, 0, h],
+            [-h, h, 0],
+        ] {
             let c = to_canonical_accel(raw);
             let (roll, pitch) = tilt_from_accel(c);
             // Yaw rotates ABOUT gravity, so it cannot affect this — varied
@@ -898,10 +999,7 @@ mod tests {
                 let q = canonical_orientation([roll, pitch, yaw]);
                 let a = glam::Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32).normalize();
                 let up = (q * a).normalize();
-                assert!(
-                    up.z > 0.999,
-                    "raw {raw:?} yaw {yaw} left gravity at {up:?}"
-                );
+                assert!(up.z > 0.999, "raw {raw:?} yaw {yaw} left gravity at {up:?}");
             }
         }
     }
@@ -919,10 +1017,16 @@ mod tests {
         let g = ACCEL_LSB_PER_G as i32;
         // Canonical accel: nose up puts gravity on +x.
         let (_, pitch) = tilt_from_accel([g, 0, 0]);
-        assert!(pitch > 1.0, "nose-up pitch should be strongly positive, got {pitch}");
+        assert!(
+            pitch > 1.0,
+            "nose-up pitch should be strongly positive, got {pitch}"
+        );
         // Right grip down puts gravity on +y.
         let (roll, _) = tilt_from_accel([0, g, 0]);
-        assert!(roll > 1.0, "right-grip-down roll should be positive, got {roll}");
+        assert!(
+            roll > 1.0,
+            "right-grip-down roll should be positive, got {roll}"
+        );
     }
 
     /// One g of gravity must read as 1/8 of full scale, since the graph's
@@ -953,12 +1057,21 @@ mod tests {
         };
         // Grip flat, face up: gravity on canonical +z and nothing else.
         let flat = axis_of([0, 0, lsb]);
-        assert!(flat[2] > 0.12 && flat[0].abs() < 1e-3 && flat[1].abs() < 1e-3, "flat {flat:?}");
+        assert!(
+            flat[2] > 0.12 && flat[0].abs() < 1e-3 && flat[1].abs() < 1e-3,
+            "flat {flat:?}"
+        );
         // Raw 1 is forward; raw 0 is side, INVERTED. Both were passed straight
         // through before, which put this pad's accel in a different order and
         // sign from the DualSense and Switch Pro on the same motion.
-        assert!(axis_of([0, lsb, 0])[0] > 0.12, "raw axis 1 must be canonical +x");
-        assert!(axis_of([lsb, 0, 0])[1] < -0.12, "raw axis 0 must be canonical -y");
+        assert!(
+            axis_of([0, lsb, 0])[0] > 0.12,
+            "raw axis 1 must be canonical +x"
+        );
+        assert!(
+            axis_of([lsb, 0, 0])[1] < -0.12,
+            "raw axis 0 must be canonical -y"
+        );
     }
 
     #[test]

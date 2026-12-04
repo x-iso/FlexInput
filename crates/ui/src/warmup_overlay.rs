@@ -12,7 +12,9 @@
 //!   then back in hand, once a minute. Each put-down's resting gyro is a
 //!   [`WarmupSample`]. When the last three put-downs converge
 //!   ([`warmup_core::converged`]) the pad is warm: the capture is saved to
-//!   the app-data store, keyed by the pad's model, and the prompt ends.
+//!   the app-data store — under the model's slug, or `slug#2` … when the
+//!   user asked for a separate profile (see the Calibration window's profile
+//!   dropdown) — and pinned to the pad that learned it, and the prompt ends.
 //!   Between put-downs the pad's movement is integrated, so the capture
 //!   carries how much of its time was active use.
 //! * [`request_match`] runs at connect, for a pad whose model has a capture:
@@ -282,16 +284,48 @@ fn pad_moving(live: &LiveSignals, dev: &str, neutral: [f32; 3], floor: f32) -> b
 
 /// The captures file, read once and kept in memory: the Calibration window
 /// asks what a pad's model has learned every frame, and the app-data file
-/// changes only when a capture is saved or cleared — both through here.
-fn store_cache() -> &'static std::sync::RwLock<warmup_core::WarmupStore> {
-    static CACHE: std::sync::OnceLock<std::sync::RwLock<warmup_core::WarmupStore>> =
+/// changes only when a capture is saved, renamed, picked, cleared — all
+/// through here.
+fn store_cache() -> &'static std::sync::RwLock<warmup_core::WarmupData> {
+    static CACHE: std::sync::OnceLock<std::sync::RwLock<warmup_core::WarmupData>> =
         std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::RwLock::new(warmup_core::store_load()))
 }
 
-/// What `device_type` has learned, from the cache.
-pub(crate) fn capture_for(device_type: &str) -> Option<WarmupCapture> {
-    store_cache().read().ok()?.get(device_type).cloned()
+/// The capture `dev` runs on and the key it came under: the profile picked
+/// for its id (the Calibration window's dropdown), else its model's.
+pub(crate) fn effective_capture(dev: &str, device_type: &str) -> Option<(String, WarmupCapture)> {
+    let g = store_cache().read().ok()?;
+    if let Some(key) = g.picks.get(dev) {
+        if let Some(c) = g.captures.get(key) {
+            return Some((key.clone(), c.clone()));
+        }
+    }
+    g.captures
+        .get(device_type)
+        .map(|c| (device_type.to_string(), c.clone()))
+}
+
+/// Every saved profile by key, for the dropdown.
+pub(crate) fn capture_list() -> Vec<(String, WarmupCapture)> {
+    store_cache()
+        .read()
+        .map(|g| {
+            g.captures
+                .iter()
+                .map(|(k, c)| (k.clone(), c.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A display name for a capture: its label, falling back to its model.
+pub(crate) fn capture_label(c: &WarmupCapture) -> String {
+    if c.name.is_empty() {
+        c.device_type.clone()
+    } else {
+        c.name.clone()
+    }
 }
 
 /// Re-read the file, after a write from outside this module.
@@ -301,11 +335,36 @@ pub(crate) fn refresh_store() {
     }
 }
 
-/// Delete a model's capture, for the Calibration window's "clear".
-pub(crate) fn remove_capture(device_type: &str) -> Result<(), String> {
-    warmup_core::remove_capture(device_type)?;
+/// Tell `dev` to run on the capture under `key`. The dropdown writes this.
+pub(crate) fn set_pick(dev: &str, key: &str) -> Result<(), String> {
+    warmup_core::set_pick(dev, key)?;
     refresh_store();
     Ok(())
+}
+
+/// Relabel a capture (the dropdown's editable names).
+pub(crate) fn rename_capture(key: &str, name: &str) -> Result<(), String> {
+    warmup_core::rename_capture(key, name)?;
+    refresh_store();
+    Ok(())
+}
+
+/// Delete a capture, for the Calibration window's "clear". Picks pointing
+/// at it go with it (core prunes them).
+pub(crate) fn remove_capture(key: &str) -> Result<(), String> {
+    warmup_core::remove_capture(key)?;
+    refresh_store();
+    Ok(())
+}
+
+/// The key a fresh capture of this model would take: the slug, or `slug#2`
+/// when the slug is taken — the new-profile path for a pad whose connection
+/// reads differently than the capture it inherited.
+pub(crate) fn next_key(device_type: &str) -> String {
+    store_cache()
+        .read()
+        .map(|g| warmup_core::next_capture_key(&g.captures, device_type))
+        .unwrap_or_else(|_| device_type.to_string())
 }
 
 // ── Sessions ───────────────────────────────────────────────────────────────
@@ -335,6 +394,9 @@ enum LearnEnd {
 struct Learn {
     dev: String,
     device_type: String,
+    /// The store key this capture will be saved under: the model slug for
+    /// the model's first capture, `slug#2` … for deliberate extras.
+    key: String,
     name: String,
     phase: Phase,
     /// When the current phase began.
@@ -358,10 +420,11 @@ struct Learn {
 }
 
 impl Learn {
-    fn new(dev: String, device_type: String, name: String, now: f64) -> Self {
+    fn new(dev: String, device_type: String, key: String, name: String, now: f64) -> Self {
         Self {
             dev: dev.clone(),
             device_type,
+            key,
             name,
             phase: Phase::ColdSoak,
             phase_at: now,
@@ -380,14 +443,14 @@ impl Learn {
         }
     }
 
-    /// Record a put-down's measurement as a sample.
-    fn sample(&mut self, now: f64, c: cal::GyroCal) {
-        self.samples.push(WarmupSample::new(
-            now - self.started,
-            c.offset,
-            c.floor,
-            self.active_secs,
-        ));
+    /// Record a put-down's measurement as a sample, with the pad's IMU
+    /// temperature if it's reporting one. `show` writes it to the app-data
+    /// store, so the session itself has no side effects to test around.
+    fn sample(&mut self, now: f64, c: cal::GyroCal, temp: Option<f32>) {
+        self.samples.push(WarmupSample {
+            temp,
+            ..WarmupSample::new(now - self.started, c.offset, c.floor, self.active_secs)
+        });
         self.last_neutral = c.offset;
         self.floor = c.floor.max(warmup_core::CONVERGE_MIN);
     }
@@ -398,12 +461,14 @@ impl Learn {
 
     /// The converged capture is built and the session ends; [`show`] writes
     /// it to the app-data store, so the flow itself has no side effects to
-    /// test around.
+    /// test around. It carries the pad's name as its label.
     fn save(&mut self, now: f64) {
         match WarmupCapture::from_samples(
+            &self.key,
             &self.device_type,
             warmup_core::now_epoch_secs(),
             self.samples.clone(),
+            self.name.clone(),
         ) {
             Some(capture) => {
                 self.result = Some(capture);
@@ -418,7 +483,13 @@ impl Default for Learn {
     /// The placeholder `remove_temp` needs; a real session comes from
     /// [`request_learn`].
     fn default() -> Self {
-        Self::new(String::new(), String::new(), String::new(), 0.0)
+        Self::new(
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            0.0,
+        )
     }
 }
 
@@ -435,8 +506,10 @@ impl Default for Match {
             name: String::new(),
             capture: WarmupCapture::from_samples(
                 "",
+                "",
                 0,
                 vec![WarmupSample::new(0.0, [0.0; 3], 0.0, 0.0)],
+                "",
             )
             .unwrap(),
             down: Down::new(String::new()),
@@ -475,6 +548,13 @@ fn step_learn(
     let batch = pull(&mut s.down, live, now);
     s.down.step(now, &batch);
     let moving = pad_moving(live, &s.dev, s.last_neutral, s.floor);
+    // The pad's IMU temperature, if it publishes one (°C): recorded on every
+    // sample so the runtime model can read its state off the sensor
+    // (see `eval::warmup`).
+    let temp = match live.get(&(s.dev.clone(), "temperature".to_string())) {
+        Some(Signal::Float(t)) => Some(*t),
+        _ => None,
+    };
 
     if s.down.lost(now) {
         s.finish(now, LearnEnd::Lost);
@@ -498,7 +578,7 @@ fn step_learn(
                 // minute and the capture's endpoints sit on that baseline.
                 match s.down.result(now, DOWN_S) {
                     Some(c) => {
-                        s.sample(now, c);
+                        s.sample(now, c, temp);
                         cal::apply_gyro(ctx, tabs, active_tab, &s.dev, c);
                         s.phase = Phase::PickUp;
                         s.phase_at = now;
@@ -533,7 +613,7 @@ fn step_learn(
                 s.phase_at = now;
             }
             if let Some(c) = s.down.result(now, DOWN_S) {
-                s.sample(now, c);
+                s.sample(now, c, temp);
                 if s.samples.len() >= MIN_SAMPLES && warmup_core::converged(&s.samples) {
                     s.save(now);
                 } else {
@@ -620,13 +700,17 @@ fn pad_name(tabs: &[PatchTab], active_tab: usize, dev: &str) -> String {
 }
 
 /// Start a warm-up capture for `dev`, intended for a pad that has been
-/// resting cold. `name` is the pad's, as its node shows it. [`cancel_learn`]
+/// resting cold. `name` is the pad's, as its node shows it, and becomes the
+/// capture's label; `key` is the store key to save under — the model slug
+/// for the model's primary capture, `slug#2` … for a deliberate extra
+/// (a wired connection that reads differently, a twin pad). [`cancel_learn`]
 /// stops a running one; starting a second replaces the first.
 pub(crate) fn request_learn(
     ctx: &egui::Context,
     live: &LiveSignals,
     dev: &str,
     device_type: &str,
+    key: String,
     name: String,
 ) {
     if !live.contains_key(&(dev.to_string(), "gyro_x".to_string())) {
@@ -636,7 +720,7 @@ pub(crate) fn request_learn(
     // owns a pad's capture at a time.
     cancel_match(ctx);
     let now = ctx.input(|i| i.time);
-    let s = Learn::new(dev.to_string(), device_type.to_string(), name, now);
+    let s = Learn::new(dev.to_string(), device_type.to_string(), key, name, now);
     ctx.data_mut(|d| d.insert_temp(learn_id(), s));
     ctx.request_repaint();
 }
@@ -706,7 +790,7 @@ pub(crate) fn request_match(
     }) {
         return; // one pad is already measuring
     }
-    let Some(capture) = capture_for(device_type) else {
+    let Some((_key, capture)) = effective_capture(dev, device_type) else {
         return;
     };
     let now = ctx.input(|i| i.time);
@@ -792,10 +876,12 @@ pub(crate) fn show(
             s.armed = false;
         }
         // The capture's file write happens here, once, when the converged
-        // session ends — the session itself is pure.
+        // session ends — the session itself is pure. The pad that learned
+        // the capture is pinned to it: of two identical models, the ten
+        // minutes were spent on this one.
         if s.end.is_some() && s.result.is_some() && !s.saved {
             if let Some(c) = s.result.clone() {
-                let _ = warmup_core::insert_capture(c.clone());
+                let _ = warmup_core::learn_capture(&s.dev, c.clone());
                 refresh_store();
                 // The pad that just finished its capture is warm: start its
                 // live model at 100 % right away, so learning a capture
@@ -1240,7 +1326,8 @@ mod tests {
             dev: dev.to_string(),
             device_type: "testpad".into(),
             name: "Pad".into(),
-            capture: WarmupCapture::from_samples("testpad", 0, samples).unwrap(),
+            capture: WarmupCapture::from_samples("testpad", "testpad", 0, samples, "Testpad")
+                .unwrap(),
             down: Down::new(dev.to_string()),
             started: 0.0,
             end: None,
@@ -1256,7 +1343,13 @@ mod tests {
         let dev = "gilrs:soak:0";
         let cold = [0.001, 0.0, -0.001];
         let live = live_at(dev, cold);
-        let mut s = Learn::new(dev.into(), "testpad".into(), "Pad".into(), 0.0);
+        let mut s = Learn::new(
+            dev.into(),
+            "testpad".into(),
+            "testpad".into(),
+            "Pad".into(),
+            0.0,
+        );
         let t = run_learn(&ctx, &mut s, &st, &live, &live, false, 0.0, 125.0);
         assert_eq!(s.phase, Phase::PickUp, "the soak completes");
         assert_eq!(s.samples.len(), 1);
@@ -1283,7 +1376,13 @@ mod tests {
         let cold = [0.001, 0.0, 0.0];
         let warm = [0.004, 0.0, 0.0];
         let cold_live = live_at(dev, cold);
-        let mut s = Learn::new(dev.into(), "testpad".into(), "Pad".into(), 0.0);
+        let mut s = Learn::new(
+            dev.into(),
+            "testpad".into(),
+            "testpad".into(),
+            "Pad".into(),
+            0.0,
+        );
         let mut t = run_learn(&ctx, &mut s, &st, &cold_live, &cold_live, false, 0.0, 125.0);
         // Four put-downs, each after a minute in hand. The warm rest sits
         // 6 °/s from the cold one: past the movement gate, so the old
@@ -1301,6 +1400,9 @@ mod tests {
         assert_eq!(s.samples.len(), 5);
         assert_eq!(s.end.map(|(_, e)| e), Some(LearnEnd::Saved));
         let cap = s.result.clone().unwrap();
+        assert_eq!(cap.name, "Pad", "the capture carries the pad's name");
+        assert_eq!(cap.device_type, "testpad", "keyed by the model");
+        assert_eq!(cap.key, "testpad", "the primary capture wears the slug");
         assert!(
             (cap.cold.gyro[0] - 0.001).abs() < 1e-5,
             "cold: {:?}",
@@ -1327,7 +1429,13 @@ mod tests {
         let cold = [0.001, 0.0, 0.0];
         let a = live_at(dev, cold);
         let b = live_at(dev, [0.06, 0.0, 0.0]);
-        let mut s = Learn::new(dev.into(), "testpad".into(), "Pad".into(), 0.0);
+        let mut s = Learn::new(
+            dev.into(),
+            "testpad".into(),
+            "testpad".into(),
+            "Pad".into(),
+            0.0,
+        );
         let t = run_learn(&ctx, &mut s, &st, &a, &b, false, 0.0, 60.0);
         assert!(
             s.down.held(t) > 55.0,
@@ -1345,7 +1453,13 @@ mod tests {
         let ctx = egui::Context::default();
         let st = settings();
         let dev = "gilrs:drift:0";
-        let mut s = Learn::new(dev.into(), "testpad".into(), "Pad".into(), 0.0);
+        let mut s = Learn::new(
+            dev.into(),
+            "testpad".into(),
+            "testpad".into(),
+            "Pad".into(),
+            0.0,
+        );
         let a = live_at(dev, [0.001, 0.0, 0.0]);
         let mut t = run_learn(&ctx, &mut s, &st, &a, &a, false, 0.0, 125.0);
         // The pad's rest walks in a 2 °/s cycle: every three put-downs
