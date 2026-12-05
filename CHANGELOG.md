@@ -95,6 +95,15 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Fixed
 
+- **Deleting a warm-up profile left its offsets stuck on the pad.** The live
+  compensation REPLACES the pad's static `gyro_offset`, and the model runs
+  in the engine keyed by device — deleting the capture removed it from app
+  data while the engine went on applying the missing profile: the pad stayed
+  biased, a plain `start` calibration had no effect against the override,
+  and nothing in the Calibration window said why. Deletion now drops every
+  live model that resolves to that capture (by pick or by model default),
+  and picking a different profile moves a live pad's model to it at its
+  current warm state — the switch lands now, not at the next connect.
 - **JSM: a diagonal works whichever way round the two buttons are pressed, and its partner
   no longer has to be bound.** A button that sits in two diagonals — a Joy-Con's SR beside
   each stick click, one D-pad direction in JoyShockMapper's own dpad wheel (`UP*RIGHT`,

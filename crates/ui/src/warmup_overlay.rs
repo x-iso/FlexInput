@@ -339,7 +339,24 @@ pub(crate) fn refresh_store() {
 pub(crate) fn set_pick(dev: &str, key: &str) -> Result<(), String> {
     warmup_core::set_pick(dev, key)?;
     refresh_store();
+    repin_live_model(dev, key);
     Ok(())
+}
+
+/// A pad that already carries a live model switches it to the newly picked
+/// capture, at the state the pad stands at now: choosing a profile in the
+/// dropdown reshapes the pad's output this second, not at the next connect.
+fn repin_live_model(dev: &str, key: &str) {
+    let Some(state) = flexinput_engine::eval::warmup_state(dev) else {
+        return; // never seeded (no connect-time match): the next connect picks up the new profile
+    };
+    let cap = store_cache()
+        .read()
+        .ok()
+        .and_then(|g| g.captures.get(key).cloned());
+    if let Some(cap) = cap {
+        flexinput_engine::eval::register_warmup(dev, cap, state);
+    }
 }
 
 /// Relabel a capture (the dropdown's editable names).
@@ -349,12 +366,33 @@ pub(crate) fn rename_capture(key: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Delete a capture, for the Calibration window's "clear". Picks pointing
-/// at it go with it (core prunes them).
+/// Delete a capture, for the Calibration window's bin. Picks pointing at it
+/// go with it (core prunes them) — and so does every pad whose live model
+/// runs on it. The engine's override REPLACES the pad's static gyro offset,
+/// so a model left registered after its capture is deleted keeps biasing the
+/// pad's output by the offsets of a profile that no longer exists, out of
+/// reach of the Calibration window and of the pad's own calibration.
 pub(crate) fn remove_capture(key: &str) -> Result<(), String> {
+    drop_live_models_of(key);
     warmup_core::remove_capture(key)?;
     refresh_store();
     Ok(())
+}
+
+/// Unregister every live model that resolves to the capture under `key` —
+/// reached through a pick, or through its model's default entry. Reads the
+/// store as it stands BEFORE the delete, while the capture is still there
+/// to resolve against.
+fn drop_live_models_of(key: &str) {
+    for dev in flexinput_engine::eval::warmup_registered() {
+        let dev_type = crate::panels::calibration::device_type_for(
+            &dev,
+            crate::model::is_steam_controller(&dev),
+        );
+        if effective_capture(&dev, &dev_type).is_some_and(|(k, _)| k == key) {
+            flexinput_engine::eval::unregister_warmup(&dev);
+        }
+    }
 }
 
 /// The key a fresh capture of this model would take: the slug, or `slug#2`
@@ -1520,5 +1558,93 @@ mod tests {
         run_match(&mut m, &st, &a, &b, true, 0.0, 70.0);
         assert_eq!(m.end.map(|(_, e)| e), Some(MatchEnd::TimedOut));
         assert_eq!(flexinput_engine::eval::warmup_state(dev), None);
+    }
+
+    /// A seeded capture, and its key doubles as the device type so a pick
+    /// resolves it through the store cache alone.
+    fn seeded(key: &str) -> WarmupCapture {
+        WarmupCapture::from_samples(
+            key,
+            key,
+            0,
+            vec![
+                WarmupSample::new(0.0, [0.0; 3], 0.01, 0.0),
+                WarmupSample::new(300.0, [0.0, 0.5, 0.5], 0.01, 280.0),
+            ],
+            "Seed",
+        )
+        .expect("two samples make a capture")
+    }
+
+    /// Deleting a capture must drop the live model that ran on it. The
+    /// engine's override replaces the pad's static gyro offset, so a model
+    /// left registered after its profile is deleted keeps biasing the pad's
+    /// output by offsets from a capture that no longer exists — and is out
+    /// of reach of both the Calibration window and the pad's own calibration.
+    #[test]
+    fn a_deleted_capture_drops_the_live_model() {
+        let dev = "gilrs:drop_test:0";
+        let keep = "gilrs:keep_test:0";
+        let key = "drop_test_model";
+        let other = "keep_test_model";
+        {
+            let mut g = store_cache().write().unwrap();
+            g.captures.insert(key.into(), seeded(key));
+            g.captures.insert(other.into(), seeded(other));
+            g.picks.insert(dev.into(), key.into());
+            g.picks.insert(keep.into(), other.into());
+        }
+        flexinput_engine::eval::register_warmup(dev, seeded(key), 1.0);
+        flexinput_engine::eval::register_warmup(keep, seeded(other), 1.0);
+
+        drop_live_models_of(key);
+
+        assert_eq!(
+            flexinput_engine::eval::warmup_state(dev),
+            None,
+            "model dropped"
+        );
+        assert!(
+            flexinput_engine::eval::warmup_state(keep).is_some(),
+            "the other pad lives"
+        );
+
+        // Leave the global cache as it was for the tests running beside this.
+        flexinput_engine::eval::unregister_warmup(keep);
+        let mut g = store_cache().write().unwrap();
+        g.captures.remove(key);
+        g.captures.remove(other);
+        g.picks.remove(dev);
+        g.picks.remove(keep);
+    }
+
+    /// Picking a different profile for a live pad moves the engine's model
+    /// to the new capture at the pad's current state: the dropdown acts on
+    /// the pad's output immediately, not at the next connect.
+    #[test]
+    fn a_new_pick_moves_the_live_model_to_it() {
+        let dev = "gilrs:repin_test:0";
+        let (a, b) = ("repin_a", "repin_b");
+        {
+            let mut g = store_cache().write().unwrap();
+            g.captures.insert(a.into(), seeded(a));
+            g.captures.insert(b.into(), seeded(b));
+        }
+        flexinput_engine::eval::register_warmup(dev, seeded(a), 0.5);
+
+        repin_live_model(dev, b);
+
+        let cap = flexinput_engine::eval::warmup_capture(dev).expect("pad still live");
+        assert_eq!(cap.key, b, "the new capture drives the pad");
+        assert_eq!(
+            flexinput_engine::eval::warmup_state(dev),
+            Some(0.5),
+            "at its state"
+        );
+
+        flexinput_engine::eval::unregister_warmup(dev);
+        let mut g = store_cache().write().unwrap();
+        g.captures.remove(a);
+        g.captures.remove(b);
     }
 }

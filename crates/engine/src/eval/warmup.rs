@@ -138,6 +138,18 @@ pub fn unregister_warmup(dev: &str) {
     reg.remove(dev);
 }
 
+/// The ids of every device with a live warm-up model. A deleted profile
+/// needs them: the captures live in app data, the models live here, and a
+/// model whose capture was deleted goes on biasing the pad's gyro — the
+/// override REPLACES the pad's static offset — with a profile that no
+/// longer exists. Deletion must reach through to here.
+pub fn warmup_registered() -> Vec<String> {
+    registry()
+        .lock()
+        .map(|r| r.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// Drop every pad's model.
 pub fn clear_warmup() {
     let Ok(mut reg) = registry().lock() else {
