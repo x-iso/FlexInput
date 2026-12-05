@@ -3,7 +3,7 @@
 use super::bind::*;
 use super::names::*;
 use super::parse::*;
-use flexinput_core::{PinSigs, BusMap};
+use flexinput_core::{BusMap, PinSigs};
 
 fn one(line: &str) -> LineInfo {
     let c = compile(line);
@@ -196,11 +196,25 @@ fn calibrate_on_a_tap_becomes_a_toggle() {
 #[test]
 fn every_half_typed_line_compiles_instead_of_crashing() {
     const LINES: &[&str] = &[
-        "S = !C\\", "ZL = ^RMOUSE\\ RMOUSE_", "L,W = 3", "UP*RIGHT = 2", "N,N = X",
-        "HOME = \"GyroConfigs/driving.txt\"", "GYRO_SENS = 1 2", "S = -LSHIFT/",
-        "LEFT_STICK_MODE = SCROLL_WHEEL", "ZR = LMOUSE LMOUSE", "S = SPACE+",
-        "GYRO_OFF = R3", "TRIGGER_THRESHOLD = -1", "T5 = A", "MIN_GYRO_SENS = 2 3",
-        "RIGHT_STICK_MODE = FLICK", "L+R = Q", "-,S = SPACE+", "# a comment",
+        "S = !C\\",
+        "ZL = ^RMOUSE\\ RMOUSE_",
+        "L,W = 3",
+        "UP*RIGHT = 2",
+        "N,N = X",
+        "HOME = \"GyroConfigs/driving.txt\"",
+        "GYRO_SENS = 1 2",
+        "S = -LSHIFT/",
+        "LEFT_STICK_MODE = SCROLL_WHEEL",
+        "ZR = LMOUSE LMOUSE",
+        "S = SPACE+",
+        "GYRO_OFF = R3",
+        "TRIGGER_THRESHOLD = -1",
+        "T5 = A",
+        "MIN_GYRO_SENS = 2 3",
+        "RIGHT_STICK_MODE = FLICK",
+        "L+R = Q",
+        "-,S = SPACE+",
+        "# a comment",
     ];
     for line in LINES {
         for n in 0..=line.chars().count() {
@@ -211,16 +225,20 @@ fn every_half_typed_line_compiles_instead_of_crashing() {
         }
     }
     // The fragments that did the damage, and their neighbours.
-    for odd in ["!", "^", "-", "+", "\"", "'", ",", "*", "=", "S =", "S = ", "S = !",
-                "S = ^", "S = -", "S = \"", "S = '", "S = _", "S = \\", "S = /",
-                "L,", "L+", "L*", "S = A ", "S = A B ", "1 = 2"] {
+    for odd in [
+        "!", "^", "-", "+", "\"", "'", ",", "*", "=", "S =", "S = ", "S = !", "S = ^", "S = -",
+        "S = \"", "S = '", "S = _", "S = \\", "S = /", "L,", "L+", "L*", "S = A ", "S = A B ",
+        "1 = 2",
+    ] {
         let _ = compile(odd);
     }
 
     // And the one that crashed says what it wants.
     let info = one("S = !");
-    assert!(matches!(info.status, LineStatus::Error(ref e) if e.contains("needs a key")),
-        "{info:?}");
+    assert!(
+        matches!(info.status, LineStatus::Error(ref e) if e.contains("needs a key")),
+        "{info:?}"
+    );
 }
 
 // The editor takes any text: a comment in Japanese, a tab or `@` name with an
@@ -235,16 +253,34 @@ fn non_ascii_anywhere_survives_every_edit() {
     use super::cursor::{self, Cursor};
     use super::knobs;
     const LINES: &[&str] = &[
-        "S = SPACE # コメント", "ZL,GYRO_SENS = 3", "GYRO_SENS = 1 2", "W = @Reload R",
-        "N = @\"Weapon wheel — Show\"", "HOME = \"運転.txt\"", "ZL = ^RMOUSE\\ RMOUSE_",
-        "RIGHT_STICK_MODE = FLICK", "TRIGGER_THRESHOLD = 0.5", "LIGHT_BAR = 255 0 0",
-        "L+R = Q", "# naïve — em dash",
+        "S = SPACE # コメント",
+        "ZL,GYRO_SENS = 3",
+        "GYRO_SENS = 1 2",
+        "W = @Reload R",
+        "N = @\"Weapon wheel — Show\"",
+        "HOME = \"運転.txt\"",
+        "ZL = ^RMOUSE\\ RMOUSE_",
+        "RIGHT_STICK_MODE = FLICK",
+        "TRIGGER_THRESHOLD = 0.5",
+        "LIGHT_BAR = 255 0 0",
+        "L+R = Q",
+        "# naïve — em dash",
     ];
     // Two, three and four bytes; a pair; full-width look-alikes of the grammar's
     // own `=` and `#`; spaces that aren't ASCII; a combining mark; and two whose
     // case mapping changes their length.
     const ODD: &[&str] = &[
-        "é", "日", "😀", "❤\u{FE0F}", "＝", "＃", "\u{3000}", "\u{00A0}", "e\u{0301}", "ß", "İ",
+        "é",
+        "日",
+        "😀",
+        "❤\u{FE0F}",
+        "＝",
+        "＃",
+        "\u{3000}",
+        "\u{00A0}",
+        "e\u{0301}",
+        "ß",
+        "İ",
     ];
     let tabs = vec![
         ("運転".to_string(), "S = SPACE # ジャンプ".to_string()),
@@ -257,11 +293,23 @@ fn non_ascii_anywhere_survives_every_edit() {
         let cuts = line.char_indices().map(|(b, _)| b).chain([line.len()]);
         for at in cuts {
             for odd in ODD {
-                texts.push(format!("{}{odd}{}\nGYRO_SENS = 2", &line[..at], &line[at..]));
+                texts.push(format!(
+                    "{}{odd}{}\nGYRO_SENS = 2",
+                    &line[..at],
+                    &line[at..]
+                ));
             }
         }
     }
-    texts.extend(["W = @リロード", "W = @\"リロード\"", "HOME = 運転", "HOME = \"Ünïcode\""].map(String::from));
+    texts.extend(
+        [
+            "W = @リロード",
+            "W = @\"リロード\"",
+            "HOME = 運転",
+            "HOME = \"Ünïcode\"",
+        ]
+        .map(String::from),
+    );
 
     for text in &texts {
         let text = text.as_str();
@@ -317,7 +365,12 @@ fn non_ascii_anywhere_survives_every_edit() {
     // in any script.
     for line in ["W = @リロード", "W = @\"リロード\"", "HOME = \"運転.txt\""] {
         let c = compile_full(line, &tabs, &ports);
-        assert_eq!(c.lines[0].status, LineStatus::Ok, "{line}: {:?}", c.lines[0]);
+        assert_eq!(
+            c.lines[0].status,
+            LineStatus::Ok,
+            "{line}: {:?}",
+            c.lines[0]
+        );
     }
     // An IME's full-width `＝` is not JSM's `=`: the line is an error, rather
     // than binding something by accident.
@@ -333,26 +386,131 @@ fn non_ascii_anywhere_survives_every_edit() {
 // a silent Ok that does nothing.
 const JSM_OUTPUT_NAMES: &[&str] = &[
     // Named keys.
-    "ADD", "ALT", "BACKSPACE", "BMOUSE", "CAPS_LOCK", "CONTEXT", "CONTROL", "DECIMAL",
-    "DELETE", "DIVIDE", "DOWN", "END", "ENTER", "ESC", "FMOUSE", "HOME", "INSERT",
-    "LALT", "LCONTROL", "LEFT", "LMOUSE", "LSHIFT", "LWINDOWS", "MMOUSE", "MULTIPLY",
-    "MUTE", "NEXT_TRACK", "NUM_LOCK", "PAGEDOWN", "PAGEUP", "PLAY_PAUSE", "PREV_TRACK",
-    "RALT", "RCONTROL", "RIGHT", "RMOUSE", "RSHIFT", "RWINDOWS", "SCREENSHOT",
-    "SCROLLDOWN", "SCROLLUP", "SCROLL_LOCK", "SHIFT", "SPACE", "STOP_TRACK",
-    "SUBSTRACT", "SUBTRACT", "TAB", "UP", "VOLUME_DOWN", "VOLUME_UP",
+    "ADD",
+    "ALT",
+    "BACKSPACE",
+    "BMOUSE",
+    "CAPS_LOCK",
+    "CONTEXT",
+    "CONTROL",
+    "DECIMAL",
+    "DELETE",
+    "DIVIDE",
+    "DOWN",
+    "END",
+    "ENTER",
+    "ESC",
+    "FMOUSE",
+    "HOME",
+    "INSERT",
+    "LALT",
+    "LCONTROL",
+    "LEFT",
+    "LMOUSE",
+    "LSHIFT",
+    "LWINDOWS",
+    "MMOUSE",
+    "MULTIPLY",
+    "MUTE",
+    "NEXT_TRACK",
+    "NUM_LOCK",
+    "PAGEDOWN",
+    "PAGEUP",
+    "PLAY_PAUSE",
+    "PREV_TRACK",
+    "RALT",
+    "RCONTROL",
+    "RIGHT",
+    "RMOUSE",
+    "RSHIFT",
+    "RWINDOWS",
+    "SCREENSHOT",
+    "SCROLLDOWN",
+    "SCROLLUP",
+    "SCROLL_LOCK",
+    "SHIFT",
+    "SPACE",
+    "STOP_TRACK",
+    "SUBSTRACT",
+    "SUBTRACT",
+    "TAB",
+    "UP",
+    "VOLUME_DOWN",
+    "VOLUME_UP",
     // The pattern-matched ones: characters, function keys, numpad digits, rumble.
-    "A", "Z", "0", "9", "+", "-", ",", ".", ";", "/", "`", "[", "]", "'", "\\",
-    "F1", "F9", "F10", "F20", "N0", "N9", "R8080", "RFFFF",
+    "A",
+    "Z",
+    "0",
+    "9",
+    "+",
+    "-",
+    ",",
+    ".",
+    ";",
+    "/",
+    "`",
+    "[",
+    "]",
+    "'",
+    "\\",
+    "F1",
+    "F9",
+    "F10",
+    "F20",
+    "N0",
+    "N9",
+    "R8080",
+    "RFFFF",
     // Actions.
-    "NONE", "DEFAULT", "CALIBRATE", "GYRO_ON", "GYRO_OFF", "GYRO_INVERT", "GYRO_INV_X",
-    "GYRO_INV_Y", "GYRO_TRACKBALL", "GYRO_TRACK_X", "GYRO_TRACK_Y",
-    "SMALL_RUMBLE", "BIG_RUMBLE",
+    "NONE",
+    "DEFAULT",
+    "CALIBRATE",
+    "GYRO_ON",
+    "GYRO_OFF",
+    "GYRO_INVERT",
+    "GYRO_INV_X",
+    "GYRO_INV_Y",
+    "GYRO_TRACKBALL",
+    "GYRO_TRACK_X",
+    "GYRO_TRACK_Y",
+    "SMALL_RUMBLE",
+    "BIG_RUMBLE",
     // Virtual pad.
-    "X_A", "X_B", "X_X", "X_Y", "X_LB", "X_RB", "X_LS", "X_RS", "X_BACK", "X_START",
-    "X_GUIDE", "X_UP", "X_DOWN", "X_LEFT", "X_RIGHT", "X_LT", "X_RT",
-    "PS_CROSS", "PS_CIRCLE", "PS_SQUARE", "PS_TRIANGLE", "PS_L1", "PS_R1", "PS_L3",
-    "PS_R3", "PS_SHARE", "PS_OPTIONS", "PS_HOME", "PS_PAD_CLICK", "PS_UP", "PS_DOWN",
-    "PS_LEFT", "PS_RIGHT", "PS_L2", "PS_R2",
+    "X_A",
+    "X_B",
+    "X_X",
+    "X_Y",
+    "X_LB",
+    "X_RB",
+    "X_LS",
+    "X_RS",
+    "X_BACK",
+    "X_START",
+    "X_GUIDE",
+    "X_UP",
+    "X_DOWN",
+    "X_LEFT",
+    "X_RIGHT",
+    "X_LT",
+    "X_RT",
+    "PS_CROSS",
+    "PS_CIRCLE",
+    "PS_SQUARE",
+    "PS_TRIANGLE",
+    "PS_L1",
+    "PS_R1",
+    "PS_L3",
+    "PS_R3",
+    "PS_SHARE",
+    "PS_OPTIONS",
+    "PS_HOME",
+    "PS_PAD_CLICK",
+    "PS_UP",
+    "PS_DOWN",
+    "PS_LEFT",
+    "PS_RIGHT",
+    "PS_L2",
+    "PS_R2",
 ];
 
 #[test]
@@ -385,13 +543,24 @@ fn every_name_jsm_accepts_gets_a_truthful_status() {
 #[test]
 fn a_button_this_pad_lacks_says_so_on_the_line() {
     let pins: std::collections::HashSet<String> = ["btn_south", "btn_lb", "left_stick"]
-        .iter().map(|s| s.to_string()).collect();
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let mut c = compile("S = SPACE\nMIC = M\nL = E\nLUP = W");
     note_inputs_this_pad_lacks(&mut c, &pins);
 
-    assert!(c.lines[0].notes.is_empty(), "a button the pad has needs no note");
-    assert!(c.lines[1].notes.iter().any(|n| n.contains("btn_mute") && n.contains("MIC")),
-        "the missing one names both the pin and the button: {:?}", c.lines[1].notes);
+    assert!(
+        c.lines[0].notes.is_empty(),
+        "a button the pad has needs no note"
+    );
+    assert!(
+        c.lines[1]
+            .notes
+            .iter()
+            .any(|n| n.contains("btn_mute") && n.contains("MIC")),
+        "the missing one names both the pin and the button: {:?}",
+        c.lines[1].notes
+    );
     assert!(c.lines[2].notes.is_empty(), "L is on this pad");
     assert!(c.lines[3].notes.is_empty(), "and so is the left stick");
     // The status is untouched: the config isn't wrong, this pad just can't do it.
@@ -400,14 +569,20 @@ fn a_button_this_pad_lacks_says_so_on_the_line() {
     // Nothing known about the pad yet: claim nothing.
     let mut c = compile("MIC = M");
     note_inputs_this_pad_lacks(&mut c, &Default::default());
-    assert!(c.lines[0].notes.is_empty(), "with no device, nothing is claimed");
+    assert!(
+        c.lines[0].notes.is_empty(),
+        "with no device, nothing is claimed"
+    );
 
     // Either trigger form will do — a pad with only the digital one still works.
     let digital_only: std::collections::HashSet<String> =
         ["btn_rt_dig"].iter().map(|s| s.to_string()).collect();
     let mut c = compile("ZR = LMOUSE");
     note_inputs_this_pad_lacks(&mut c, &digital_only);
-    assert!(c.lines[0].notes.is_empty(), "a digital-only trigger is still a trigger");
+    assert!(
+        c.lines[0].notes.is_empty(),
+        "a digital-only trigger is still a trigger"
+    );
 }
 
 // And a pad binding says out loud that it needs a pad wired up, because nothing
@@ -419,7 +594,8 @@ fn a_pad_binding_says_it_needs_a_pad() {
         assert_eq!(info.status, LineStatus::Ok, "{line}: {info:?}");
         assert!(
             info.notes.iter().any(|n| n.contains("virtual pad")),
-            "{line} should say it needs a pad: {:?}", info.notes
+            "{line} should say it needs a pad: {:?}",
+            info.notes
         );
     }
     // A keyboard binding has nothing to warn about.
@@ -455,27 +631,74 @@ fn combos_parse_into_their_own_triggers() {
     assert_eq!(
         t("L,W = 3"),
         Trigger::Chord {
-            chord: Btn::L,
+            chords: vec![Btn::L],
             btn: Btn::W
         }
     );
     assert_eq!(t("N,N = X"), Trigger::Double(Btn::N));
     assert_eq!(t("L+R = Q"), Trigger::Sim(Btn::L, Btn::R));
-    assert_eq!(t("UP*RIGHT = 2"), Trigger::Diag(Btn::Up, Btn::Right));
+    assert_eq!(t("UP*RIGHT = 2"), Trigger::Diag(vec![Btn::Up, Btn::Right]));
     // `-` and `+` are button names, so a chord can be built from them.
     assert_eq!(
         t("-,S = SPACE+"),
         Trigger::Chord {
-            chord: Btn::Minus,
+            chords: vec![Btn::Minus],
             btn: Btn::S
         }
     );
     assert_eq!(
         t("+,S = SPACE"),
         Trigger::Chord {
-            chord: Btn::Plus,
+            chords: vec![Btn::Plus],
             btn: Btn::S
         }
+    );
+    // FlexInput's own: more operators on a line than JSM's grammar fits.
+    assert_eq!(
+        t("L*ZL,E = 3"),
+        Trigger::Chord {
+            chords: vec![Btn::L, Btn::Zl],
+            btn: Btn::E
+        }
+    );
+    assert_eq!(
+        t("UP*RIGHT*DOWN = 2"),
+        Trigger::Diag(vec![Btn::Up, Btn::Right, Btn::Down])
+    );
+    // Order is nothing to a set: `A*B` and `B*A` are one trigger, so the second
+    // replaces the first, as a second `A,B = …` in JSM does.
+    let both = compile("UP*RIGHT = 2\nRIGHT*UP = 4");
+    assert_eq!(
+        both.bindings.len(),
+        1,
+        "one diagonal, the later line winning"
+    );
+    assert_eq!(
+        both.bindings[0].trigger,
+        Trigger::Diag(vec![Btn::Right, Btn::Up])
+    );
+    assert_eq!(
+        compile("UP*RIGHT = 2\nRIGHT*UP = 4").lines[0].notes,
+        vec![
+            "replaced by the binding on line 2 — a second one for the same trigger wins, as in JSM"
+                .to_string()
+        ]
+    );
+    // The same set of chords under a different target is two chords, and the
+    // same set under the same target is one.
+    let c = compile("L*ZL,E = 1\nZL*L,E = 2");
+    assert_eq!(c.bindings.len(), 1, "the chord set has no order");
+    let c = compile("L,ZL,E = 1\nZL,L,E = 2");
+    assert_eq!(
+        c.bindings.len(),
+        1,
+        "the same chords over E are one binding"
+    );
+    let c = compile("L,ZL,E = 1\nL,ZL,ZR = 2");
+    assert_eq!(
+        c.bindings.len(),
+        2,
+        "a different target is a different chord"
     );
 }
 
@@ -580,7 +803,10 @@ fn naming_a_config_with_no_tab_says_which_tabs_there_are() {
         ("driving".to_string(), String::new()),
         ("onfoot".to_string(), String::new()),
     ];
-    match compile_with("GyroConfigs/xbox.txt", &tabs).lines[0].status.clone() {
+    match compile_with("GyroConfigs/xbox.txt", &tabs).lines[0]
+        .status
+        .clone()
+    {
         LineStatus::Error(why) => {
             assert!(
                 why.contains("driving") && why.contains("onfoot"),
@@ -599,7 +825,10 @@ fn ports() -> Vec<(String, String)> {
     vec![
         ("Reload".to_string(), "macro:aa11bb22".to_string()),
         ("Reload sequence".to_string(), "macro:ccdd0011".to_string()),
-        ("Weapon wheel — Show".to_string(), "menu:m1_show".to_string()),
+        (
+            "Weapon wheel — Show".to_string(),
+            "menu:m1_show".to_string(),
+        ),
     ]
 }
 
@@ -695,7 +924,10 @@ fn every_port_name_round_trips_through_the_tag_it_is_written_as() {
         // rather than pretending, since it is the one case the tag can't express.
         if name.contains('"') {
             assert!(
-                matches!(c.lines[0].status, LineStatus::Error(_) | LineStatus::Waiting(_)),
+                matches!(
+                    c.lines[0].status,
+                    LineStatus::Error(_) | LineStatus::Waiting(_)
+                ),
                 "{name}: a quote inside a name has no spelling, so it must not silently bind"
             );
             continue;
@@ -712,16 +944,24 @@ fn every_port_name_round_trips_through_the_tag_it_is_written_as() {
 #[test]
 fn left_and_right_modifiers_reach_the_os_as_themselves() {
     for (name, want) in [
-        ("LSHIFT", "key_lshift"), ("RSHIFT", "key_rshift"),
-        ("LCONTROL", "key_lctrl"), ("RCONTROL", "key_rctrl"),
-        ("LALT", "key_lalt"), ("RALT", "key_ralt"),
-        ("LWINDOWS", "key_lwin"), ("RWINDOWS", "key_rwin"),
+        ("LSHIFT", "key_lshift"),
+        ("RSHIFT", "key_rshift"),
+        ("LCONTROL", "key_lctrl"),
+        ("RCONTROL", "key_rctrl"),
+        ("LALT", "key_lalt"),
+        ("RALT", "key_ralt"),
+        ("LWINDOWS", "key_lwin"),
+        ("RWINDOWS", "key_rwin"),
     ] {
         let c = compile(&format!("E = {name}"));
         assert_eq!(c.lines[0].status, LineStatus::Ok, "{name}");
         assert_eq!(c.bindings[0].steps[0].out, pin(want), "{name}");
         // And no note: the line used to carry one saying the side was lost.
-        assert!(c.lines[0].notes.is_empty(), "{name}: {:?}", c.lines[0].notes);
+        assert!(
+            c.lines[0].notes.is_empty(),
+            "{name}: {:?}",
+            c.lines[0].notes
+        );
     }
     // The unsided spelling stays unsided — it is what a keyboard sends when you
     // press the shift most people mean.
@@ -744,7 +984,6 @@ fn keys_we_cannot_send_are_reported() {
         c.lines[0].notes
     );
     assert!(c.bindings.is_empty());
-
 }
 
 // Media and volume keys reach the keyboard sink's media node, as their own
@@ -757,7 +996,12 @@ fn media_keys_are_sent() {
     assert_eq!(steps("E = STOP_TRACK")[0].out, pin("media_stop"));
     for k in flexinput_core::media::MEDIA_KEYS {
         let c = compile(&format!("E = {}", k.jsm));
-        assert!(!matches!(c.lines[0].status, LineStatus::Ignored(_)), "{}: {:?}", k.jsm, c.lines[0]);
+        assert!(
+            !matches!(c.lines[0].status, LineStatus::Ignored(_)),
+            "{}: {:?}",
+            k.jsm,
+            c.lines[0]
+        );
     }
 }
 
@@ -787,11 +1031,56 @@ fn every_button_jsm_has_can_be_read() {
     // Belt and braces: walk every name JSM accepts and check none of them comes
     // back as a source we cannot read.
     for name in [
-        "UP", "DOWN", "LEFT", "RIGHT", "L", "ZL", "ZLF", "R", "ZR", "ZRF", "N", "E", "S", "W",
-        "L3", "R3", "-", "+", "HOME", "CAPTURE", "MIC", "LSL", "LSR", "RSL", "RSR",
-        "LUP", "LDOWN", "LLEFT", "LRIGHT", "LRING", "RUP", "RDOWN", "RLEFT", "RRIGHT", "RRING",
-        "MUP", "MDOWN", "MLEFT", "MRIGHT", "MRING", "TUP", "TDOWN", "TLEFT", "TRIGHT", "TRING",
-        "LEAN_LEFT", "LEAN_RIGHT", "TOUCH", "T1", "T25",
+        "UP",
+        "DOWN",
+        "LEFT",
+        "RIGHT",
+        "L",
+        "ZL",
+        "ZLF",
+        "R",
+        "ZR",
+        "ZRF",
+        "N",
+        "E",
+        "S",
+        "W",
+        "L3",
+        "R3",
+        "-",
+        "+",
+        "HOME",
+        "CAPTURE",
+        "MIC",
+        "LSL",
+        "LSR",
+        "RSL",
+        "RSR",
+        "LUP",
+        "LDOWN",
+        "LLEFT",
+        "LRIGHT",
+        "LRING",
+        "RUP",
+        "RDOWN",
+        "RLEFT",
+        "RRIGHT",
+        "RRING",
+        "MUP",
+        "MDOWN",
+        "MLEFT",
+        "MRIGHT",
+        "MRING",
+        "TUP",
+        "TDOWN",
+        "TLEFT",
+        "TRIGHT",
+        "TRING",
+        "LEAN_LEFT",
+        "LEAN_RIGHT",
+        "TOUCH",
+        "T1",
+        "T25",
     ] {
         let line = format!("{name} = E");
         let info = one(&line);
@@ -922,24 +1211,44 @@ fn holds_and_taps_keep_time_in_a_long_session() {
             let timings = resolve(&cfg, rt.chords()).timings;
             let mut seen = std::collections::HashSet::new();
             for _ in 0..(secs / DT_8K) as usize {
-                let pins = rt.tick(&cfg, &timings, DT_8K, &|b| held && b == Btn::Minus, &|_| false).pins.clone();
+                let pins = rt
+                    .tick(&cfg, &timings, DT_8K, &|b| held && b == Btn::Minus, &|_| {
+                        false
+                    })
+                    .pins
+                    .clone();
                 seen.extend(pins);
             }
             seen
         };
         // Held past the 150 ms hold time: R goes down, and only then.
         let early = run(true, 0.120);
-        assert!(!early.contains("key_r"), "{minutes} min: not before the hold time");
+        assert!(
+            !early.contains("key_r"),
+            "{minutes} min: not before the hold time"
+        );
         let held = run(true, 0.100);
-        assert!(held.contains("key_r"), "{minutes} min: the hold fires: {held:?}");
-        assert!(!run(false, 0.100).contains("key_r"), "{minutes} min: and lets go");
+        assert!(
+            held.contains("key_r"),
+            "{minutes} min: the hold fires: {held:?}"
+        );
+        assert!(
+            !run(false, 0.100).contains("key_r"),
+            "{minutes} min: and lets go"
+        );
         // A tap: 3 pressed on release, and let go again shortly after.
         run(true, 0.050);
         let tapped = run(false, 0.020);
-        assert!(tapped.contains("key_3"), "{minutes} min: the tap fires: {tapped:?}");
+        assert!(
+            tapped.contains("key_3"),
+            "{minutes} min: the tap fires: {tapped:?}"
+        );
         run(false, 0.100);
         let after = run(false, 0.001);
-        assert!(!after.contains("key_3"), "{minutes} min: a tap's key lets go: {after:?}");
+        assert!(
+            !after.contains("key_3"),
+            "{minutes} min: a tap's key lets go: {after:?}"
+        );
     }
 }
 
@@ -1055,26 +1364,140 @@ fn the_latest_chord_wins() {
 #[test]
 fn chord_marks_parse_onto_the_binding() {
     let cfg = compile("ZR,E:0 = SPACE\nZR~40,S = Q\nZR,N~25 = R\nZL~30,W~45:3 = T\nL,W:2~50ms = Y");
-    assert!(cfg.lines.iter().all(|l| l.status == LineStatus::Ok), "{:?}", cfg.lines);
+    assert!(
+        cfg.lines.iter().all(|l| l.status == LineStatus::Ok),
+        "{:?}",
+        cfg.lines
+    );
     let b = |i: usize| &cfg.bindings[i];
-    assert_eq!(b(0).trigger, Trigger::Chord { chord: Btn::Zr, btn: Btn::E });
-    assert_eq!((b(0).rank, b(0).chord_wait, b(0).btn_wait), (Some(0), None, None));
-    assert_eq!((b(1).rank, b(1).chord_wait, b(1).btn_wait), (None, Some(0.040), None));
-    assert_eq!((b(2).rank, b(2).chord_wait, b(2).btn_wait), (None, None, Some(0.025)));
-    assert_eq!((b(3).rank, b(3).chord_wait, b(3).btn_wait), (Some(3), Some(0.030), Some(0.045)));
-    assert_eq!((b(4).rank, b(4).btn_wait), (Some(2), Some(0.050)), "rank then wait, `ms` written");
+    assert_eq!(
+        b(0).trigger,
+        Trigger::Chord {
+            chords: vec![Btn::Zr],
+            btn: Btn::E
+        }
+    );
+    assert_eq!(
+        (b(0).rank, &b(0).chord_waits[..], b(0).btn_wait),
+        (Some(0), &[None][..], None)
+    );
+    assert_eq!(
+        (b(1).rank, &b(1).chord_waits[..], b(1).btn_wait),
+        (None, &[Some(0.040)][..], None)
+    );
+    assert_eq!(
+        (b(2).rank, &b(2).chord_waits[..], b(2).btn_wait),
+        (None, &[None][..], Some(0.025))
+    );
+    assert_eq!(
+        (b(3).rank, &b(3).chord_waits[..], b(3).btn_wait),
+        (Some(3), &[Some(0.030)][..], Some(0.045))
+    );
+    assert_eq!(
+        (b(4).rank, b(4).btn_wait),
+        (Some(2), Some(0.050)),
+        "rank then wait, `ms` written"
+    );
     for (n, l) in cfg.lines.iter().enumerate() {
         assert!(
-            l.notes.iter().any(|t| t.contains("FlexInput's own") && t.contains("won't load")),
+            l.notes
+                .iter()
+                .any(|t| t.contains("FlexInput's own") && t.contains("won't load")),
             "line {n} says it is ours: {:?}",
             l.notes
         );
     }
     // Spaces around them are fine, as they are around the comma.
     let spaced = compile("ZR ~ 40 , E ~ 25 : 1 = SPACE");
-    assert_eq!(spaced.lines[0].status, LineStatus::Ok, "{:?}", spaced.lines[0]);
+    assert_eq!(
+        spaced.lines[0].status,
+        LineStatus::Ok,
+        "{:?}",
+        spaced.lines[0]
+    );
     let s = &spaced.bindings[0];
-    assert_eq!((s.rank, s.chord_wait, s.btn_wait), (Some(1), Some(0.040), Some(0.025)));
+    assert_eq!(
+        (s.rank, &s.chord_waits[..], s.btn_wait),
+        (Some(1), &[Some(0.040)][..], Some(0.025))
+    );
+}
+
+// The multi-button chord carries the marks of all its buttons: a `~` on each
+// chord button, the target's `~` after the last comma, one rank at the end —
+// and the line says what each of them does.
+#[test]
+fn a_multi_chord_carries_every_marks() {
+    let cfg = compile("ZL~30*ZR~20,E~40:1 = T");
+    assert_eq!(cfg.lines[0].status, LineStatus::Ok, "{:?}", cfg.lines[0]);
+    let b = &cfg.bindings[0];
+    assert_eq!(
+        b.trigger,
+        Trigger::Chord {
+            chords: vec![Btn::Zl, Btn::Zr],
+            btn: Btn::E
+        }
+    );
+    assert_eq!(
+        (b.rank, &b.chord_waits[..], b.btn_wait),
+        (Some(1), &[Some(0.030), Some(0.020)][..], Some(0.040))
+    );
+    assert_eq!(
+        (b.rank, &b.chord_waits[..], b.btn_wait),
+        (Some(1), &[Some(0.030), Some(0.020)][..], Some(0.040))
+    );
+    let joined = cfg.lines[0].notes.join("\n");
+    for want in [
+        "ZL's own binding waits up to 30 ms",
+        "ZR's own binding waits up to 20 ms",
+        "E waits up to 40 ms",
+        "rank 1",
+        "3 buttons in one combo",
+    ] {
+        assert!(
+            joined.contains(want),
+            "the line explains `{want}`: {joined}"
+        );
+    }
+}
+
+// A shape JSM's grammar can't hold is told to be ours; one that means nothing
+// is an error that says so.
+#[test]
+fn long_combos_are_parsed_noted_and_checked() {
+    // More than a pair: the line notes it is FlexInput's own, JSM's grammar is
+    // one operator per line.
+    for line in ["UP*RIGHT*DOWN = 2", "L*ZL,E = 3", "N,ZR,E = 4"] {
+        let info = one(line);
+        assert_eq!(info.status, LineStatus::Ok, "{line}: {info:?}");
+        assert!(
+            info.notes
+                .iter()
+                .any(|t| t.contains("FlexInput's own") && t.contains("buttons in one combo")),
+            "{line} says it is ours: {:?}",
+            info.notes
+        );
+    }
+    // `L*ZL,E` is the only mixed shape that means something: every any-order
+    // button before every press-it-last one. `L+ZL` stays JSM's pair.
+    for line in ["L*ZL+E = 3", "W,W,W = 3", "UP*UP = 2", "L+L = 3"] {
+        let info = one(line);
+        assert!(
+            matches!(info.status, LineStatus::Error(_)),
+            "{line}: {info:?}"
+        );
+    }
+    // Marks stay a chord's own: no rank, no wait on a longer diagonal.
+    for line in ["UP*RIGHT*DOWN:1 = 2", "UP*RIGHT~40 = 2"] {
+        assert!(matches!(one(line).status, LineStatus::Error(_)), "{line}");
+    }
+    // A setting named by a longer combo is not a modeshift — JSM's is one button.
+    for line in [
+        "L*ZL,GYRO_SENS = 2",
+        "L,ZL,GYRO_SENS = 2",
+        "L+GYRO_SENS = 2",
+    ] {
+        assert!(matches!(one(line).status, LineStatus::Error(_)), "{line}");
+    }
 }
 
 // Only a chord stacks over other chords, so only a chord line takes the marks —
@@ -1092,12 +1515,22 @@ fn chord_marks_only_go_on_a_chord() {
         "ZL~40,GYRO_SENS = 2",
     ] {
         let info = one(line);
-        assert!(matches!(info.status, LineStatus::Error(_)), "{line}: {info:?}");
+        assert!(
+            matches!(info.status, LineStatus::Error(_)),
+            "{line}: {info:?}"
+        );
     }
     let cfg = compile("ZL,GYRO_SENS:0 = 2");
     assert_eq!(cfg.lines[0].status, LineStatus::Ok, "{:?}", cfg.lines[0]);
     assert_eq!(cfg.modeshifts[0].rank, Some(0));
-    assert!(cfg.lines[0].notes.iter().any(|n| n.contains("FlexInput's own")), "{:?}", cfg.lines[0]);
+    assert!(
+        cfg.lines[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("FlexInput's own")),
+        "{:?}",
+        cfg.lines[0]
+    );
 }
 
 // A malformed mark says what a good one looks like.
@@ -1118,8 +1551,14 @@ fn a_bad_chord_mark_says_how_to_write_it() {
         );
     }
     // Twice is no more than once: the line doesn't parse.
-    assert!(matches!(one("ZR,E:0:1 = SPACE").status, LineStatus::Error(_)));
-    assert!(matches!(one("ZR,E~40~50 = SPACE").status, LineStatus::Error(_)));
+    assert!(matches!(
+        one("ZR,E:0:1 = SPACE").status,
+        LineStatus::Error(_)
+    ));
+    assert!(matches!(
+        one("ZR,E~40~50 = SPACE").status,
+        LineStatus::Error(_)
+    ));
 }
 
 // A ranked chord wins against an unranked one whichever went down last — the
@@ -1134,8 +1573,14 @@ fn a_ranked_chord_wins_whichever_was_pressed_last() {
         r.tick();
         r.set(Btn::W, true);
         let pins = r.tick();
-        assert!(pins.contains("key_4"), "{first:?} then {second:?}: {pins:?}");
-        assert!(!pins.contains("key_3"), "{first:?} then {second:?}: {pins:?}");
+        assert!(
+            pins.contains("key_4"),
+            "{first:?} then {second:?}: {pins:?}"
+        );
+        assert!(
+            !pins.contains("key_3"),
+            "{first:?} then {second:?}: {pins:?}"
+        );
     }
 }
 
@@ -1154,10 +1599,19 @@ fn the_lower_rank_wins_and_an_equal_rank_goes_to_the_last_chord() {
     };
     let ranked = "L,W:1 = 3\nZL,W:0 = 4";
     assert!(order(ranked, Btn::L, Btn::Zl).contains("key_4"));
-    assert!(order(ranked, Btn::Zl, Btn::L).contains("key_4"), "rank 0 beats rank 1");
+    assert!(
+        order(ranked, Btn::Zl, Btn::L).contains("key_4"),
+        "rank 0 beats rank 1"
+    );
     let level = "L,W:2 = 3\nZL,W:2 = 4";
-    assert!(order(level, Btn::L, Btn::Zl).contains("key_4"), "ZL pressed last");
-    assert!(order(level, Btn::Zl, Btn::L).contains("key_3"), "L pressed last");
+    assert!(
+        order(level, Btn::L, Btn::Zl).contains("key_4"),
+        "ZL pressed last"
+    );
+    assert!(
+        order(level, Btn::Zl, Btn::L).contains("key_3"),
+        "L pressed last"
+    );
 }
 
 // A rank only orders lines for the SAME button: ranking ZL over L on W leaves S
@@ -1171,7 +1625,10 @@ fn a_rank_only_orders_chords_for_its_own_button() {
     r.tick();
     r.set(Btn::S, true);
     let pins = r.tick();
-    assert!(pins.contains("key_5"), "L pressed last still wins S: {pins:?}");
+    assert!(
+        pins.contains("key_5"),
+        "L pressed last still wins S: {pins:?}"
+    );
 }
 
 // A ranked modeshift has the last word over the same setting whichever chord
@@ -1179,10 +1636,26 @@ fn a_rank_only_orders_chords_for_its_own_button() {
 #[test]
 fn a_ranked_modeshift_wins_whichever_was_pressed_last() {
     let cfg = compile("GYRO_SENS = 1\nZL,GYRO_SENS:0 = 4\nZR,GYRO_SENS = 9\nZR,IN_GAME_SENS = 2");
-    assert_eq!(resolve(&cfg, &[Btn::Zl, Btn::Zr]).aim.min_sens, (4.0, 4.0), "ZR pressed later");
-    assert_eq!(resolve(&cfg, &[Btn::Zr, Btn::Zl]).aim.min_sens, (4.0, 4.0), "ZL pressed later");
-    assert_eq!(resolve(&cfg, &[Btn::Zl, Btn::Zr]).aim.in_game_sens, 2.0, "ZR's other setting");
-    assert_eq!(resolve(&cfg, &[Btn::Zr]).aim.min_sens, (9.0, 9.0), "ZR alone");
+    assert_eq!(
+        resolve(&cfg, &[Btn::Zl, Btn::Zr]).aim.min_sens,
+        (4.0, 4.0),
+        "ZR pressed later"
+    );
+    assert_eq!(
+        resolve(&cfg, &[Btn::Zr, Btn::Zl]).aim.min_sens,
+        (4.0, 4.0),
+        "ZL pressed later"
+    );
+    assert_eq!(
+        resolve(&cfg, &[Btn::Zl, Btn::Zr]).aim.in_game_sens,
+        2.0,
+        "ZR's other setting"
+    );
+    assert_eq!(
+        resolve(&cfg, &[Btn::Zr]).aim.min_sens,
+        (9.0, 9.0),
+        "ZR alone"
+    );
 }
 
 // `L,W~40`: W waits for L, so L landing just after W still makes the chord —
@@ -1193,14 +1666,20 @@ fn a_wait_on_the_chorded_button_catches_a_chord_pressed_just_after() {
     stock.set(Btn::W, true);
     stock.ticks(2);
     stock.set(Btn::L, true);
-    assert!(stock.ticks(5).contains("key_r"), "JSM's rule: W was first, W's own binding");
+    assert!(
+        stock.ticks(5).contains("key_r"),
+        "JSM's rule: W was first, W's own binding"
+    );
 
     let mut r = Rig::new("W = R\nL,W~40 = 3");
     r.set(Btn::W, true);
     assert!(!r.tick().contains("key_r"), "held back for L");
     r.tick();
     r.set(Btn::L, true);
-    assert!(r.tick().contains("key_3"), "L came in time, and the wait ends as it does");
+    assert!(
+        r.tick().contains("key_3"),
+        "L came in time, and the wait ends as it does"
+    );
     for _ in 0..20 {
         assert!(!r.tick().contains("key_r"), "W's own binding never fires");
     }
@@ -1216,7 +1695,10 @@ fn a_wait_runs_out_into_the_buttons_own_binding() {
     assert!(r.seen_within(6, "key_r"), "its own binding after ~40 ms");
     r.set(Btn::L, true);
     let pins = r.ticks(3);
-    assert!(pins.contains("key_r") && !pins.contains("key_3"), "L was too late: {pins:?}");
+    assert!(
+        pins.contains("key_r") && !pins.contains("key_3"),
+        "L was too late: {pins:?}"
+    );
 }
 
 // Let go while still waiting, it is a quick press of its own binding — one the
@@ -1227,7 +1709,10 @@ fn a_press_released_while_waiting_for_a_chord_is_still_seen() {
     r.set(Btn::W, true);
     r.tick();
     r.set(Btn::W, false);
-    assert!(r.seen_within(3, "key_r"), "a quick press of W's own binding");
+    assert!(
+        r.seen_within(3, "key_r"),
+        "a quick press of W's own binding"
+    );
     assert!(!r.ticks(10).contains("key_r"), "and over");
 }
 
@@ -1241,7 +1726,10 @@ fn a_wait_on_the_chord_button_skips_its_own_binding_when_it_is_used() {
     r.set(Btn::W, true);
     assert!(r.tick().contains("key_3"), "the chord");
     for _ in 0..30 {
-        assert!(!r.tick().contains("key_q"), "L was used as a chord: no Q this press");
+        assert!(
+            !r.tick().contains("key_q"),
+            "L was used as a chord: no Q this press"
+        );
     }
     r.set(Btn::W, false);
     r.set(Btn::L, false);
@@ -1286,7 +1774,10 @@ fn a_wait_only_holds_back_for_a_chord_that_could_win() {
     r.set(Btn::L, true);
     r.tick();
     r.set(Btn::W, true);
-    assert!(r.tick().contains("key_3"), "ZL couldn't beat rank 0: no wait");
+    assert!(
+        r.tick().contains("key_3"),
+        "ZL couldn't beat rank 0: no wait"
+    );
 
     let mut r = Rig::new("L,W = 3\nZL,W:0~100 = 4");
     r.set(Btn::L, true);
@@ -1296,7 +1787,10 @@ fn a_wait_only_holds_back_for_a_chord_that_could_win() {
     r.ticks(2);
     r.set(Btn::Zl, true);
     let pins = r.tick();
-    assert!(pins.contains("key_4") && !pins.contains("key_3"), "{pins:?}");
+    assert!(
+        pins.contains("key_4") && !pins.contains("key_3"),
+        "{pins:?}"
+    );
 }
 
 // Both sides at once — the roll either way round makes the chord, and neither
@@ -1312,8 +1806,14 @@ fn waits_on_both_sides_make_the_chord_in_either_order() {
         for _ in 0..30 {
             seen.extend(r.tick());
         }
-        assert!(seen.contains("key_3"), "{first:?} then {second:?}: {seen:?}");
-        assert!(!seen.contains("key_q") && !seen.contains("key_r"), "{first:?} then {second:?}: {seen:?}");
+        assert!(
+            seen.contains("key_3"),
+            "{first:?} then {second:?}: {seen:?}"
+        );
+        assert!(
+            !seen.contains("key_q") && !seen.contains("key_r"),
+            "{first:?} then {second:?}: {seen:?}"
+        );
     }
 }
 
@@ -1405,7 +1905,10 @@ fn a_press_let_go_inside_the_simultaneous_window_is_still_seen() {
     for _ in 0..3 {
         seen.extend(r.tick());
     }
-    assert!(seen.contains("key_shift"), "L's own binding, briefly: {seen:?}");
+    assert!(
+        seen.contains("key_shift"),
+        "L's own binding, briefly: {seen:?}"
+    );
     assert!(!seen.contains("key_q"), "R never came: {seen:?}");
     assert!(!r.ticks(10).contains("key_shift"), "and over");
 }
@@ -1421,7 +1924,10 @@ fn a_tap_let_go_inside_the_simultaneous_window_taps() {
     for _ in 0..6 {
         seen.extend(r.tick());
     }
-    assert!(seen.contains("key_a") && !seen.contains("key_b"), "{seen:?}");
+    assert!(
+        seen.contains("key_a") && !seen.contains("key_b"),
+        "{seen:?}"
+    );
 }
 
 // Waiting out the window doesn't move where the press began: its hold comes
@@ -1466,6 +1972,255 @@ fn a_diagonal_takes_over_and_hands_back() {
         "the still-held button gets its binding back: {pins:?}"
     );
     assert!(!pins.contains("key_2"));
+}
+
+// JSM's dpad wheel: every button shares a diagonal with its two neighbours, and
+// the diagonal forms whichever way round they are pressed. (FlexInput's parser
+// once paired a button with only the FIRST diagonal it appeared in, which broke
+// one direction of every pair in the chain.)
+#[test]
+fn a_diagonal_chain_forms_whichever_way_round() {
+    let text = "UP = 1\nUP*RIGHT = 2\nRIGHT = 3\nRIGHT*DOWN = 4\nDOWN = 5";
+    // RIGHT first, then DOWN.
+    let mut r = Rig::new(text);
+    r.set(Btn::Right, true);
+    assert!(r.tick().contains("key_3"));
+    r.set(Btn::Down, true);
+    let pins = r.tick();
+    assert!(pins.contains("key_4"), "RIGHT then DOWN: {pins:?}");
+    assert!(
+        !pins.contains("key_3") && !pins.contains("key_5"),
+        "the pair replaces both"
+    );
+    // DOWN first, then RIGHT: the same binding.
+    let mut r = Rig::new(text);
+    r.set(Btn::Down, true);
+    assert!(r.tick().contains("key_5"));
+    r.set(Btn::Right, true);
+    let pins = r.tick();
+    assert!(pins.contains("key_4"), "DOWN then RIGHT: {pins:?}");
+    // Letting go of one hands the other its own binding back, and taking it
+    // again completes the pair.
+    r.set(Btn::Right, false);
+    let pins = r.ticks(2);
+    assert!(pins.contains("key_5"), "DOWN keeps holding: {pins:?}");
+    r.set(Btn::Right, true);
+    assert!(r.tick().contains("key_4"), "and the pair comes back");
+}
+
+// JSM matches a diagonal's partner by "not NoPress": the button the pair rides
+// on has to be pressed, not bound. (FlexInput once required it to be mid-press
+// of its own binding, which is why every diagonal had to be written with both
+// of its buttons bound.)
+#[test]
+fn a_diagonal_pairs_with_a_partner_bound_to_nothing() {
+    let mut r = Rig::new("UP = 1\nUP*RIGHT = 2");
+    r.set(Btn::Right, true);
+    assert!(!r.tick().contains("key_1"), "RIGHT is bound to nothing");
+    r.set(Btn::Up, true);
+    let pins = r.tick();
+    assert!(
+        pins.contains("key_2"),
+        "the diagonal needs no binding on RIGHT: {pins:?}"
+    );
+    r.set(Btn::Up, false);
+    assert!(!r.ticks(2).contains("key_2"), "and UP's release ends it");
+}
+
+// The case that started this: two diagonals sharing one button (a Joy-Con rail
+// SR paired with each stick click). The shared button pairs with whichever of
+// its partners is held, in either order — JSM scans all of a button's
+// diagonals, and this is the deterministic answer to the pair it leaves
+// "undetermined".
+#[test]
+fn a_shared_diagonal_button_pairs_whichever_way() {
+    let text = "R3*RSR = 1\nR3 = A\nL3*RSR = 2\nL3 = B\nRSR = NONE";
+    for (first, second, want, kept) in [
+        (Btn::Rsr, Btn::R3, "key_1", "a"),
+        (Btn::R3, Btn::Rsr, "key_1", "a"),
+        (Btn::Rsr, Btn::L3, "key_2", "b"),
+        (Btn::L3, Btn::Rsr, "key_2", "b"),
+    ] {
+        let mut r = Rig::new(text);
+        r.set(first, true);
+        r.tick();
+        r.set(second, true);
+        let pins = r.tick();
+        assert!(
+            pins.contains(want),
+            "{} then {} → {want}: {pins:?}",
+            first.name(),
+            second.name()
+        );
+        // The partner's own binding is off while the diagonal is on.
+        assert!(
+            !pins.contains(kept),
+            "{}'s own binding is off: {pins:?}",
+            kept
+        );
+    }
+}
+
+// A longer diagonal (`A*B*C`) is the same rule, all the way up: it completes on
+// the press of its last member, whatever order the members came in, and ends
+// when any one of them lets go, handing the survivors their own bindings.
+#[test]
+fn a_three_button_diagonal_completes_on_its_last_press() {
+    let text = "UP = 1\nUP*RIGHT = 2\nUP*RIGHT*DOWN = 9\nRIGHT = 3\nDOWN = 5";
+    // UP, RIGHT, DOWN: UP*RIGHT fires first, then the three's press takes over —
+    // the longest diagonal whose members are all held wins.
+    let mut r = Rig::new(text);
+    r.set(Btn::Up, true);
+    r.tick();
+    r.set(Btn::Right, true);
+    assert!(r.tick().contains("key_2"), "the pair first");
+    r.set(Btn::Down, true);
+    let pins = r.tick();
+    assert!(pins.contains("key_9"), "the three takes over: {pins:?}");
+    assert!(!pins.contains("key_2"), "and the pair is over");
+    // Releasing any member ends the three, and every survivor standing gets its
+    // own binding — JSM's master/slave swap, for a group.
+    r.set(Btn::Down, false);
+    let pins = r.ticks(2);
+    assert!(
+        pins.contains("key_1") && pins.contains("key_3"),
+        "UP and RIGHT back: {pins:?}"
+    );
+    assert!(
+        !pins.contains("key_9") && !pins.contains("key_2"),
+        "and no diagonal"
+    );
+    // The other order: UP and DOWN first (no diagonal of UP*RIGHT*DOWN is whole
+    // without RIGHT), then RIGHT completes the three.
+    let mut r = Rig::new(text);
+    r.set(Btn::Up, true);
+    r.set(Btn::Down, true);
+    r.ticks(2);
+    r.set(Btn::Right, true);
+    let pins = r.tick();
+    assert!(
+        pins.contains("key_9"),
+        "RIGHT completes the three: {pins:?}"
+    );
+}
+
+// Mixed operators (`A*B,C`): the `*` buttons are held in any order, and it is
+// the target's press that completes the chord. A `*` button arriving last takes
+// its own binding — the chord waits for C.
+#[test]
+fn a_mixed_chord_is_completed_by_its_target_only() {
+    let text = "L = A\nZL = B\nE = C\nL*ZL,E = 3";
+    // L and ZL held in either order, then E.
+    for (a, b) in [(Btn::L, Btn::Zl), (Btn::Zl, Btn::L)] {
+        let mut r = Rig::new(text);
+        r.set(a, true);
+        r.tick();
+        r.set(b, true);
+        r.ticks(2);
+        r.set(Btn::E, true);
+        let pins = r.tick();
+        assert!(
+            pins.contains("key_3") && !pins.contains("key_c"),
+            "{} + {} then E: {pins:?}",
+            a.name(),
+            b.name()
+        );
+    }
+    // E arrives before the second chord button: no chord, E's own binding.
+    let mut r = Rig::new(text);
+    r.set(Btn::L, true);
+    r.tick();
+    r.set(Btn::E, true);
+    let pins = r.tick();
+    assert!(
+        pins.contains("key_c") && !pins.contains("key_3"),
+        "ZL missing: {pins:?}"
+    );
+    r.set(Btn::Zl, true);
+    let pins = r.tick();
+    assert!(
+        !pins.contains("key_3"),
+        "the chord does not retro-fit a press that already chose: {pins:?}"
+    );
+    // A plain three-comma chord (`A,B,C`) behaves the same: chords + target.
+    let text = "N = A\nZR = B\nE = C\nN,ZR,E = 3";
+    let mut r = Rig::new(text);
+    r.set(Btn::N, true);
+    r.set(Btn::Zr, true);
+    r.ticks(2);
+    r.set(Btn::E, true);
+    assert!(r.tick().contains("key_3"));
+}
+
+// Every chord button of a multi-chord carries its own `~`, and the target's `~`
+// waits for all of them: the marks work the same as the binary pair.
+#[test]
+fn multi_chord_waits_work_on_both_sides() {
+    // `L*ZL,E~40`: E waits 40 ms for the chords, so ZL landing just after E
+    // still makes the chord. A chord button keeps its own binding while it is
+    // held, as JSM's does — only E's binding is what the chord replaces.
+    let mut r = Rig::new("L = A\nZL = B\nE = C\nL*ZL,E~40 = 3");
+    r.set(Btn::L, true);
+    r.ticks(2);
+    r.set(Btn::E, true);
+    assert!(
+        !r.tick().contains("key_3"),
+        "ZL is missing and E is waiting"
+    );
+    r.set(Btn::Zl, true);
+    let pins = r.tick();
+    assert!(
+        pins.contains("key_3") && !pins.contains("key_c"),
+        "the chords came in time: {pins:?}"
+    );
+    // E let go past the window: it takes its own binding and never the chord.
+    let mut r = Rig::new("L = A\nZL = B\nE = C\nL*ZL,E~40 = 3");
+    r.set(Btn::L, true);
+    r.set(Btn::E, true);
+    assert!(r.ticks(20).contains("key_c"), "E's own binding by ~100 ms");
+    assert!(!r.tick().contains("key_3"));
+    // `L~40*ZL~40,E`: both chord buttons' own bindings are held back, and skipped
+    // for the press when E comes in time.
+    let mut r = Rig::new("L = A\nZL = B\nE = C\nL~40*ZL~40,E = 3");
+    r.set(Btn::L, true);
+    r.set(Btn::Zl, true);
+    assert!(
+        !r.seen_within(2, "key_a") && !r.seen_within(1, "key_b"),
+        "both own bindings are waiting"
+    );
+    r.set(Btn::E, true);
+    let pins = r.tick();
+    assert!(
+        pins.contains("key_3") && !pins.contains("key_a") && !pins.contains("key_b"),
+        "and both are skipped: {pins:?}"
+    );
+}
+
+// A button in two simultaneous pairs pairs with whichever partner pressed
+// inside the window — the same scan JSM does over its sim mappings.
+#[test]
+fn a_shared_simultaneous_button_pairs_with_either_partner() {
+    let text = "L = A\nR = B\nZL = C\nL+R = Q\nL+ZL = W";
+    for (a, b, want) in [
+        (Btn::L, Btn::R, "key_q"),
+        (Btn::R, Btn::L, "key_q"),
+        (Btn::L, Btn::Zl, "key_w"),
+        (Btn::Zl, Btn::L, "key_w"),
+    ] {
+        let mut r = Rig::new(text);
+        r.set(a, true);
+        r.set(b, true);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..3 {
+            seen.extend(r.tick());
+        }
+        assert!(
+            seen.contains(want),
+            "{} + {} → {want}: {seen:?}",
+            a.name(),
+            b.name()
+        );
+    }
 }
 
 // The timings a config sets are the ones used.
@@ -1707,7 +2462,10 @@ fn a_digital_trigger_pin_is_not_a_full_pull() {
         ever_full |= t.tick().down(Btn::Zrf);
     }
     assert!(t.a.down(Btn::Zr), "the soft pull is pressed all along");
-    assert!(!ever_full, "nothing short of the end of the travel is a full pull");
+    assert!(
+        !ever_full,
+        "nothing short of the end of the travel is a full pull"
+    );
 
     // Pulled all the way, it fires.
     t.pad.triggers[1] = Some(1.0);
@@ -2352,12 +3110,28 @@ fn aiming_settings_are_read() {
 #[test]
 fn a_chord_changes_a_setting_while_it_is_held() {
     let cfg = compile("GYRO_SENS = 1\nZL,GYRO_SENS = 4");
-    assert!(cfg.lines.iter().all(|l| l.status == LineStatus::Ok), "{:?}", cfg.lines);
+    assert!(
+        cfg.lines.iter().all(|l| l.status == LineStatus::Ok),
+        "{:?}",
+        cfg.lines
+    );
     assert_eq!(cfg.modeshifts.len(), 1);
 
-    assert_eq!(resolve(&cfg, &[]).aim.min_sens, (1.0, 1.0), "nothing held: the config's own");
-    assert_eq!(resolve(&cfg, &[Btn::Zl]).aim.min_sens, (4.0, 4.0), "held: the chord's");
-    assert_eq!(resolve(&cfg, &[Btn::R]).aim.min_sens, (1.0, 1.0), "another button changes nothing");
+    assert_eq!(
+        resolve(&cfg, &[]).aim.min_sens,
+        (1.0, 1.0),
+        "nothing held: the config's own"
+    );
+    assert_eq!(
+        resolve(&cfg, &[Btn::Zl]).aim.min_sens,
+        (4.0, 4.0),
+        "held: the chord's"
+    );
+    assert_eq!(
+        resolve(&cfg, &[Btn::R]).aim.min_sens,
+        (1.0, 1.0),
+        "another button changes nothing"
+    );
 }
 
 // Two chords over the same setting: the one pressed last wins, and each chord
@@ -2366,12 +3140,23 @@ fn a_chord_changes_a_setting_while_it_is_held() {
 fn the_latest_chord_wins_setting_by_setting() {
     let cfg = compile("GYRO_SENS = 1\nZL,GYRO_SENS = 4\nZR,GYRO_SENS = 9\nZR,IN_GAME_SENS = 2");
     // The stack is oldest first, as the press machinery keeps it.
-    assert_eq!(resolve(&cfg, &[Btn::Zl, Btn::Zr]).aim.min_sens, (9.0, 9.0), "ZR pressed later");
-    assert_eq!(resolve(&cfg, &[Btn::Zr, Btn::Zl]).aim.min_sens, (4.0, 4.0), "ZL pressed later");
+    assert_eq!(
+        resolve(&cfg, &[Btn::Zl, Btn::Zr]).aim.min_sens,
+        (9.0, 9.0),
+        "ZR pressed later"
+    );
+    assert_eq!(
+        resolve(&cfg, &[Btn::Zr, Btn::Zl]).aim.min_sens,
+        (4.0, 4.0),
+        "ZL pressed later"
+    );
 
     // IN_GAME_SENS is only ZR's, so it applies whichever went down last.
     let both = resolve(&cfg, &[Btn::Zr, Btn::Zl]);
-    assert_eq!(both.aim.in_game_sens, 2.0, "a setting only one chord touches still applies");
+    assert_eq!(
+        both.aim.in_game_sens, 2.0,
+        "a setting only one chord touches still applies"
+    );
 }
 
 // A modeshift is checked when the config is compiled, so a bad value is an error
@@ -2379,12 +3164,21 @@ fn the_latest_chord_wins_setting_by_setting() {
 #[test]
 fn a_modeshift_with_a_bad_value_is_an_error() {
     let info = one("ZL,GYRO_SENS = lots");
-    assert!(matches!(info.status, LineStatus::Error(ref e) if e.contains("number")), "{info:?}");
-    assert!(compile("ZL,GYRO_SENS = lots").modeshifts.is_empty(), "and it doesn't run");
+    assert!(
+        matches!(info.status, LineStatus::Error(ref e) if e.contains("number")),
+        "{info:?}"
+    );
+    assert!(
+        compile("ZL,GYRO_SENS = lots").modeshifts.is_empty(),
+        "and it doesn't run"
+    );
 
     // Only a chord can carry a setting; the other combo operators can't.
     let info = one("ZL+GYRO_SENS = 2");
-    assert!(matches!(info.status, LineStatus::Error(ref e) if e.contains("chord")), "{info:?}");
+    assert!(
+        matches!(info.status, LineStatus::Error(ref e) if e.contains("chord")),
+        "{info:?}"
+    );
 }
 
 // Timings shift too, and the press machinery feels it: a shorter hold time while
@@ -2394,14 +3188,20 @@ fn a_chord_can_shorten_the_hold_time() {
     let mut r = Rig::new("W = R E\nZL,HOLD_PRESS_TIME = 30");
     r.set(Btn::W, true);
     // The default 150 ms hold hasn't arrived yet at 50 ms.
-    assert!(!r.ticks(5).contains("key_e"), "the base hold time still applies");
+    assert!(
+        !r.ticks(5).contains("key_e"),
+        "the base hold time still applies"
+    );
     r.set(Btn::W, false);
     r.ticks(2);
 
     r.set(Btn::Zl, true);
     r.ticks(2); // the chord stack is read as the last tick left it
     r.set(Btn::W, true);
-    assert!(r.ticks(5).contains("key_e"), "held, the chord's 30 ms hold fires sooner");
+    assert!(
+        r.ticks(5).contains("key_e"),
+        "held, the chord's 30 ms hold fires sooner"
+    );
 }
 
 // The stick-recentre rule: when a chord that changed a stick's mode is released
@@ -2421,15 +3221,23 @@ fn a_stick_waits_for_centre_after_its_modeshift_ends() {
     let mut run = |chord: bool, stick: bool| -> PinSigs {
         let mut dev: BusMap = BusMap::default();
         if chord {
-            dev.insert((PAD.to_string(), "left_trigger".to_string()), Signal::Float(1.0));
+            dev.insert(
+                (PAD.to_string(), "left_trigger".to_string()),
+                Signal::Float(1.0),
+            );
         }
         dev.insert(
             (PAD.to_string(), "left_stick".to_string()),
-            if stick { up } else { Signal::Vec2(glam::Vec2::ZERO) },
+            if stick {
+                up
+            } else {
+                Signal::Vec2(glam::Vec2::ZERO)
+            },
         );
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
-        collector.into_iter()
+        collector
+            .into_iter()
             .filter(|((d, _), _)| *d == key)
             .map(|((_, p), s)| (p, s))
             .collect()
@@ -2442,37 +3250,53 @@ fn a_stick_waits_for_centre_after_its_modeshift_ends() {
     // Hold ZL: the stick aims instead, so the direction stops.
     run(true, true);
     let bus = run(true, true);
-    assert!(!on(&bus, "key_w"), "while the chord is held the stick aims: {bus:?}");
+    assert!(
+        !on(&bus, "key_w"),
+        "while the chord is held the stick aims: {bus:?}"
+    );
 
     // Let go of ZL with the stick still pushed: neither mode acts.
     let bus = run(false, true);
-    assert!(!on(&bus, "key_w"), "still pushed, the stick waits for centre");
+    assert!(
+        !on(&bus, "key_w"),
+        "still pushed, the stick waits for centre"
+    );
     let bus = run(false, true);
     assert!(!on(&bus, "key_w"), "and keeps waiting");
 
     // Back to centre, then pushed again: the base mode is back.
     run(false, false);
     let bus = run(false, true);
-    assert!(on(&bus, "key_w"), "once recentred the base mode reads it again: {bus:?}");
+    assert!(
+        on(&bus, "key_w"),
+        "once recentred the base mode reads it again: {bus:?}"
+    );
 }
 
 // A flick that hasn't finished paying out isn't cut off by a modeshift: the stick
 // stays in flick mode (JSM drops it to FLICK_ONLY) until the turn is done.
 #[test]
 fn a_modeshift_cannot_cut_a_flick_off_mid_turn() {
-    let mut a = Aiming::new("RIGHT_STICK_MODE = FLICK\nREAL_WORLD_CALIBRATION = 1\nFLICK_TIME = 0.2");
+    let mut a =
+        Aiming::new("RIGHT_STICK_MODE = FLICK\nREAL_WORLD_CALIBRATION = 1\nFLICK_TIME = 0.2");
     a.stick(1, 0.0, 0.0);
     a.stick(1, 0.0, -1.0);
     assert!(a.a.flick_unfinished(1), "the flick is still paying out");
     // Once it has run its course it lets go again.
     a.ticks(40);
-    assert!(!a.a.flick_unfinished(1), "and stops holding the mode when it is done");
+    assert!(
+        !a.a.flick_unfinished(1),
+        "and stops holding the mode when it is done"
+    );
 
     // A stick that never flicked never claims the mode — JSM's own check reads
     // "percent done < 1", which is true before any flick at all.
     let mut b = Aiming::new("RIGHT_STICK_MODE = AIM\nSTICK_SENS = 100");
     b.stick(1, 0.0, 0.0);
-    assert!(!b.a.flick_unfinished(1), "an untouched stick isn't mid-flick");
+    assert!(
+        !b.a.flick_unfinished(1),
+        "an untouched stick isn't mid-flick"
+    );
 }
 
 // ── the node on the bus ──────────────────────────────────────────────────────
@@ -2576,7 +3400,14 @@ fn an_at_binding_drives_a_macro_port_through_the_macro_namespace() {
     // Nothing held: the port is not written at all. Absent IS released for a
     // macro target, and writing "off" every tick would fight every other writer.
     let mut collector: BusMap = BusMap::default();
-    super::eval::jsm_publish(&snap, uid, &BusMap::default(), &mut collector, &mut state, 0.010);
+    super::eval::jsm_publish(
+        &snap,
+        uid,
+        &BusMap::default(),
+        &mut collector,
+        &mut state,
+        0.010,
+    );
     assert!(
         !collector.contains_key(&("macro".to_string(), "macro:aa11bb22".to_string())),
         "an idle port must not be claimed: {collector:?}"
@@ -2584,7 +3415,10 @@ fn an_at_binding_drives_a_macro_port_through_the_macro_namespace() {
 
     // Held: the port is asserted in the macro namespace.
     let mut dev: BusMap = BusMap::default();
-    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_south".to_string()),
+        Signal::Bool(true),
+    );
     let mut collector: BusMap = BusMap::default();
     super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
     assert_eq!(
@@ -2596,7 +3430,9 @@ fn an_at_binding_drives_a_macro_port_through_the_macro_namespace() {
     );
     // And it never appears on the bus, where a sink would see it.
     assert!(
-        !collector.keys().any(|(d, p)| *d == key && p.starts_with("macro:")),
+        !collector
+            .keys()
+            .any(|(d, p)| *d == key && p.starts_with("macro:")),
         "a macro pin leaked onto the bus: {collector:?}"
     );
 }
@@ -2611,18 +3447,26 @@ fn a_hold_works_behind_automap_curves() {
         let mut n = jsm_snap(uid, "", false);
         n.module_id = AUTOMAP_CURVE_ID.to_string();
         n.params.clear();
-        n.params.insert("_automap_device_id".into(), serde_json::json!(dev));
+        n.params
+            .insert("_automap_device_id".into(), serde_json::json!(dev));
         if let Some(c) = from {
-            n.params.insert("_automap_collector_id".into(), serde_json::json!(c));
+            n.params
+                .insert("_automap_collector_id".into(), serde_json::json!(c));
         }
-        n.params.insert(AUTOMAP_CURVE_PIN_PARAM.into(), serde_json::json!(pin));
-        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [1.0, 0.5]]));
+        n.params
+            .insert(AUTOMAP_CURVE_PIN_PARAM.into(), serde_json::json!(pin));
+        n.params
+            .insert("points".into(), serde_json::json!([[0.0, 0.0], [1.0, 0.5]]));
         n.params.insert("biases".into(), serde_json::json!([0.0]));
         n
     };
     // (curves, the JSM node's device, its collector), as the graph wires them.
     let chains: Vec<(Vec<NodeSnap>, &str, &str)> = vec![
-        (vec![curve(31, "left_stick", PAD, None)], PAD, "collector:31"),
+        (
+            vec![curve(31, "left_stick", PAD, None)],
+            PAD,
+            "collector:31",
+        ),
         (
             vec![
                 curve(31, "left_stick", PAD, None),
@@ -2636,15 +3480,23 @@ fn a_hold_works_behind_automap_curves() {
     ];
     for (curves, dev_id, from) in chains {
         let mut jsm = jsm_snap(4243, "W = R E\nS = SPACE", false);
-        jsm.params.insert("_automap_device_id".into(), serde_json::json!(dev_id));
-        jsm.params.insert("_automap_collector_id".into(), serde_json::json!(from));
+        jsm.params
+            .insert("_automap_device_id".into(), serde_json::json!(dev_id));
+        jsm.params
+            .insert("_automap_collector_id".into(), serde_json::json!(from));
         let mut state: HashMap<usize, NodeState> = HashMap::new();
         let mut run = |held: &[&str], ticks: usize| {
             let mut dev: BusMap = BusMap::default();
             for p in ["btn_west", "btn_south"] {
-                dev.insert((PAD.to_string(), p.to_string()), Signal::Bool(held.contains(&p)));
+                dev.insert(
+                    (PAD.to_string(), p.to_string()),
+                    Signal::Bool(held.contains(&p)),
+                );
             }
-            dev.insert((PAD.to_string(), "left_stick".to_string()), Signal::Vec2(glam::Vec2::ZERO));
+            dev.insert(
+                (PAD.to_string(), "left_stick".to_string()),
+                Signal::Vec2(glam::Vec2::ZERO),
+            );
             dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(0.0));
             let mut seen = std::collections::HashSet::new();
             for _ in 0..ticks {
@@ -2662,14 +3514,26 @@ fn a_hold_works_behind_automap_curves() {
             seen
         };
         let n = curves.len();
-        assert!(run(&["btn_south"], 3).contains("key_space"), "{n} curve(s): a plain press");
+        assert!(
+            run(&["btn_south"], 3).contains("key_space"),
+            "{n} curve(s): a plain press"
+        );
         run(&[], 5);
         let held = run(&["btn_west"], 25);
-        assert!(held.contains("key_e"), "{n} curve(s): the hold fires: {held:?}");
-        assert!(!held.contains("key_r"), "{n} curve(s): a held press never taps");
+        assert!(
+            held.contains("key_e"),
+            "{n} curve(s): the hold fires: {held:?}"
+        );
+        assert!(
+            !held.contains("key_r"),
+            "{n} curve(s): a held press never taps"
+        );
         run(&[], 5);
         run(&["btn_west"], 3);
-        assert!(run(&[], 5).contains("key_r"), "{n} curve(s): a tap fires on release");
+        assert!(
+            run(&[], 5).contains("key_r"),
+            "{n} curve(s): a tap fires on release"
+        );
     }
 }
 
@@ -2682,17 +3546,27 @@ fn the_curve_mark_follows_the_gyro_the_node_receives() {
     let uid = 911;
     let speed = |text: &str| {
         let mut snap = jsm_snap(uid, text, false);
-        snap.params.insert("_automap_collector_id".to_string(), serde_json::json!("collector:77"));
+        snap.params.insert(
+            "_automap_collector_id".to_string(),
+            serde_json::json!("collector:77"),
+        );
         let mut dev: BusMap = BusMap::default();
         dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(0.1));
         let mut collector: BusMap = BusMap::default();
-        collector.insert(("collector:77".to_string(), "gyro_z".to_string()), Signal::Float(0.05));
+        collector.insert(
+            ("collector:77".to_string(), "gyro_z".to_string()),
+            Signal::Float(0.05),
+        );
         let mut state: HashMap<usize, NodeState> = HashMap::new();
         let mut v = 0.0;
         for _ in 0..50 {
             let mut c = collector.clone();
             let out = super::eval::jsm_publish(&snap, uid, &dev, &mut c, &mut state, 0.010);
-            v = match out.get(super::eval::curve_dps_out(snap.n_outputs)).copied().flatten() {
+            v = match out
+                .get(super::eval::curve_dps_out(snap.n_outputs))
+                .copied()
+                .flatten()
+            {
                 Some(Signal::Float(f)) => f,
                 other => panic!("no curve speed published: {other:?}"),
             };
@@ -2715,11 +3589,16 @@ fn a_macro_made_after_the_text_is_picked_up_without_another_edit() {
     let mut snap = jsm_snap(uid, "S = @Reload", false);
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut dev: BusMap = BusMap::default();
-    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_south".to_string()),
+        Signal::Bool(true),
+    );
     let pressed = |snap: &NodeSnap, state: &mut HashMap<usize, NodeState>| {
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(snap, uid, &dev, &mut collector, state, 0.010);
-        collector.get(&("macro".to_string(), "macro:aa11bb22".to_string())).map(|s| s.as_bool())
+        collector
+            .get(&("macro".to_string(), "macro:aa11bb22".to_string()))
+            .map(|s| s.as_bool())
     };
     assert_eq!(pressed(&snap, &mut state), None, "no macro yet");
     snap.params.insert(
@@ -2728,7 +3607,11 @@ fn a_macro_made_after_the_text_is_picked_up_without_another_edit() {
     );
     // A tick to compile, released, then pressed again.
     pressed(&snap, &mut state);
-    assert_eq!(pressed(&snap, &mut state), Some(true), "bound once the macro exists");
+    assert_eq!(
+        pressed(&snap, &mut state),
+        Some(true),
+        "bound once the macro exists"
+    );
 }
 
 /// Without the patch's table the name can't resolve, and the line says so rather
@@ -2745,24 +3628,14 @@ fn an_at_binding_with_no_table_is_an_error_rather_than_a_silent_no_op() {
     assert!(c.bindings.is_empty(), "an unresolved line binds nothing");
 }
 
-fn run_node_with(
-    text: &str,
-    strict: bool,
-    sigs: &[(&str, Signal)],
-    ticks: usize,
-) -> PinSigs {
+fn run_node_with(text: &str, strict: bool, sigs: &[(&str, Signal)], ticks: usize) -> PinSigs {
     let _guard = alone();
     run_node_unlocked_with(text, strict, sigs, ticks)
 }
 
 /// The same, for a caller that already holds [`alone`] — the one test that wants
 /// editor focus left ON has to, since `alone` clears it.
-fn run_node_unlocked(
-    text: &str,
-    strict: bool,
-    held: &[&str],
-    ticks: usize,
-) -> PinSigs {
+fn run_node_unlocked(text: &str, strict: bool, held: &[&str], ticks: usize) -> PinSigs {
     let sigs: Vec<(&str, Signal)> = held.iter().map(|p| (*p, Signal::Bool(true))).collect();
     run_node_unlocked_with(text, strict, &sigs, ticks)
 }
@@ -2978,7 +3851,6 @@ fn gyro_aiming_reaches_the_bus_as_mouse_movement() {
     }
 }
 
-
 // The bug that made a bound key stick down for ever: a sink latches what it was
 // last told, so a pin the config can drive has to be answered for on EVERY tick,
 // not only on the one where it happens to be released.
@@ -2997,11 +3869,24 @@ fn a_released_key_stays_released() {
         }
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
-        seen.push(collector.get(&(key.clone(), "key_e".to_string())).map(|s| s.as_bool()));
+        seen.push(
+            collector
+                .get(&(key.clone(), "key_e".to_string()))
+                .map(|s| s.as_bool()),
+        );
     }
-    assert_eq!(seen, vec![Some(true), Some(true), Some(true),
-                          Some(false), Some(false), Some(false)],
-        "the key must be held while the button is, and released for good after");
+    assert_eq!(
+        seen,
+        vec![
+            Some(true),
+            Some(true),
+            Some(true),
+            Some(false),
+            Some(false),
+            Some(false)
+        ],
+        "the key must be held while the button is, and released for good after"
+    );
 }
 
 // The same trap for aiming: `mouse_move` is a one-shot displacement, so a sink
@@ -3030,7 +3915,11 @@ REAL_WORLD_CALIBRATION = 1";
 fn a_dpad_binding_drives_the_axis_and_vector_too() {
     let bus = run_node("S = X_UP", false, &["btn_south"], 2);
     assert!(on(&bus, "dpad_up"), "the direction itself");
-    assert_eq!(bus.get("dpad_y").map(|s| s.as_float()), Some(1.0), "the axis form");
+    assert_eq!(
+        bus.get("dpad_y").map(|s| s.as_float()),
+        Some(1.0),
+        "the axis form"
+    );
     match bus.get("dpad") {
         Some(Signal::Vec2(v)) => assert_eq!(*v, glam::Vec2::new(0.0, 1.0), "and the vector form"),
         other => panic!("the D-pad vector should be published: {other:?}"),
@@ -3045,12 +3934,18 @@ fn a_dpad_binding_drives_the_axis_and_vector_too() {
     let bus = run_node_with(
         "S = X_UP",
         false,
-        &[("btn_south", Signal::Bool(true)), ("dpad_left", Signal::Bool(true))],
+        &[
+            ("btn_south", Signal::Bool(true)),
+            ("dpad_left", Signal::Bool(true)),
+        ],
         2,
     );
     match bus.get("dpad") {
-        Some(Signal::Vec2(v)) => assert_eq!(*v, glam::Vec2::new(-1.0, 1.0),
-            "the pad's own direction survives alongside the config's"),
+        Some(Signal::Vec2(v)) => assert_eq!(
+            *v,
+            glam::Vec2::new(-1.0, 1.0),
+            "the pad's own direction survives alongside the config's"
+        ),
         other => panic!("{other:?}"),
     }
 }
@@ -3102,7 +3997,6 @@ fn keys_pause_while_an_editor_has_focus() {
         "and keys resume once the editor loses focus"
     );
 }
-
 
 // An analog trigger counts as a press without a digital trigger pin, which is
 // how JSM reads ZL/ZR by default.
@@ -3311,7 +4205,10 @@ fn a_stick_can_be_the_virtual_pads_stick() {
     a.pad.sticks[0] = (1.0, 0.0);
     let out = a.pad_ticks(2);
     let v = out.sticks[0].expect("the left virtual stick is driven");
-    assert!(v.x > 0.9, "a stick pushed right pushes the virtual stick right: {v:?}");
+    assert!(
+        v.x > 0.9,
+        "a stick pushed right pushes the virtual stick right: {v:?}"
+    );
     assert!(v.y.abs() < 0.01, "and not up or down: {v:?}");
     assert_eq!(out.sticks[1], None, "the right stick is left alone");
 
@@ -3323,7 +4220,10 @@ fn a_stick_can_be_the_virtual_pads_stick() {
     let mut a = Aiming::new("LEFT_STICK_MODE = LEFT_STICK");
     a.pad.sticks[0] = (0.0, 1.0);
     let v = a.pad_ticks(2).sticks[0].expect("driven");
-    assert!(v.y > 0.9, "a stick pushed up pushes the virtual stick up: {v:?}");
+    assert!(
+        v.y > 0.9,
+        "a stick pushed up pushes the virtual stick up: {v:?}"
+    );
     assert!(v.x.abs() < 0.01, "and not left or right: {v:?}");
 }
 
@@ -3333,7 +4233,11 @@ fn a_stick_can_be_the_virtual_pads_stick() {
 fn the_gyro_can_drive_a_virtual_stick_instead_of_the_mouse() {
     let cfg = format!("{AIM_CFG}\nGYRO_OUTPUT = RIGHT_STICK\nVIRTUAL_STICK_CALIBRATION = 100");
     let mut a = Aiming::new(&cfg);
-    a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 50.0 };
+    a.gyro = Gyro {
+        roll: 0.0,
+        pitch: 0.0,
+        yaw: 50.0,
+    };
     let out = a.pad_ticks(3);
     let v = out.sticks[1].expect("the right virtual stick is driven");
     assert!(v.x > 0.1, "turning the pad pushes the virtual stick: {v:?}");
@@ -3341,7 +4245,11 @@ fn the_gyro_can_drive_a_virtual_stick_instead_of_the_mouse() {
     assert!(v.x < 0.9, "and not all the way over at half speed: {v:?}");
 
     let mut a = Aiming::new(&cfg);
-    a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 50.0 };
+    a.gyro = Gyro {
+        roll: 0.0,
+        pitch: 0.0,
+        yaw: 50.0,
+    };
     let aimed = a.aimed();
     assert_eq!(
         aimed.mouse,
@@ -3366,7 +4274,11 @@ fn a_stick_and_the_gyro_share_one_virtual_stick() {
     let both = {
         let mut a = Aiming::new(&cfg);
         a.pad.sticks[0] = (0.3, 0.0);
-        a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 30.0 };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 30.0,
+        };
         a.pad_ticks(3).sticks[0].expect("driven").x
     };
     assert!(
@@ -3384,7 +4296,10 @@ fn angle_to_axis_turns_a_lean_into_a_push() {
     let mut a = Aiming::new(cfg);
     a.pad.sticks[0] = (0.0, 1.0);
     let straight = a.pad_ticks(2).sticks[0].expect("driven");
-    assert!(straight.x.abs() < 0.01, "straight ahead is no steer: {straight:?}");
+    assert!(
+        straight.x.abs() < 0.01,
+        "straight ahead is no steer: {straight:?}"
+    );
     // Leaned 45 degrees to the right: half of the 90 degree span.
     let mut a = Aiming::new(cfg);
     a.pad.sticks[0] = (0.7071, 0.7071);
@@ -3393,7 +4308,10 @@ fn angle_to_axis_turns_a_lean_into_a_push() {
         (leaned.x - 0.5).abs() < 0.05,
         "45 degrees off the axis is half the range: {leaned:?}"
     );
-    assert!(leaned.y.abs() < 0.001, "and the other axis stays put: {leaned:?}");
+    assert!(
+        leaned.y.abs() < 0.001,
+        "and the other axis stays put: {leaned:?}"
+    );
 }
 
 /// Winding: turning the stick round winds a value up, and it only comes back
@@ -3522,7 +4440,10 @@ fn steer_on_a_thumbstick_says_it_will_never_work() {
     let info = one("LEFT_STICK_MODE = LEFT_STEER_X");
     match &info.status {
         LineStatus::Error(why) => {
-            assert!(why.contains("MOTION_STICK_MODE"), "says where it does work: {why}");
+            assert!(
+                why.contains("MOTION_STICK_MODE"),
+                "says where it does work: {why}"
+            );
             assert!(why.contains("WIND_X"), "and what to use instead: {why}");
         }
         other => panic!("STEER_X on a thumbstick should be an error, got {other:?}"),
@@ -3536,7 +4457,10 @@ fn pad_output_lines_say_what_they_need_and_what_they_cost() {
     let stick = one("LEFT_STICK_MODE = LEFT_STICK");
     assert_eq!(stick.status, LineStatus::Ok);
     assert!(
-        stick.notes.iter().any(|n| n.contains("virtual pad wired downstream")),
+        stick
+            .notes
+            .iter()
+            .any(|n| n.contains("virtual pad wired downstream")),
         "a stick driving a pad says so: {:?}",
         stick.notes
     );
@@ -3552,7 +4476,10 @@ fn pad_output_lines_say_what_they_need_and_what_they_cost() {
     let motion = one("GYRO_OUTPUT = PS_MOTION");
     assert_eq!(motion.status, LineStatus::Ok);
     assert!(
-        motion.notes.iter().any(|n| n.contains("passes straight through")),
+        motion
+            .notes
+            .iter()
+            .any(|n| n.contains("passes straight through")),
         "PS_MOTION says the pad's own motion goes downstream: {:?}",
         motion.notes
     );
@@ -3605,7 +4532,11 @@ fn the_undeadzone_lifts_a_small_push_over_the_games_deadzone() {
             "{AIM_CFG}\nGYRO_OUTPUT = LEFT_STICK\nVIRTUAL_STICK_CALIBRATION = 400\n{extra}"
         );
         let mut a = Aiming::new(&cfg);
-        a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 40.0 };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 40.0,
+        };
         a.pad_ticks(3).sticks[0].expect("driven").x
     };
     let bare = nudge("");
@@ -3637,7 +4568,11 @@ fn every_pad_setting_is_read() {
          UNWIND_RATE = 900\n\
          FLICK_STICK_OUTPUT = LEFT_STICK",
     );
-    assert!(errors(&c).is_empty(), "all of these are live: {:?}", errors(&c));
+    assert!(
+        errors(&c).is_empty(),
+        "all of these are live: {:?}",
+        errors(&c)
+    );
     assert_eq!(c.pad.calibration, 180.0);
     assert_eq!(c.pad.out[0].undeadzone_inner, 0.1);
     assert_eq!(c.pad.out[0].undeadzone_outer, 0.2);
@@ -3681,14 +4616,23 @@ fn a_flick_to_a_stick_holds_a_steady_turn() {
     a.pad.sticks[1] = (-1.0, 0.0);
     let first = a.to_pad();
     let v = first.sticks[1].expect("the flick drives the stick");
-    assert!(v.x.abs() > 0.9, "a flick pushes the stick right over: {v:?}");
+    assert!(
+        v.x.abs() > 0.9,
+        "a flick pushes the stick right over: {v:?}"
+    );
 
     // A quarter turn at 180 deg/s takes half a second — still going a tick later,
     // and done well before a second is out.
     let mid = a.pad_ticks(10).sticks[1].expect("driven");
-    assert!(mid.x.abs() > 0.9, "and holds it while the turn runs: {mid:?}");
+    assert!(
+        mid.x.abs() > 0.9,
+        "and holds it while the turn runs: {mid:?}"
+    );
     let end = a.pad_ticks(500).sticks[1].expect("driven");
-    assert!(end.x.abs() < 0.1, "then stops when the angle is covered: {end:?}");
+    assert!(
+        end.x.abs() < 0.1,
+        "then stops when the angle is covered: {end:?}"
+    );
 }
 
 // ── phase 6: gravity, the motion stick and the touchpad ──────────────────────
@@ -3731,16 +4675,31 @@ fn gravity_lands_in_jsms_frame() {
     // JSM's frame is (right, up, forward) and gravity points down, so a pad held
     // flat has gravity straight down its Y.
     let flat = gravity_for("flat");
-    assert!(flat.known, "a pad reporting an accelerometer knows which way is down");
-    assert!((flat.v - glam::Vec3::new(0.0, -1.0, 0.0)).length() < 0.01, "flat: {:?}", flat.v);
+    assert!(
+        flat.known,
+        "a pad reporting an accelerometer knows which way is down"
+    );
+    assert!(
+        (flat.v - glam::Vec3::new(0.0, -1.0, 0.0)).length() < 0.01,
+        "flat: {:?}",
+        flat.v
+    );
 
     // Nose up: the forward axis points at the sky, so gravity is along -Z.
     let nose_up = gravity_for("nose up");
-    assert!((nose_up.v - glam::Vec3::new(0.0, 0.0, -1.0)).length() < 0.01, "nose up: {:?}", nose_up.v);
+    assert!(
+        (nose_up.v - glam::Vec3::new(0.0, 0.0, -1.0)).length() < 0.01,
+        "nose up: {:?}",
+        nose_up.v
+    );
 
     // Right grip down: gravity is along the pad's right, +X.
     let grip = gravity_for("right grip down");
-    assert!((grip.v - glam::Vec3::new(1.0, 0.0, 0.0)).length() < 0.01, "right grip down: {:?}", grip.v);
+    assert!(
+        (grip.v - glam::Vec3::new(1.0, 0.0, 0.0)).length() < 0.01,
+        "right grip down: {:?}",
+        grip.v
+    );
 
     // And a pad with no accelerometer says so, rather than claiming to be flat —
     // the difference between a motion stick that rests and one that runs away.
@@ -3754,7 +4713,10 @@ fn gravity_lands_in_jsms_frame() {
 fn the_motion_stick_follows_how_the_pad_is_tilted() {
     let cfg = super::analog::StickCfg::default();
     let (x, y) = super::motion::motion_stick(gravity_for("flat"), cfg);
-    assert!(x.abs() < 0.01 && y.abs() < 0.01, "held flat it rests: {x}, {y}");
+    assert!(
+        x.abs() < 0.01 && y.abs() < 0.01,
+        "held flat it rests: {x}, {y}"
+    );
 
     // Tipping the nose down pushes the stick down and tipping it up pushes it up,
     // which is JSM's `calY = -grav.z` — the pad tips the way the stick goes, like
@@ -3772,7 +4734,10 @@ fn the_motion_stick_follows_how_the_pad_is_tilted() {
 
     // A quarter turn is half of the half-turn the stick's range covers.
     let (x, _) = super::motion::motion_stick(gravity_for("right grip down"), cfg);
-    assert!((x - 0.5).abs() < 0.02, "a quarter turn is half deflection: {x}");
+    assert!(
+        (x - 0.5).abs() < 0.02,
+        "a quarter turn is half deflection: {x}"
+    );
 
     // And with no accelerometer it stays centred rather than picking a direction.
     let (x, y) = super::motion::motion_stick(super::motion::Gravity::default(), cfg);
@@ -3790,7 +4755,10 @@ fn the_motion_stick_can_be_recentred() {
     }
     let cfg = super::analog::StickCfg::default();
     let (_, before) = super::motion::motion_stick(g, cfg);
-    assert!(before.abs() > 0.4, "nose up is a long way off centre: {before}");
+    assert!(
+        before.abs() > 0.4,
+        "nose up is a long way off centre: {before}"
+    );
 
     m.set_neutral(g);
     let g = m.tick(Some(a), glam::Vec3::ZERO, DT);
@@ -3806,7 +4774,10 @@ fn the_motion_stick_can_be_recentred() {
 /// down for ever.
 #[test]
 fn leaning_the_pad_presses_the_lean_buttons() {
-    let s = super::motion::Settings { lean_threshold: 15.0, ..Default::default() };
+    let s = super::motion::Settings {
+        lean_threshold: 15.0,
+        ..Default::default()
+    };
     let o = super::analog::Orientation::default();
 
     let (l, r) = super::motion::lean(gravity_for("flat"), &s, o);
@@ -3844,18 +4815,42 @@ fn player_turn_reads_a_turn_about_gravity_whatever_the_tilt() {
     // Held flat, gravity is down JSM's -Y, so a yaw about the pad's own up axis is
     // a turn: JSM's Y component of the gyro.
     let flat = gravity_for("flat");
-    let (x, _) = gravity_space(Space::PlayerTurn, flat, JsmGyro { x: 0.0, y: 10.0, z: 0.0 });
+    let (x, _) = gravity_space(
+        Space::PlayerTurn,
+        flat,
+        JsmGyro {
+            x: 0.0,
+            y: 10.0,
+            z: 0.0,
+        },
+    );
     assert!(x.abs() > 1.0, "flat, a yaw turns the camera: {x}");
 
     // Nose up, the pad's *roll* axis is the one pointing at the sky, so the same
     // turn now arrives on Z — and the space must still see it as a turn.
     let nose_up = gravity_for("nose up");
-    let (x, _) = gravity_space(Space::PlayerTurn, nose_up, JsmGyro { x: 0.0, y: 0.0, z: 10.0 });
+    let (x, _) = gravity_space(
+        Space::PlayerTurn,
+        nose_up,
+        JsmGyro {
+            x: 0.0,
+            y: 0.0,
+            z: 10.0,
+        },
+    );
     assert!(x.abs() > 1.0, "nose up, a roll turns the camera: {x}");
 
     // And a pure pitch is not a turn in either pose.
     for (name, g) in [("flat", flat), ("nose up", nose_up)] {
-        let (x, y) = gravity_space(Space::PlayerTurn, g, JsmGyro { x: 10.0, y: 0.0, z: 0.0 });
+        let (x, y) = gravity_space(
+            Space::PlayerTurn,
+            g,
+            JsmGyro {
+                x: 10.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        );
         assert!(x.abs() < 0.01, "{name}: a pitch is not a turn: {x}");
         assert!(y.abs() > 1.0, "{name}: but it is a pitch: {y}");
     }
@@ -3867,12 +4862,28 @@ fn player_turn_reads_a_turn_about_gravity_whatever_the_tilt() {
 fn a_world_space_gives_up_when_the_pad_is_on_its_side() {
     use super::motion::{gravity_space, JsmGyro, Space};
     let upright = gravity_for("flat");
-    let (_, y) = gravity_space(Space::WorldTurn, upright, JsmGyro { x: 10.0, y: 0.0, z: 0.0 });
+    let (_, y) = gravity_space(
+        Space::WorldTurn,
+        upright,
+        JsmGyro {
+            x: 10.0,
+            y: 0.0,
+            z: 0.0,
+        },
+    );
     assert!(y.abs() > 1.0, "held flat a pitch reads as pitch: {y}");
 
     // Gravity along the pad's right: neither flat nor upright.
     let sideways = gravity_for("right grip down");
-    let (_, y) = gravity_space(Space::WorldTurn, sideways, JsmGyro { x: 10.0, y: 0.0, z: 0.0 });
+    let (_, y) = gravity_space(
+        Space::WorldTurn,
+        sideways,
+        JsmGyro {
+            x: 10.0,
+            y: 0.0,
+            z: 0.0,
+        },
+    );
     assert!(y.abs() < 0.01, "on its side it stops guessing: {y}");
 }
 
@@ -3880,7 +4891,10 @@ fn a_world_space_gives_up_when_the_pad_is_on_its_side() {
 #[test]
 fn the_touchpad_grid_names_the_cell_a_finger_is_in() {
     let mut t = super::touch::Touch::default();
-    let s = super::touch::Settings { grid: (2, 2), ..Default::default() };
+    let s = super::touch::Settings {
+        grid: (2, 2),
+        ..Default::default()
+    };
     let cfg = super::analog::StickCfg::default();
     let at = |x: f32, y: f32| super::touch::Finger { active: true, x, y };
     let off = super::touch::Finger::default();
@@ -3902,7 +4916,11 @@ fn the_touchpad_grid_names_the_cell_a_finger_is_in() {
 
     // The far corners stay in range rather than falling off the end of T1..T25.
     let out = t.tick(&s, [at(1.0, -1.0), off], cfg, false, DT);
-    assert_eq!(out.cells[0], Some(4), "the very corner is still the last cell");
+    assert_eq!(
+        out.cells[0],
+        Some(4),
+        "the very corner is still the last cell"
+    );
     let out = t.tick(&s, [at(-1.0, 1.0), off], cfg, false, DT);
     assert_eq!(out.cells[0], Some(1), "and the first corner the first");
 }
@@ -3914,23 +4932,52 @@ fn a_touch_stick_measures_the_drag_not_the_place() {
     let mut t = super::touch::Touch::default();
     // A radius of 192 points is a tenth of the nominal width, so a tenth of the
     // touchpad is full deflection — easy numbers to check.
-    let s = super::touch::Settings { stick_radius: 192.0, ..Default::default() };
+    let s = super::touch::Settings {
+        stick_radius: 192.0,
+        ..Default::default()
+    };
     let cfg = super::analog::StickCfg::default();
     let at = |x: f32, y: f32| super::touch::Finger { active: true, x, y };
 
     // Landing far to the right is not a push: the stick starts where the finger
     // lands.
-    let out = t.tick(&s, [at(0.8, 0.0), super::touch::Finger::default()], cfg, false, DT);
-    assert_eq!(out.sticks[0], (0.0, 0.0), "the tick a finger lands is not a drag");
+    let out = t.tick(
+        &s,
+        [at(0.8, 0.0), super::touch::Finger::default()],
+        cfg,
+        false,
+        DT,
+    );
+    assert_eq!(
+        out.sticks[0],
+        (0.0, 0.0),
+        "the tick a finger lands is not a drag"
+    );
 
     // Dragging a fifth of the way right is a full push at this radius.
-    let out = t.tick(&s, [at(1.0, 0.0), super::touch::Finger::default()], cfg, false, DT);
-    assert!(out.sticks[0].0 > 0.9, "dragging right pushes right: {:?}", out.sticks[0]);
+    let out = t.tick(
+        &s,
+        [at(1.0, 0.0), super::touch::Finger::default()],
+        cfg,
+        false,
+        DT,
+    );
+    assert!(
+        out.sticks[0].0 > 0.9,
+        "dragging right pushes right: {:?}",
+        out.sticks[0]
+    );
 
     // Lifting re-centres it, so the next touch starts fresh.
     let out = t.tick(&s, [super::touch::Finger::default(); 2], cfg, false, DT);
     let _ = out;
-    let out = t.tick(&s, [at(-0.9, 0.0), super::touch::Finger::default()], cfg, false, DT);
+    let out = t.tick(
+        &s,
+        [at(-0.9, 0.0), super::touch::Finger::default()],
+        cfg,
+        false,
+        DT,
+    );
     assert_eq!(out.sticks[0], (0.0, 0.0), "a new touch starts from centre");
 }
 
@@ -3938,15 +4985,26 @@ fn a_touch_stick_measures_the_drag_not_the_place() {
 #[test]
 fn a_touch_stick_agrees_with_a_stick_about_which_way_is_up() {
     let mut t = super::touch::Touch::default();
-    let s = super::touch::Settings { stick_radius: 108.0, ..Default::default() };
+    let s = super::touch::Settings {
+        stick_radius: 108.0,
+        ..Default::default()
+    };
     let cfg = super::analog::StickCfg::default();
-    let at = |y: f32| super::touch::Finger { active: true, x: 0.0, y };
+    let at = |y: f32| super::touch::Finger {
+        active: true,
+        x: 0.0,
+        y,
+    };
     let off = super::touch::Finger::default();
 
     t.tick(&s, [at(0.0), off], cfg, false, DT);
     // Towards the top of the touchpad is a larger y on the bus.
     let out = t.tick(&s, [at(0.5), off], cfg, false, DT);
-    assert!(out.sticks[0].1 > 0.9, "dragging up pushes the stick up: {:?}", out.sticks[0]);
+    assert!(
+        out.sticks[0].1 > 0.9,
+        "dragging up pushes the stick up: {:?}",
+        out.sticks[0]
+    );
 }
 
 /// `TOUCHPAD_MODE = MOUSE` drags the pointer, and ignores a second finger rather
@@ -3965,11 +5023,19 @@ fn the_touchpad_can_drag_the_mouse() {
 
     t.tick(&s, [at(0.0, 0.0), off], cfg, false, DT);
     let out = t.tick(&s, [at(0.1, 0.0), off], cfg, false, DT);
-    assert!(out.mouse.x > 1.0, "dragging right moves the pointer right: {:?}", out.mouse);
+    assert!(
+        out.mouse.x > 1.0,
+        "dragging right moves the pointer right: {:?}",
+        out.mouse
+    );
     // The bus counts both the touchpad's y and the mouse's up.
     t.tick(&s, [at(0.1, 0.0), off], cfg, false, DT);
     let out = t.tick(&s, [at(0.1, -0.2), off], cfg, false, DT);
-    assert!(out.mouse.y < -1.0, "dragging down moves the pointer down: {:?}", out.mouse);
+    assert!(
+        out.mouse.y < -1.0,
+        "dragging down moves the pointer down: {:?}",
+        out.mouse
+    );
 
     // In grid mode the pointer stays put.
     let mut t = super::touch::Touch::default();
@@ -3994,12 +5060,24 @@ fn the_two_touchpads_can_be_set_apart() {
         [super::touch::Mode::Mouse, super::touch::Mode::Trackball],
         "a mouse on the left pad and a ball on the right"
     );
-    assert_eq!(c.touch.friction, [3.0, 4.0], "the friction rides with the pad that asked for it");
+    assert_eq!(
+        c.touch.friction,
+        [3.0, 4.0],
+        "the friction rides with the pad that asked for it"
+    );
 
     let c = compile("TOUCHPAD_MODE = TRACKBALL");
     assert!(errors(&c).is_empty(), "{:?}", errors(&c));
-    assert_eq!(c.touch.modes, [super::touch::Mode::Trackball; 2], "an unprefixed line sets both");
-    assert_eq!(c.touch.friction, [3.0, 3.0], "and the ball slows as the modules' do");
+    assert_eq!(
+        c.touch.modes,
+        [super::touch::Mode::Trackball; 2],
+        "an unprefixed line sets both"
+    );
+    assert_eq!(
+        c.touch.friction,
+        [3.0, 3.0],
+        "and the ball slows as the modules' do"
+    );
 
     for bad in [
         "LEFT_TOUCHPAD_MODE = WOBBLE",
@@ -4055,7 +5133,11 @@ fn a_pads_haptics_line_names_its_numbers() {
 #[test]
 fn a_trackball_keeps_rolling_after_the_finger_lifts() {
     let cfg = super::analog::StickCfg::default();
-    let at = |x: f32| super::touch::Finger { active: true, x, y: 0.0 };
+    let at = |x: f32| super::touch::Finger {
+        active: true,
+        x,
+        y: 0.0,
+    };
     let off = super::touch::Finger::default();
 
     // The whole gesture at one friction: a sweep across the pad and the lift, then
@@ -4072,7 +5154,9 @@ fn a_trackball_keeps_rolling_after_the_finger_lifts() {
             // 0.02 of the pad's span a tick is 2 pad widths a second: a flick.
             t.tick(&s, [at(-0.6 + 0.02 * (k + 1) as f32), off], cfg, false, DT);
         }
-        (0..400).map(|_| t.tick(&s, [off, off], cfg, false, DT).mouse.x).sum()
+        (0..400)
+            .map(|_| t.tick(&s, [off, off], cfg, false, DT).mouse.x)
+            .sum()
     };
     let sweeps = {
         let mut t = super::touch::Touch::default();
@@ -4083,12 +5167,18 @@ fn a_trackball_keeps_rolling_after_the_finger_lifts() {
         t.tick(&s, [at(-0.6), off], cfg, false, DT);
         t.tick(&s, [at(-0.4), off], cfg, false, DT).mouse.x
     };
-    assert!(sweeps > 1.0, "a trackball drags the pointer while the finger is down: {sweeps}");
+    assert!(
+        sweeps > 1.0,
+        "a trackball drags the pointer while the finger is down: {sweeps}"
+    );
 
     let loose = roll_after_lift(0.5);
     let tight = roll_after_lift(20.0);
     assert!(loose > 0.0, "the flick lets a ball go: {loose}");
-    assert!(tight < loose, "more friction stops it sooner: {tight} vs {loose}");
+    assert!(
+        tight < loose,
+        "more friction stops it sooner: {tight} vs {loose}"
+    );
 
     // A finger that had stopped before lifting lets nothing go: aiming, not flicking.
     let mut t = super::touch::Touch::default();
@@ -4115,7 +5205,12 @@ fn a_trackball_keeps_rolling_after_the_finger_lifts() {
 fn a_press_ticks_the_pad_once_per_step() {
     let setting = |strength: f32, steps: f32, curve: f32| super::touch::Settings {
         press_haptics: [
-            super::touch::PadHaptics { strength, density: steps, soft: 0.0, curve },
+            super::touch::PadHaptics {
+                strength,
+                density: steps,
+                soft: 0.0,
+                curve,
+            },
             Default::default(),
         ],
         ..Default::default()
@@ -4132,33 +5227,70 @@ fn a_press_ticks_the_pad_once_per_step() {
             up.push(d);
         }
     }
-    assert_eq!(up, vec![0.25, 0.5, 0.75], "four steps across the press, one tick each: {up:?}");
+    assert_eq!(
+        up,
+        vec![0.25, 0.5, 0.75],
+        "four steps across the press, one tick each: {up:?}"
+    );
     // Easing off ticks too, on the way back down, and once per step at most.
-    assert!(t.press_tick(&s, 0, 0.5, true).is_some(), "a step down is a tick");
-    assert!(t.press_tick(&s, 0, 0.6, true).is_none(), "the step it came back to ticks once");
-    assert!(t.press_tick(&s, 0, 0.25, true).is_some(), "and the next step down ticks again");
+    assert!(
+        t.press_tick(&s, 0, 0.5, true).is_some(),
+        "a step down is a tick"
+    );
+    assert!(
+        t.press_tick(&s, 0, 0.6, true).is_none(),
+        "the step it came back to ticks once"
+    );
+    assert!(
+        t.press_tick(&s, 0, 0.25, true).is_some(),
+        "and the next step down ticks again"
+    );
     // A touch that starts with the pad clicked: its first step is not a press.
     t.press_tick(&s, 0, 0.0, false);
-    assert!(t.press_tick(&s, 0, 0.1, true).is_none(), "the step it lands in is not a tick");
+    assert!(
+        t.press_tick(&s, 0, 0.1, true).is_none(),
+        "the step it lands in is not a tick"
+    );
 
     // The curve: positive the deeper press is louder, negative the ramp in reverse.
     let mut t = super::touch::Touch::default();
     let s = setting(1.0, 4.0, 0.6);
     t.press_tick(&s, 0, 0.05, true);
-    let early = t.press_tick(&s, 0, 0.3, true).map(|(v, _)| v).unwrap_or(0.0);
-    let late = t.press_tick(&s, 0, 0.95, true).map(|(v, _)| v).unwrap_or(0.0);
-    assert!(late > early, "positive lifts the far end: {early} then {late}");
+    let early = t
+        .press_tick(&s, 0, 0.3, true)
+        .map(|(v, _)| v)
+        .unwrap_or(0.0);
+    let late = t
+        .press_tick(&s, 0, 0.95, true)
+        .map(|(v, _)| v)
+        .unwrap_or(0.0);
+    assert!(
+        late > early,
+        "positive lifts the far end: {early} then {late}"
+    );
     let mut t = super::touch::Touch::default();
     let s = setting(1.0, 4.0, -0.6);
     t.press_tick(&s, 0, 0.05, true);
-    let early = t.press_tick(&s, 0, 0.3, true).map(|(v, _)| v).unwrap_or(0.0);
-    let late = t.press_tick(&s, 0, 0.95, true).map(|(v, _)| v).unwrap_or(0.0);
-    assert!(early > late, "a negative curve runs the ramp in reverse: {early} then {late}");
+    let early = t
+        .press_tick(&s, 0, 0.3, true)
+        .map(|(v, _)| v)
+        .unwrap_or(0.0);
+    let late = t
+        .press_tick(&s, 0, 0.95, true)
+        .map(|(v, _)| v)
+        .unwrap_or(0.0);
+    assert!(
+        early > late,
+        "a negative curve runs the ramp in reverse: {early} then {late}"
+    );
 
     // Off is off: strength 0 plays nothing at all.
     let s = setting(0.0, 4.0, 0.0);
     let mut t = super::touch::Touch::default();
-    assert!(t.press_tick(&s, 0, 0.5, true).is_none(), "strength 0 turns it off");
+    assert!(
+        t.press_tick(&s, 0, 0.5, true).is_none(),
+        "strength 0 turns it off"
+    );
 }
 
 /// `TOUCHPAD_HAPTICS_TRACK` ticks the pad as the finger travels — a slice of a pad
@@ -4167,12 +5299,21 @@ fn a_press_ticks_the_pad_once_per_step() {
 #[test]
 fn a_travelling_finger_ticks_the_pad_it_travels_on() {
     let cfg = super::analog::StickCfg::default();
-    let at = |x: f32| super::touch::Finger { active: true, x, y: 0.0 };
+    let at = |x: f32| super::touch::Finger {
+        active: true,
+        x,
+        y: 0.0,
+    };
     let off = super::touch::Finger::default();
     let s = super::touch::Settings {
         modes: [super::touch::Mode::GridAndStick; 2],
         track_haptics: [
-            super::touch::PadHaptics { strength: 1.0, density: 4.0, soft: 0.0, curve: 0.0 },
+            super::touch::PadHaptics {
+                strength: 1.0,
+                density: 4.0,
+                soft: 0.0,
+                curve: 0.0,
+            },
             Default::default(),
         ],
         ..Default::default()
@@ -4187,15 +5328,27 @@ fn a_travelling_finger_ticks_the_pad_it_travels_on() {
     for k in 1..=100 {
         let out = t.tick(&s, [at(-0.5 + k as f32 * 0.01), off], cfg, false, DT);
         ticks.extend(out.ticks[0].iter().map(|(v, _)| *v));
-        assert!(out.ticks[1].is_empty(), "the right pad was never asked to tick");
+        assert!(
+            out.ticks[1].is_empty(),
+            "the right pad was never asked to tick"
+        );
     }
-    assert_eq!(ticks.len(), 2, "a quarter of the pad per tick, half the pad travelled: {ticks:?}");
+    assert_eq!(
+        ticks.len(),
+        2,
+        "a quarter of the pad per tick, half the pad travelled: {ticks:?}"
+    );
 
     // The curve runs from where the finger landed to a pad width away, and a
     // negative one runs it in reverse.
     let s = super::touch::Settings {
         track_haptics: [
-            super::touch::PadHaptics { strength: 1.0, density: 20.0, soft: 0.0, curve: 0.6 },
+            super::touch::PadHaptics {
+                strength: 1.0,
+                density: 20.0,
+                soft: 0.0,
+                curve: 0.6,
+            },
             Default::default(),
         ],
         ..Default::default()
@@ -4214,7 +5367,12 @@ fn a_travelling_finger_ticks_the_pad_it_travels_on() {
     );
     let s = super::touch::Settings {
         track_haptics: [
-            super::touch::PadHaptics { strength: 1.0, density: 20.0, soft: 0.0, curve: -0.6 },
+            super::touch::PadHaptics {
+                strength: 1.0,
+                density: 20.0,
+                soft: 0.0,
+                curve: -0.6,
+            },
             Default::default(),
         ],
         ..Default::default()
@@ -4249,22 +5407,37 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
          RIGHT_TOUCHPAD_HAPTICS_TRACK = 100 4",
         false,
     );
-    snap.params.insert("_automap_device_id".into(), serde_json::json!(PAD));
-    snap.params.insert("_upstream_device_ids".into(), serde_json::json!([PAD]));
+    snap.params
+        .insert("_automap_device_id".into(), serde_json::json!(PAD));
+    snap.params
+        .insert("_upstream_device_ids".into(), serde_json::json!([PAD]));
     let inj = format!("{}{PAD}", crate::eval::feedback::FEEDBACK_INJECT);
 
     // A finger sweeping half of one pad's width: at 4 ticks a width, two ticks.
     let sweep = |side: usize, state: &mut HashMap<usize, NodeState>| -> [usize; 2] {
-        let (l, r) = if side == 0 { ("touch1", "touch2") } else { ("touch2", "touch1") };
+        let (l, r) = if side == 0 {
+            ("touch1", "touch2")
+        } else {
+            ("touch2", "touch1")
+        };
         let mut rises = [0usize; 2];
         let mut was = [false; 2];
         for k in 0..50 {
             let mut dev: BusMap = BusMap::default();
             dev.insert((PAD.to_string(), format!("{l}_active")), Signal::Bool(true));
-            dev.insert((PAD.to_string(), format!("{l}_x")), Signal::Float(-1.0 + k as f32 * 0.02));
-            dev.insert((PAD.to_string(), format!("{r}_active")), Signal::Bool(false));
+            dev.insert(
+                (PAD.to_string(), format!("{l}_x")),
+                Signal::Float(-1.0 + k as f32 * 0.02),
+            );
+            dev.insert(
+                (PAD.to_string(), format!("{r}_active")),
+                Signal::Bool(false),
+            );
             // A Steam Controller: two pads, each a pointer of its own.
-            dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+            dev.insert(
+                (PAD.to_string(), "__touch_pads".to_string()),
+                Signal::Float(2.0),
+            );
             let mut collector: BusMap = BusMap::default();
             super::eval::jsm_publish(&snap, uid, &dev, &mut collector, state, 0.010);
             for (i, pin) in ["tp_l_click", "tp_r_click"].iter().enumerate() {
@@ -4280,12 +5453,21 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
 
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let rises = sweep(0, &mut state);
-    assert!(rises[0] >= 1, "the left pad's ticks play on its own actuator: {rises:?}");
+    assert!(
+        rises[0] >= 1,
+        "the left pad's ticks play on its own actuator: {rises:?}"
+    );
     assert_eq!(rises[1], 0, "the right pad hears nothing: {rises:?}");
 
     let rises = sweep(1, &mut state);
-    assert_eq!(rises[0], 0, "and the left keeps quiet while the right travels: {rises:?}");
-    assert!(rises[1] >= 1, "the right pad's ticks play on its own actuator: {rises:?}");
+    assert_eq!(
+        rises[0], 0,
+        "and the left keeps quiet while the right travels: {rises:?}"
+    );
+    assert!(
+        rises[1] >= 1,
+        "the right pad's ticks play on its own actuator: {rises:?}"
+    );
 
     // Its press on the same pad: the depth going through its steps ticks that pad.
     let mut state: HashMap<usize, NodeState> = HashMap::new();
@@ -4293,10 +5475,22 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
     let mut was = [false; 2];
     for k in 0..50 {
         let mut dev: BusMap = BusMap::default();
-        dev.insert((PAD.to_string(), "touch1_active".to_string()), Signal::Bool(true));
-        dev.insert((PAD.to_string(), "touch1_x".to_string()), Signal::Float(0.0));
-        dev.insert((PAD.to_string(), "touch1_pressure".to_string()), Signal::Float(k as f32 / 50.0));
-        dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+        dev.insert(
+            (PAD.to_string(), "touch1_active".to_string()),
+            Signal::Bool(true),
+        );
+        dev.insert(
+            (PAD.to_string(), "touch1_x".to_string()),
+            Signal::Float(0.0),
+        );
+        dev.insert(
+            (PAD.to_string(), "touch1_pressure".to_string()),
+            Signal::Float(k as f32 / 50.0),
+        );
+        dev.insert(
+            (PAD.to_string(), "__touch_pads".to_string()),
+            Signal::Float(2.0),
+        );
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
         for (i, pin) in ["tp_l_click", "tp_r_click"].iter().enumerate() {
@@ -4307,8 +5501,14 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
             was[i] = up;
         }
     }
-    assert!(rises[0] >= 2, "the press ticks per step, on the left pad: {rises:?}");
-    assert_eq!(rises[1], 0, "the right pad hears no press of the left: {rises:?}");
+    assert!(
+        rises[0] >= 2,
+        "the press ticks per step, on the left pad: {rises:?}"
+    );
+    assert_eq!(
+        rises[1], 0,
+        "the right pad hears no press of the left: {rises:?}"
+    );
 
     // A sweep faster than the pad can thump drops the extra ticks rather than banking
     // them up: the pace is the finger's, and when the finger stops the pad stops,
@@ -4318,9 +5518,18 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
     let mut was = false;
     for k in 0..20 {
         let mut dev: BusMap = BusMap::default();
-        dev.insert((PAD.to_string(), "touch1_active".to_string()), Signal::Bool(true));
-        dev.insert((PAD.to_string(), "touch1_x".to_string()), Signal::Float(-1.0 + k as f32));
-        dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+        dev.insert(
+            (PAD.to_string(), "touch1_active".to_string()),
+            Signal::Bool(true),
+        );
+        dev.insert(
+            (PAD.to_string(), "touch1_x".to_string()),
+            Signal::Float(-1.0 + k as f32),
+        );
+        dev.insert(
+            (PAD.to_string(), "__touch_pads".to_string()),
+            Signal::Float(2.0),
+        );
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
         let up = collector.contains_key(&(inj.clone(), "tp_l_click".to_string()));
@@ -4329,16 +5538,28 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
         }
         was = up;
     }
-    assert!(rises >= 3, "a fast sweep earns ticks as fast as the pad can play them: {rises}");
+    assert!(
+        rises >= 3,
+        "a fast sweep earns ticks as fast as the pad can play them: {rises}"
+    );
     let mut tail = 0;
     for k in 20..60 {
         // The finger holds still, then lifts: nothing more is travelled.
         let mut dev: BusMap = BusMap::default();
         if k < 50 {
-            dev.insert((PAD.to_string(), "touch1_active".to_string()), Signal::Bool(true));
-            dev.insert((PAD.to_string(), "touch1_x".to_string()), Signal::Float(1.0));
+            dev.insert(
+                (PAD.to_string(), "touch1_active".to_string()),
+                Signal::Bool(true),
+            );
+            dev.insert(
+                (PAD.to_string(), "touch1_x".to_string()),
+                Signal::Float(1.0),
+            );
         }
-        dev.insert((PAD.to_string(), "__touch_pads".to_string()), Signal::Float(2.0));
+        dev.insert(
+            (PAD.to_string(), "__touch_pads".to_string()),
+            Signal::Float(2.0),
+        );
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
         let up = collector.contains_key(&(inj.clone(), "tp_l_click".to_string()));
@@ -4347,7 +5568,10 @@ fn a_pads_haptics_play_on_that_pads_own_actuator() {
         }
         was = up;
     }
-    assert!(tail <= 1, "no banked-up ticks play after the finger stops: {tail}");
+    assert!(
+        tail <= 1,
+        "no banked-up ticks play after the finger stops: {tail}"
+    );
 }
 
 /// The touchpad is a dual-stage trigger: a finger is the soft pull, a click the
@@ -4362,16 +5586,36 @@ fn a_finger_and_a_click_are_the_touchpads_two_stages() {
         s.a.tick(&s.s, DT, &s.pad);
         (s.a.down(Btn::Touch), s.a.down(Btn::Capture))
     };
-    assert_eq!(step(&mut s, false, false), (false, false), "nothing on the pad");
-    assert_eq!(step(&mut s, true, false), (true, false), "a finger is the soft pull");
-    assert_eq!(step(&mut s, true, true), (true, true), "a click adds the full one");
+    assert_eq!(
+        step(&mut s, false, false),
+        (false, false),
+        "nothing on the pad"
+    );
+    assert_eq!(
+        step(&mut s, true, false),
+        (true, false),
+        "a finger is the soft pull"
+    );
+    assert_eq!(
+        step(&mut s, true, true),
+        (true, true),
+        "a click adds the full one"
+    );
     // Lifting the finger and releasing the click in one tick releases the full
     // stage first and the soft one a tick later. That is the dual-stage machine's
     // own shape — JSM's `DelayFullPress` keeps the soft press while the full one
     // goes — and it is shared with every real trigger, so it is left alone here
     // rather than special-cased for the touchpad.
-    assert_eq!(step(&mut s, false, false), (true, false), "the click goes first");
-    assert_eq!(step(&mut s, false, false), (false, false), "then the finger");
+    assert_eq!(
+        step(&mut s, false, false),
+        (true, false),
+        "the click goes first"
+    );
+    assert_eq!(
+        step(&mut s, false, false),
+        (false, false),
+        "then the finger"
+    );
 }
 
 /// `MUST_SKIP` on the touchpad tells a tap from a press, which only works because
@@ -4381,7 +5625,10 @@ fn the_touchpad_can_tell_a_tap_from_a_click() {
     let mut s = Stage::new("TOUCHPAD_DUAL_STAGE_MODE = MUST_SKIP");
     s.pad.touching = true;
     s.a.tick(&s.s, DT, &s.pad);
-    assert!(!s.a.down(Btn::Touch), "MUST_SKIP waits to see if a click follows");
+    assert!(
+        !s.a.down(Btn::Touch),
+        "MUST_SKIP waits to see if a click follows"
+    );
     s.pad.touch_click = true;
     s.a.tick(&s.s, DT, &s.pad);
     assert!(s.a.down(Btn::Capture), "a quick click fires the full stage");
@@ -4409,17 +5656,34 @@ fn every_motion_and_touch_setting_is_read() {
          TOUCH_DEADZONE_INNER = 0.4\n\
          TOUCH_STICK_AXIS = STANDARD INVERTED",
     );
-    assert!(errors(&c).is_empty(), "all of these are live: {:?}", errors(&c));
+    assert!(
+        errors(&c).is_empty(),
+        "all of these are live: {:?}",
+        errors(&c)
+    );
     assert_eq!(c.motion.space, super::motion::Space::WorldLean);
     assert_eq!(c.motion.lean_threshold, 25.0);
     assert_eq!(c.settings.motion.ring, RingMode::Inner);
-    assert!((c.settings.motion.inner_dz - 0.1).abs() < 1e-6, "18 of 180 degrees");
-    assert!((c.settings.motion.outer_dz - 0.5).abs() < 1e-6, "90 of 180 degrees");
+    assert!(
+        (c.settings.motion.inner_dz - 0.1).abs() < 1e-6,
+        "18 of 180 degrees"
+    );
+    assert!(
+        (c.settings.motion.outer_dz - 0.5).abs() < 1e-6,
+        "90 of 180 degrees"
+    );
     assert!(c.settings.motion.invert_x && !c.settings.motion.invert_y);
-    assert_eq!(c.touch.modes, [super::touch::Mode::Mouse; 2], "the unprefixed line sets both pads");
+    assert_eq!(
+        c.touch.modes,
+        [super::touch::Mode::Mouse; 2],
+        "the unprefixed line sets both pads"
+    );
     assert_eq!(c.touch.grid, (5, 5));
     assert_eq!(c.touch.sens, (2.0, 3.0));
-    assert_eq!(c.settings.touchpad_dual_stage, super::analog::TriggerMode::MaySkip);
+    assert_eq!(
+        c.settings.touchpad_dual_stage,
+        super::analog::TriggerMode::MaySkip
+    );
     assert_eq!(c.settings.touch.mode, super::analog::StickMode::Aim);
     assert_eq!(c.touch.stick_radius, 200.0);
     assert_eq!(c.settings.touch.inner_dz, 0.4);
@@ -4464,7 +5728,9 @@ fn steering_belongs_to_the_motion_stick_alone() {
     let ok = one("MOTION_STICK_MODE = LEFT_STEER_X");
     assert_eq!(ok.status, LineStatus::Ok, "the motion stick can steer");
     assert!(
-        ok.notes.iter().any(|n| n.contains("virtual pad wired downstream")),
+        ok.notes
+            .iter()
+            .any(|n| n.contains("virtual pad wired downstream")),
         "and says it needs a pad: {:?}",
         ok.notes
     );
@@ -4489,7 +5755,10 @@ fn leaning_the_pad_steers_a_virtual_stick() {
     let (sign, tilted) = reach("right grip down").expect("gravity is known");
     assert!(sign > 0.0, "leaning right steers right");
     // 90 degrees of lean, 15 in and 135 out, is (90-15)/(180-135-15) = 2.5 → full.
-    assert!(tilted > 0.99, "a quarter turn is already full lock: {tilted}");
+    assert!(
+        tilted > 0.99,
+        "a quarter turn is already full lock: {tilted}"
+    );
 
     // No accelerometer, no steering.
     assert!(super::motion::steer(
@@ -4562,7 +5831,10 @@ fn reading_the_touchpad_claims_it_unless_the_mode_is_to_pass_it_on() {
     let claimed = run_node_with(
         "GRID_SIZE = 2 1\nT1 = E",
         false,
-        &[("touch1_active", Signal::Bool(true)), ("touch1_x", Signal::Float(-0.5))],
+        &[
+            ("touch1_active", Signal::Bool(true)),
+            ("touch1_x", Signal::Float(-0.5)),
+        ],
         2,
     );
     assert_eq!(
@@ -4574,7 +5846,10 @@ fn reading_the_touchpad_claims_it_unless_the_mode_is_to_pass_it_on() {
     let passed = run_node_with(
         "TOUCHPAD_MODE = PS_TOUCHPAD",
         false,
-        &[("touch1_active", Signal::Bool(true)), ("touch1_x", Signal::Float(-0.5))],
+        &[
+            ("touch1_active", Signal::Bool(true)),
+            ("touch1_x", Signal::Float(-0.5)),
+        ],
         2,
     );
     assert_eq!(
@@ -4602,11 +5877,18 @@ fn gravity_from(up: glam::Vec3) -> super::motion::Gravity {
 #[test]
 fn a_world_space_fades_out_as_the_pad_rolls_onto_its_side() {
     use super::motion::{gravity_space, JsmGyro, Space};
-    let pitch = JsmGyro { x: 10.0, y: 0.0, z: 0.0 };
+    let pitch = JsmGyro {
+        x: 10.0,
+        y: 0.0,
+        z: 0.0,
+    };
 
     // Held flat: fully trusted, the pitch comes through whole.
     let (_, square) = gravity_space(Space::WorldTurn, gravity_for("flat"), pitch);
-    assert!(square.abs() > 9.0, "held flat a pitch comes through whole: {square}");
+    assert!(
+        square.abs() > 9.0,
+        "held flat a pitch comes through whole: {square}"
+    );
 
     // Now a pose just inside the give-up band. Gravity is almost exactly along the
     // pad's own pitch axis, which is the case the fade exists for: the world pitch
@@ -4633,12 +5915,20 @@ fn the_player_spaces_keep_pitch_the_right_way_up() {
     let (_, player) = gravity_space(
         Space::PlayerTurn,
         gravity_for("flat"),
-        JsmGyro { x: 10.0, y: 0.0, z: 0.0 },
+        JsmGyro {
+            x: 10.0,
+            y: 0.0,
+            z: 0.0,
+        },
     );
     // `LOCAL` with JSM's defaults does `gyroY += inGyroX` against a screen whose y
     // counts down, which phase 3 pins by the same reasoning: tilting up aims up.
     let mut a = Aiming::new(&format!("{AIM_CFG}\nGYRO_SMOOTH_TIME = 0"));
-    a.gyro = Gyro { roll: 0.0, pitch: 10.0, yaw: 0.0 };
+    a.gyro = Gyro {
+        roll: 0.0,
+        pitch: 10.0,
+        yaw: 0.0,
+    };
     let local = a.ticks(3);
     assert!(
         player.signum() == -local.y.signum(),
@@ -4680,11 +5970,24 @@ fn steering_keeps_going_past_vertical() {
 #[test]
 fn a_finger_on_a_grid_line_belongs_to_the_cell_before_it() {
     let mut t = super::touch::Touch::default();
-    let s = super::touch::Settings { grid: (2, 1), ..Default::default() };
+    let s = super::touch::Settings {
+        grid: (2, 1),
+        ..Default::default()
+    };
     let cfg = super::analog::StickCfg::default();
-    let at = |x: f32| super::touch::Finger { active: true, x, y: 0.0 };
+    let at = |x: f32| super::touch::Finger {
+        active: true,
+        x,
+        y: 0.0,
+    };
 
-    let out = t.tick(&s, [at(0.0), super::touch::Finger::default()], cfg, false, DT);
+    let out = t.tick(
+        &s,
+        [at(0.0), super::touch::Finger::default()],
+        cfg,
+        false,
+        DT,
+    );
     assert_eq!(
         out.cells[0],
         Some(1),
@@ -4714,7 +6017,11 @@ fn a_finger_alone_never_counts_as_a_click() {
 /// What the feedback side wants written, as a lookup.
 fn fb_pins(text: &str, rumble: Option<(f32, f32)>) -> HashMap<String, f32> {
     let c = compile(text);
-    assert!(errors(&c).is_empty(), "config should compile: {:?}", errors(&c));
+    assert!(
+        errors(&c).is_empty(),
+        "config should compile: {:?}",
+        errors(&c)
+    );
     super::feedback::pins(&c.fb, rumble)
         .into_iter()
         .map(|(p, v)| (p.to_string(), v))
@@ -4743,7 +6050,10 @@ fn the_light_bar_takes_a_name_or_a_hex_value() {
     assert_eq!(plain.get("lightbar_g"), Some(&1.0));
     assert_eq!(plain.get("lightbar_b"), Some(&1.0));
 
-    assert!(matches!(one("LIGHT_BAR = TARTAN").status, LineStatus::Error(_)));
+    assert!(matches!(
+        one("LIGHT_BAR = TARTAN").status,
+        LineStatus::Error(_)
+    ));
 
     // `#RRGGBB` can never work: `#` starts a comment, so the value is gone before
     // the colour is read. The error has to point that out, or it reads as a parser
@@ -4789,7 +6099,10 @@ fn rumble_off_takes_the_rumble_over_and_on_leaves_it_be() {
 #[test]
 fn a_rumble_binding_claims_the_group_only_while_it_rumbles() {
     let quiet = fb_pins("RUMBLE = ON", None);
-    assert!(!quiet.contains_key("rumble_strong"), "nothing asking, nothing claimed");
+    assert!(
+        !quiet.contains_key("rumble_strong"),
+        "nothing asking, nothing claimed"
+    );
 
     let buzzing = fb_pins("RUMBLE = ON", Some((1.0, 0.5)));
     assert_eq!(buzzing.get("rumble_strong"), Some(&1.0));
@@ -4801,16 +6114,28 @@ fn a_rumble_binding_claims_the_group_only_while_it_rumbles() {
 fn a_rumble_binding_carries_jsms_own_amplitudes() {
     // `BIG_RUMBLE` is RFFFF, `SMALL_RUMBLE` is R0080 — high byte strong, low weak.
     let big = steps("S = BIG_RUMBLE");
-    assert_eq!(big[0].out, super::names::Out::Rumble { strong: 1.0, weak: 1.0 });
+    assert_eq!(
+        big[0].out,
+        super::names::Out::Rumble {
+            strong: 1.0,
+            weak: 1.0
+        }
+    );
     let small = steps("S = SMALL_RUMBLE");
     assert_eq!(
         small[0].out,
-        super::names::Out::Rumble { strong: 0.0, weak: 128.0 / 255.0 }
+        super::names::Out::Rumble {
+            strong: 0.0,
+            weak: 128.0 / 255.0
+        }
     );
     let hex = steps("S = R8040");
     assert_eq!(
         hex[0].out,
-        super::names::Out::Rumble { strong: 128.0 / 255.0, weak: 64.0 / 255.0 }
+        super::names::Out::Rumble {
+            strong: 128.0 / 255.0,
+            weak: 64.0 / 255.0
+        }
     );
 }
 
@@ -4828,7 +6153,10 @@ fn every_trigger_effect_lands_on_its_pins() {
     let r = fb_pins("LEFT_TRIGGER_EFFECT = RESISTANCE 3 7", None);
     assert_eq!(mode(&r, "trigger_l_mode"), TriggerMode::Feedback);
     assert!(near(r["trigger_l_start"], 3.0 / 9.0), "zone 3 of 9");
-    assert!(near(r["trigger_l_strength"], 6.0 / 7.0), "force 7 is the pad's 6");
+    assert!(
+        near(r["trigger_l_strength"], 6.0 / 7.0),
+        "force 7 is the pad's 6"
+    );
     let full = fb_pins("LEFT_TRIGGER_EFFECT = RESISTANCE 3 8", None);
     assert_eq!(full["trigger_l_strength"], 1.0, "force 8 is full");
 
@@ -4867,8 +6195,13 @@ fn every_trigger_effect_lands_on_its_pins() {
     // `OFF` writes every pin of the group, so a previous effect can't shape it.
     let off = fb_pins("LEFT_TRIGGER_EFFECT = OFF", None);
     for pin in [
-        "trigger_l_mode", "trigger_l_start", "trigger_l_end", "trigger_l_strength",
-        "trigger_l_freq", "trigger_l_strength2", "trigger_l_period",
+        "trigger_l_mode",
+        "trigger_l_start",
+        "trigger_l_end",
+        "trigger_l_strength",
+        "trigger_l_freq",
+        "trigger_l_strength2",
+        "trigger_l_period",
     ] {
         assert_eq!(off.get(pin), Some(&0.0), "{pin} is zeroed");
     }
@@ -4887,14 +6220,22 @@ fn trigger_effect_numbers_are_held_to_jsms_ranges() {
     assert!(error_of("LEFT_TRIGGER_EFFECT = RESISTANCE 3 9").contains("0 to 8"));
     assert!(error_of("LEFT_TRIGGER_EFFECT = SEMI_AUTOMATIC 1 6 4").contains("2 to 7"));
     assert!(error_of("LEFT_TRIGGER_EFFECT = BOW 5 3 1 1").contains("end zone past"));
-    assert!(error_of("LEFT_TRIGGER_EFFECT = GALLOPING 1 8 5 3 100").contains("second foot past the first foot"));
+    assert!(error_of("LEFT_TRIGGER_EFFECT = GALLOPING 1 8 5 3 100")
+        .contains("second foot past the first foot"));
     assert!(error_of("LEFT_TRIGGER_EFFECT = MACHINE 1 9 3 8 40 60").contains("0 to 7"));
 
     let zero = one("LEFT_TRIGGER_EFFECT = RESISTANCE 3 0");
     assert_eq!(zero.status, LineStatus::Ok);
-    assert!(zero.notes.join(" ").contains("no effect"), "{:?}", zero.notes);
+    assert!(
+        zero.notes.join(" ").contains("no effect"),
+        "{:?}",
+        zero.notes
+    );
     let out = fb_pins("LEFT_TRIGGER_EFFECT = AUTOMATIC 1 5 0", None);
-    assert_eq!(out["trigger_l_mode"], 0.0, "no frequency, no vibration: off");
+    assert_eq!(
+        out["trigger_l_mode"], 0.0,
+        "no frequency, no vibration: off"
+    );
 }
 
 /// `ON` — JSM's default — means "no effect of my own", so the group is left
@@ -4919,7 +6260,10 @@ fn adaptive_trigger_off_overrules_the_effects() {
         "LEFT_TRIGGER_EFFECT = RESISTANCE 3 7\nADAPTIVE_TRIGGER = OFF",
         None,
     );
-    assert_eq!(out["trigger_l_mode"], 0.0, "the effect is switched off: {out:?}");
+    assert_eq!(
+        out["trigger_l_mode"], 0.0,
+        "the effect is switched off: {out:?}"
+    );
     assert_eq!(out["trigger_l_strength"], 0.0);
 }
 
@@ -4948,8 +6292,10 @@ fn feedback_reaches_the_pad_it_came_from() {
     let _guard = alone();
     let uid = 4242;
     let mut snap = jsm_snap(uid, "LIGHT_BAR = RED\nRUMBLE = OFF", false);
-    snap.params
-        .insert("_jsm_dest_dev".into(), serde_json::Value::String(PAD.into()));
+    snap.params.insert(
+        "_jsm_dest_dev".into(),
+        serde_json::Value::String(PAD.into()),
+    );
     let mut dev: BusMap = BusMap::default();
     let mut collector: BusMap = BusMap::default();
     let mut state: HashMap<usize, NodeState> = HashMap::new();
@@ -4958,12 +6304,16 @@ fn feedback_reaches_the_pad_it_came_from() {
     }
     let key = format!("feedback_override:{PAD}");
     assert_eq!(
-        collector.get(&(key.clone(), "lightbar_r".to_string())).map(|s| s.as_float()),
+        collector
+            .get(&(key.clone(), "lightbar_r".to_string()))
+            .map(|s| s.as_float()),
         Some(1.0),
         "the light bar reaches the pad it came from"
     );
     assert_eq!(
-        collector.get(&(key, "rumble_strong".to_string())).map(|s| s.as_float()),
+        collector
+            .get(&(key, "rumble_strong".to_string()))
+            .map(|s| s.as_float()),
         Some(0.0),
         "and rumble is held at zero rather than left to the game"
     );
@@ -4982,7 +6332,9 @@ fn feedback_with_no_pad_upstream_goes_nowhere() {
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     assert!(
-        !collector.keys().any(|(k, _)| k.starts_with("feedback_override:")),
+        !collector
+            .keys()
+            .any(|(k, _)| k.starts_with("feedback_override:")),
         "nothing published with nowhere to send it"
     );
 }
@@ -5007,7 +6359,11 @@ fn every_feedback_setting_is_read() {
     );
     assert_eq!(
         c.fb.trigger[1],
-        super::feedback::Effect::Automatic { start: 2, force: 3, frequency: 120 }
+        super::feedback::Effect::Automatic {
+            start: 2,
+            force: 3,
+            frequency: 120
+        }
     );
 
     for bad in [
@@ -5028,7 +6384,11 @@ fn feedback_settings_can_be_chorded() {
     let held = super::parse::resolve(&c, &[Btn::Zl]);
     assert_eq!(held.fb.light_bar, (0xFF, 0x00, 0x00), "held, it is red");
     let idle = super::parse::resolve(&c, &[]);
-    assert_eq!(idle.fb.light_bar, (0xFF, 0xFF, 0xFF), "let go, back to white");
+    assert_eq!(
+        idle.fb.light_bar,
+        (0xFF, 0xFF, 0xFF),
+        "let go, back to white"
+    );
 }
 
 /// Every colour name JSM accepts, and what it is. A config written against JSM's
@@ -5068,10 +6428,15 @@ fn a_rumble_binding_reaches_the_pad() {
     let _guard = alone();
     let uid = 4244;
     let mut snap = jsm_snap(uid, "S = BIG_RUMBLE", false);
-    snap.params
-        .insert("_jsm_dest_dev".into(), serde_json::Value::String(PAD.into()));
+    snap.params.insert(
+        "_jsm_dest_dev".into(),
+        serde_json::Value::String(PAD.into()),
+    );
     let mut dev: BusMap = BusMap::default();
-    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_south".to_string()),
+        Signal::Bool(true),
+    );
     let mut collector: BusMap = BusMap::default();
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let key = format!("feedback_override:{PAD}");
@@ -5110,12 +6475,12 @@ fn tabbed_snap(uid: usize, tabs: &[(&str, &str)]) -> NodeSnap {
     let mut snap = jsm_snap(uid, tabs[0].1, false);
     let list: Vec<serde_json::Value> = tabs
         .iter()
-        .map(|(n, t)| {
-            serde_json::json!({ "name": n.to_string(), "text": t.to_string() })
-        })
+        .map(|(n, t)| serde_json::json!({ "name": n.to_string(), "text": t.to_string() }))
         .collect();
-    snap.params.insert("jsm_tabs".into(), serde_json::Value::Array(list));
-    snap.params.insert("jsm_active_tab".into(), serde_json::json!(0));
+    snap.params
+        .insert("jsm_tabs".into(), serde_json::Value::Array(list));
+    snap.params
+        .insert("jsm_active_tab".into(), serde_json::json!(0));
     snap
 }
 
@@ -5159,10 +6524,13 @@ fn run_tabs(
 fn a_press_that_switches_layers_finishes_on_the_layer_it_started_in() {
     let _guard = alone();
     let uid = 5151;
-    let snap = tabbed_snap(uid, &[
-        ("Base", "L3 = Q' \"L3.txt\"\\\nS = R"),
-        ("L3", "L3 = W' \"Base.txt\"/\nS = E"),
-    ]);
+    let snap = tabbed_snap(
+        uid,
+        &[
+            ("Base", "L3 = Q' \"L3.txt\"\\\nS = R"),
+            ("L3", "L3 = W' \"Base.txt\"/\nS = E"),
+        ],
+    );
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     // Every key seen down over `ticks` with `held` held.
     let mut run = |held: &[&str], ticks: usize| {
@@ -5189,23 +6557,41 @@ fn a_press_that_switches_layers_finishes_on_the_layer_it_started_in() {
     // Tap L3 on Base: the press switches to L3, the release still taps Q.
     run(&["btn_ls"], 5);
     let after = run(&[], 10);
-    assert!(after.contains("key_q"), "Base's tap fires on release: {after:?}");
-    assert!(!after.contains("key_w"), "the held L3 wasn't a press on the L3 layer: {after:?}");
-    assert!(run(&["btn_south"], 3).contains("key_e"), "and the L3 layer is running");
+    assert!(
+        after.contains("key_q"),
+        "Base's tap fires on release: {after:?}"
+    );
+    assert!(
+        !after.contains("key_w"),
+        "the held L3 wasn't a press on the L3 layer: {after:?}"
+    );
+    assert!(
+        run(&["btn_south"], 3).contains("key_e"),
+        "and the L3 layer is running"
+    );
     run(&[], 3);
 
     // Tap L3 on the L3 layer: W on release, and back to Base.
     run(&["btn_ls"], 5);
     let after = run(&[], 10);
-    assert!(after.contains("key_w"), "the L3 layer's tap fires as it switches back: {after:?}");
+    assert!(
+        after.contains("key_w"),
+        "the L3 layer's tap fires as it switches back: {after:?}"
+    );
     assert!(run(&["btn_south"], 3).contains("key_r"), "back on Base");
     run(&[], 3);
 
     // Held past the hold time, it is no tap: no Q, but still on the L3 layer.
     run(&["btn_ls"], 30);
     let after = run(&[], 10);
-    assert!(!after.contains("key_q"), "a held press doesn't tap: {after:?}");
-    assert!(run(&["btn_south"], 3).contains("key_e"), "switched on the press all the same");
+    assert!(
+        !after.contains("key_q"),
+        "a held press doesn't tap: {after:?}"
+    );
+    assert!(
+        run(&["btn_south"], 3).contains("key_e"),
+        "switched on the press all the same"
+    );
 }
 
 /// A tab is named by its file name alone, whatever path a JSM config used.
@@ -5242,10 +6628,26 @@ fn a_binding_can_switch_to_another_tab() {
             (&["btn_south"], 3),
         ],
     );
-    assert!(seen[0].contains("key_a"), "base layer: S is A — {:?}", seen[0]);
-    assert!(seen[2].contains("key_b"), "driving layer: S is B — {:?}", seen[2]);
-    assert!(!seen[2].contains("key_a"), "and not A any more — {:?}", seen[2]);
-    assert!(seen[4].contains("key_a"), "back on base: S is A again — {:?}", seen[4]);
+    assert!(
+        seen[0].contains("key_a"),
+        "base layer: S is A — {:?}",
+        seen[0]
+    );
+    assert!(
+        seen[2].contains("key_b"),
+        "driving layer: S is B — {:?}",
+        seen[2]
+    );
+    assert!(
+        !seen[2].contains("key_a"),
+        "and not A any more — {:?}",
+        seen[2]
+    );
+    assert!(
+        seen[4].contains("key_a"),
+        "back on base: S is A again — {:?}",
+        seen[4]
+    );
 }
 
 /// Switching layers must release whatever the old one was driving. This is the
@@ -5259,32 +6661,50 @@ fn switching_layers_does_not_leave_a_key_held() {
     let uid = 5151;
     let snap = tabbed_snap(
         uid,
-        &[("base", "S = A\nHOME = \"driving.txt\""), ("driving", "N = B")],
+        &[
+            ("base", "S = A\nHOME = \"driving.txt\""),
+            ("driving", "N = B"),
+        ],
     );
     let mut collector: BusMap = BusMap::default();
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut dev: BusMap = BusMap::default();
 
     // Hold S so A is down.
-    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_south".to_string()),
+        Signal::Bool(true),
+    );
     for _ in 0..3 {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     }
     assert_eq!(
-        collector.get(&(format!("collector:{uid}"), "key_a".to_string())).map(|s| s.as_bool()),
+        collector
+            .get(&(format!("collector:{uid}"), "key_a".to_string()))
+            .map(|s| s.as_bool()),
         Some(true),
         "A is held to start with"
     );
 
     // Now switch layers with S still held. The new tab has no binding for S at all.
-    dev.insert((PAD.to_string(), "btn_guide".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_guide".to_string()),
+        Signal::Bool(true),
+    );
     for _ in 0..5 {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     }
-    let a = |c: &BusMap| c.get(&(format!("collector:{uid}"), "key_a".to_string())).map(|s| s.as_bool());
-    assert_eq!(a(&collector), Some(true), "S's press still holds A, on the layer it started in");
+    let a = |c: &BusMap| {
+        c.get(&(format!("collector:{uid}"), "key_a".to_string()))
+            .map(|s| s.as_bool())
+    };
+    assert_eq!(
+        a(&collector),
+        Some(true),
+        "S's press still holds A, on the layer it started in"
+    );
 
     // Let go of S: A goes up, although the running layer has no binding for S.
     dev.remove(&(PAD.to_string(), "btn_south".to_string()));
@@ -5292,7 +6712,11 @@ fn switching_layers_does_not_leave_a_key_held() {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     }
-    assert!(a(&collector) != Some(true), "the key the old layer was holding is not left down: {:?}", a(&collector));
+    assert!(
+        a(&collector) != Some(true),
+        "the key the old layer was holding is not left down: {:?}",
+        a(&collector)
+    );
 }
 
 /// `RESET_MAPPINGS` bound to a button puts the module back on the tab the editor
@@ -5311,8 +6735,16 @@ fn reset_mappings_goes_back_to_the_open_tab() {
             (&["btn_south"], 3),
         ],
     );
-    assert!(seen[1].contains("key_b"), "on the driving layer — {:?}", seen[1]);
-    assert!(seen[3].contains("key_a"), "reset put it back on base — {:?}", seen[3]);
+    assert!(
+        seen[1].contains("key_b"),
+        "on the driving layer — {:?}",
+        seen[1]
+    );
+    assert!(
+        seen[3].contains("key_a"),
+        "reset put it back on base — {:?}",
+        seen[3]
+    );
 }
 
 /// A bare `RESET_MAPPINGS` line discards everything above it, which is what JSM
@@ -5325,14 +6757,21 @@ fn a_bare_reset_mappings_line_discards_what_came_before() {
     assert!(errors(&c).is_empty(), "{:?}", errors(&c));
     assert_eq!(c.bindings.len(), 1, "only the binding below it survives");
     assert_eq!(c.bindings[0].trigger, Trigger::Simple(Btn::N));
-    assert_eq!(c.aim.min_sens, (0.0, 0.0), "and the setting is back to default");
+    assert_eq!(
+        c.aim.min_sens,
+        (0.0, 0.0),
+        "and the setting is back to default"
+    );
 
     // At the top: nothing to discard, and the line says so rather than looking
     // like it did something.
     let c = compile("RESET_MAPPINGS\nS = A");
     assert_eq!(c.lines[0].status, LineStatus::Ok);
     assert!(
-        c.lines[0].notes.iter().any(|n| n.contains("nothing above it")),
+        c.lines[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("nothing above it")),
         "it says there was nothing to reset: {:?}",
         c.lines[0].notes
     );
@@ -5365,7 +6804,10 @@ fn a_bare_config_name_applies_that_tab() {
         "and a later line here overrides one of them"
     );
     assert!(
-        c.lines[0].notes.iter().any(|n| n.contains("chain stops here")),
+        c.lines[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("chain stops here")),
         "the line says it does not follow a chain: {:?}",
         c.lines[0].notes
     );
@@ -5382,7 +6824,9 @@ fn configs_that_name_each_other_do_not_loop() {
     let c = compile_with("b.txt", &tabs);
     assert!(errors(&c).is_empty(), "{:?}", errors(&c));
     assert!(
-        c.bindings.iter().any(|x| x.trigger == Trigger::Simple(Btn::N)),
+        c.bindings
+            .iter()
+            .any(|x| x.trigger == Trigger::Simple(Btn::N)),
         "one level came across"
     );
 }
@@ -5393,17 +6837,30 @@ fn configs_that_name_each_other_do_not_loop() {
 fn a_rebound_button_uses_the_last_binding() {
     let c = compile("S = A\nS = B");
     assert_eq!(c.bindings.len(), 1, "one binding, not two");
-    assert_eq!(c.bindings[0].steps[0].out, pin("key_b"), "the later one wins");
+    assert_eq!(
+        c.bindings[0].steps[0].out,
+        pin("key_b"),
+        "the later one wins"
+    );
     assert!(
-        c.lines[0].notes.iter().any(|n| n.contains("replaced by the binding on line 2")),
+        c.lines[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("replaced by the binding on line 2")),
         "the line that lost says so: {:?}",
         c.lines[0].notes
     );
 
     // End to end: pressing the button sends the second key, not the first.
     let out = run_node("S = A\nS = B", false, &["btn_south"], 3);
-    assert!(out.get("key_b").map(|s| s.as_bool()).unwrap_or(false), "{out:?}");
-    assert!(!out.get("key_a").map(|s| s.as_bool()).unwrap_or(false), "{out:?}");
+    assert!(
+        out.get("key_b").map(|s| s.as_bool()).unwrap_or(false),
+        "{out:?}"
+    );
+    assert!(
+        !out.get("key_a").map(|s| s.as_bool()).unwrap_or(false),
+        "{out:?}"
+    );
 }
 
 /// Editing any tab recompiles, including one a layer switch would reach — and puts
@@ -5415,25 +6872,36 @@ fn an_edit_puts_the_module_back_on_the_open_tab() {
     let uid = 5152;
     let mut snap = tabbed_snap(
         uid,
-        &[("base", "S = A\nHOME = \"driving.txt\""), ("driving", "S = B")],
+        &[
+            ("base", "S = A\nHOME = \"driving.txt\""),
+            ("driving", "S = B"),
+        ],
     );
     let mut collector: BusMap = BusMap::default();
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut dev: BusMap = BusMap::default();
-    dev.insert((PAD.to_string(), "btn_guide".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_guide".to_string()),
+        Signal::Bool(true),
+    );
     for _ in 0..3 {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     }
     // On the driving layer now: S is B.
     let mut dev: BusMap = BusMap::default();
-    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_south".to_string()),
+        Signal::Bool(true),
+    );
     for _ in 0..3 {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     }
     assert_eq!(
-        collector.get(&(format!("collector:{uid}"), "key_b".to_string())).map(|s| s.as_bool()),
+        collector
+            .get(&(format!("collector:{uid}"), "key_b".to_string()))
+            .map(|s| s.as_bool()),
         Some(true),
         "the layer switch took"
     );
@@ -5441,14 +6909,19 @@ fn an_edit_puts_the_module_back_on_the_open_tab() {
     // Now edit the OTHER tab. It recompiles, and lands back on the open one.
     snap = tabbed_snap(
         uid,
-        &[("base", "S = A\nHOME = \"driving.txt\"\n# edited"), ("driving", "S = B")],
+        &[
+            ("base", "S = A\nHOME = \"driving.txt\"\n# edited"),
+            ("driving", "S = B"),
+        ],
     );
     for _ in 0..3 {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     }
     assert_eq!(
-        collector.get(&(format!("collector:{uid}"), "key_a".to_string())).map(|s| s.as_bool()),
+        collector
+            .get(&(format!("collector:{uid}"), "key_a".to_string()))
+            .map(|s| s.as_bool()),
         Some(true),
         "an edit puts it back on the tab being edited"
     );
@@ -5460,7 +6933,10 @@ fn an_edit_puts_the_module_back_on_the_open_tab() {
 #[test]
 fn a_console_command_binding_says_it_does_nothing_and_why() {
     for (line, expect) in [
-        ("HOME = \"RECONNECT_CONTROLLERS\"", "tracks connected controllers"),
+        (
+            "HOME = \"RECONNECT_CONTROLLERS\"",
+            "tracks connected controllers",
+        ),
         ("HOME = \"CALIBRATE_TRIGGERS\"", "device card"),
         ("HOME = \"WHITELIST_ADD\"", "HidHide"),
         ("HOME = \"QUIT\"", "nothing to do here"),
@@ -5482,7 +6958,11 @@ fn a_console_command_binding_says_it_does_nothing_and_why() {
 
     // A binding that mixes a real key with an inert command still runs the key.
     let mixed = one("HOME = A \"QUIT\"");
-    assert_eq!(mixed.status, LineStatus::Ok, "the key still fires: {mixed:?}");
+    assert_eq!(
+        mixed.status,
+        LineStatus::Ok,
+        "the key still fires: {mixed:?}"
+    );
 }
 
 /// Switching layers must actively release what the old layer was driving, not just
@@ -5495,23 +6975,36 @@ fn switching_layers_publishes_the_old_layers_keys_as_released() {
     let uid = 5153;
     let snap = tabbed_snap(
         uid,
-        &[("base", "S = A\nHOME = \"driving.txt\""), ("driving", "N = B")],
+        &[
+            ("base", "S = A\nHOME = \"driving.txt\""),
+            ("driving", "N = B"),
+        ],
     );
     let mut collector: BusMap = BusMap::default();
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut dev: BusMap = BusMap::default();
     let key = (format!("collector:{uid}"), "key_a".to_string());
 
-    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_south".to_string()),
+        Signal::Bool(true),
+    );
     for _ in 0..3 {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
     }
-    assert_eq!(collector.get(&key).map(|s| s.as_bool()), Some(true), "A starts held");
+    assert_eq!(
+        collector.get(&key).map(|s| s.as_bool()),
+        Some(true),
+        "A starts held"
+    );
 
     // Switch with S still held — its press finishes on the old layer, A held
     // while S is — then let go of S and run on for a while.
-    dev.insert((PAD.to_string(), "btn_guide".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "btn_guide".to_string()),
+        Signal::Bool(true),
+    );
     for _ in 0..3 {
         collector.clear();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
@@ -5542,7 +7035,12 @@ fn an_included_tab_replaces_a_binding_made_above_it() {
         .iter()
         .filter(|x| x.trigger == Trigger::Simple(Btn::S))
         .collect();
-    assert_eq!(s_binding.len(), 1, "one binding for S, not two: {:?}", c.bindings);
+    assert_eq!(
+        s_binding.len(),
+        1,
+        "one binding for S, not two: {:?}",
+        c.bindings
+    );
     assert_eq!(
         s_binding[0].steps[0].out,
         pin("key_c"),
@@ -5557,22 +7055,36 @@ fn an_included_tab_replaces_a_binding_made_above_it() {
 fn a_second_include_keeps_the_settings_it_does_not_name() {
     use super::analog::TriggerMode;
     let tabs = vec![
-        ("FF14".to_string(), "ZR_MODE = NO_SKIP\nZL_MODE = NO_SKIP\nZRF = A".to_string()),
+        (
+            "FF14".to_string(),
+            "ZR_MODE = NO_SKIP\nZL_MODE = NO_SKIP\nZRF = A".to_string(),
+        ),
         ("Gyro".to_string(), "GYRO_SENS = 2".to_string()),
     ];
     let c = compile_with("FF14.txt\nGyro.txt\nW = RMOUSE", &tabs);
     assert!(errors(&c).is_empty(), "{:?}", errors(&c));
-    assert_eq!(c.settings.zr, TriggerMode::NoSkip, "FF14's ZR_MODE survives Gyro.txt");
+    assert_eq!(
+        c.settings.zr,
+        TriggerMode::NoSkip,
+        "FF14's ZR_MODE survives Gyro.txt"
+    );
     assert_eq!(c.settings.zl, TriggerMode::NoSkip);
     assert_eq!(c.aim.min_sens.0, 2.0, "and Gyro's own setting lands");
     let notes: String = c.lines.iter().flat_map(|l| l.notes.clone()).collect();
-    assert!(!notes.contains("never fires"), "ZRF isn't called dead: {notes}");
+    assert!(
+        !notes.contains("never fires"),
+        "ZRF isn't called dead: {notes}"
+    );
 
     // What the host set above an include stays too, unless the tab names it.
     let c = compile_with("ZR_MODE = MAY_SKIP\nGyro.txt", &tabs);
     assert_eq!(c.settings.zr, TriggerMode::MaySkip);
     let c = compile_with("ZR_MODE = MAY_SKIP\nFF14.txt", &tabs);
-    assert_eq!(c.settings.zr, TriggerMode::NoSkip, "a setting the tab names is its");
+    assert_eq!(
+        c.settings.zr,
+        TriggerMode::NoSkip,
+        "a setting the tab names is its"
+    );
 }
 
 /// Editing a tab the editor does NOT have open still recompiles — a layer a binding
@@ -5584,13 +7096,19 @@ fn editing_a_tab_that_is_not_open_still_recompiles() {
     let run = |snap: &NodeSnap, state: &mut HashMap<usize, NodeState>| {
         let mut collector: BusMap = BusMap::default();
         let mut dev: BusMap = BusMap::default();
-        dev.insert((PAD.to_string(), "btn_guide".to_string()), Signal::Bool(true));
+        dev.insert(
+            (PAD.to_string(), "btn_guide".to_string()),
+            Signal::Bool(true),
+        );
         for _ in 0..3 {
             collector.clear();
             super::eval::jsm_publish(snap, uid, &dev, &mut collector, state, DT);
         }
         let mut dev: BusMap = BusMap::default();
-        dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+        dev.insert(
+            (PAD.to_string(), "btn_south".to_string()),
+            Signal::Bool(true),
+        );
         for _ in 0..3 {
             collector.clear();
             super::eval::jsm_publish(snap, uid, &dev, &mut collector, state, DT);
@@ -5608,7 +7126,10 @@ fn editing_a_tab_that_is_not_open_still_recompiles() {
         &[("base", "HOME = \"driving.txt\""), ("driving", "S = B")],
     );
     let got = run(&first, &mut state);
-    assert!(got.contains("key_b"), "the second tab's binding runs: {got:?}");
+    assert!(
+        got.contains("key_b"),
+        "the second tab's binding runs: {got:?}"
+    );
 
     // Edit the SECOND tab — the one not open. It has to take effect.
     let edited = tabbed_snap(
@@ -5646,7 +7167,10 @@ fn a_layer_can_be_switched_to_again_after_an_edit() {
             .map(|((_, p), _)| p.to_string())
             .collect::<std::collections::HashSet<String>>()
     };
-    let tabs: &[(&str, &str)] = &[("base", "S = A\nHOME = \"driving.txt\""), ("driving", "S = B")];
+    let tabs: &[(&str, &str)] = &[
+        ("base", "S = A\nHOME = \"driving.txt\""),
+        ("driving", "S = B"),
+    ];
     let snap = tabbed_snap(uid, tabs);
 
     press(&snap, &mut state, &["btn_guide"]);
@@ -5656,10 +7180,16 @@ fn a_layer_can_be_switched_to_again_after_an_edit() {
     // An edit sends it back to the open tab.
     let edited = tabbed_snap(
         uid,
-        &[("base", "S = A\nHOME = \"driving.txt\"\n# edited"), ("driving", "S = B")],
+        &[
+            ("base", "S = A\nHOME = \"driving.txt\"\n# edited"),
+            ("driving", "S = B"),
+        ],
     );
     let back = press(&edited, &mut state, &["btn_south"]);
-    assert!(back.contains("key_a"), "an edit puts it back on base: {back:?}");
+    assert!(
+        back.contains("key_a"),
+        "an edit puts it back on base: {back:?}"
+    );
 
     // And the switch works again — it is not remembered as already done.
     press(&edited, &mut state, &["btn_guide"]);
@@ -5684,15 +7214,35 @@ fn every_acceleration_curve_has_the_shape_it_claims() {
     let at = |c: Cc, omega: f32| sensitivity(&c, omega, t(omega), cap, lo, hi);
 
     // LINEAR is the straight line stock JSM draws.
-    let lin = Cc { curve: Curve::Linear, ..Default::default() };
-    assert!((at(lin, 0.0) - lo).abs() < 1e-5, "linear starts at the bottom");
-    assert!((at(lin, 50.0) - 3.0).abs() < 1e-5, "and is halfway at halfway");
+    let lin = Cc {
+        curve: Curve::Linear,
+        ..Default::default()
+    };
+    assert!(
+        (at(lin, 0.0) - lo).abs() < 1e-5,
+        "linear starts at the bottom"
+    );
+    assert!(
+        (at(lin, 50.0) - 3.0).abs() < 1e-5,
+        "and is halfway at halfway"
+    );
     assert!((at(lin, 100.0) - hi).abs() < 1e-5, "and reaches the top");
 
     // NATURAL is halfway up at `vhalf`, and never quite reaches the top.
-    let nat = Cc { curve: Curve::Natural, natural_vhalf: 50.0, ..Default::default() };
-    assert!((at(nat, 0.0) - lo).abs() < 1e-5, "natural starts at the bottom");
-    assert!((at(nat, 50.0) - 3.0).abs() < 1e-4, "halfway at vhalf: {}", at(nat, 50.0));
+    let nat = Cc {
+        curve: Curve::Natural,
+        natural_vhalf: 50.0,
+        ..Default::default()
+    };
+    assert!(
+        (at(nat, 0.0) - lo).abs() < 1e-5,
+        "natural starts at the bottom"
+    );
+    assert!(
+        (at(nat, 50.0) - 3.0).abs() < 1e-4,
+        "halfway at vhalf: {}",
+        at(nat, 50.0)
+    );
     // Three half-lives up it is at 7/8 of the way, still short of the top. (Far
     // enough out the exponential underflows and it reaches `hi` exactly, which is a
     // float limit rather than anything to assert about.)
@@ -5703,28 +7253,74 @@ fn every_acceleration_curve_has_the_shape_it_claims() {
     );
 
     // QUADRATIC is flat early and steep late — under the line at halfway.
-    let quad = Cc { curve: Curve::Quadratic, ..Default::default() };
-    assert!(at(quad, 50.0) < at(lin, 50.0), "quadratic is gentler at halfway");
+    let quad = Cc {
+        curve: Curve::Quadratic,
+        ..Default::default()
+    };
+    assert!(
+        at(quad, 50.0) < at(lin, 50.0),
+        "quadratic is gentler at halfway"
+    );
     assert!((at(quad, 100.0) - hi).abs() < 1e-5, "and pegs at the cap");
-    assert!((at(quad, 200.0) - hi).abs() < 1e-5, "and stays there past it");
+    assert!(
+        (at(quad, 200.0) - hi).abs() < 1e-5,
+        "and stays there past it"
+    );
 
     // SIGMOID starts exactly at the bottom, by construction.
-    let sig = Cc { curve: Curve::Sigmoid, sigmoid_mid: 50.0, sigmoid_width: 8.0, ..Default::default() };
-    assert!((at(sig, 0.0) - lo).abs() < 1e-5, "sigmoid is rescaled to start at lo");
-    assert!((at(sig, 50.0) - 3.0).abs() < 0.05, "and is halfway at its midpoint");
-    assert!(at(sig, 30.0) < at(lin, 30.0), "S-shaped: below the line early");
+    let sig = Cc {
+        curve: Curve::Sigmoid,
+        sigmoid_mid: 50.0,
+        sigmoid_width: 8.0,
+        ..Default::default()
+    };
+    assert!(
+        (at(sig, 0.0) - lo).abs() < 1e-5,
+        "sigmoid is rescaled to start at lo"
+    );
+    assert!(
+        (at(sig, 50.0) - 3.0).abs() < 0.05,
+        "and is halfway at its midpoint"
+    );
+    assert!(
+        at(sig, 30.0) < at(lin, 30.0),
+        "S-shaped: below the line early"
+    );
     assert!(at(sig, 70.0) > at(lin, 70.0), "and above it late");
 
     // JUMP hugs the bottom then steps up near the cap.
-    let jump = Cc { curve: Curve::Jump, jump_tau: 10.0, ..Default::default() };
-    assert!((at(jump, 0.0) - lo).abs() < 1e-5, "jump is rescaled to start at lo");
-    assert!(at(jump, 50.0) < 1.1, "and stays down until the cap is near: {}", at(jump, 50.0));
+    let jump = Cc {
+        curve: Curve::Jump,
+        jump_tau: 10.0,
+        ..Default::default()
+    };
+    assert!(
+        (at(jump, 0.0) - lo).abs() < 1e-5,
+        "jump is rescaled to start at lo"
+    );
+    assert!(
+        at(jump, 50.0) < 1.1,
+        "and stays down until the cap is near: {}",
+        at(jump, 50.0)
+    );
     assert!((at(jump, 100.0) - hi).abs() < 1e-5, "then steps to the top");
 
     // POWER with a tiny reference speed climbs almost at once.
-    let pow = Cc { curve: Curve::Power, power_vref: 0.01, power_exponent: 0.5, ..Default::default() };
-    assert!(at(pow, 0.0) <= lo + 1e-5, "power is at the bottom when standing still");
-    assert!(at(pow, 1.0) > at(lin, 1.0), "and climbs faster than the line: {}", at(pow, 1.0));
+    let pow = Cc {
+        curve: Curve::Power,
+        power_vref: 0.01,
+        power_exponent: 0.5,
+        ..Default::default()
+    };
+    assert!(
+        at(pow, 0.0) <= lo + 1e-5,
+        "power is at the bottom when standing still"
+    );
+    assert!(
+        at(pow, 1.0) > at(lin, 1.0),
+        "and climbs faster than the line: {}",
+        at(pow, 1.0)
+    );
 }
 
 /// Only three of the six curves consult `MAX_GYRO_THRESHOLD` — the trap the plan
@@ -5738,10 +7334,16 @@ fn three_curves_ignore_the_top_threshold_and_say_so() {
     for curve in [Curve::Natural, Curve::Power, Curve::Sigmoid] {
         assert!(!curve.uses_max_threshold(), "{curve:?} does not");
         // And prove it: changing the cap changes nothing.
-        let c = Cc { curve, ..Default::default() };
+        let c = Cc {
+            curve,
+            ..Default::default()
+        };
         let a = sensitivity(&c, 30.0, 0.3, 100.0, 1.0, 5.0);
         let b = sensitivity(&c, 30.0, 0.3, 900.0, 1.0, 5.0);
-        assert!((a - b).abs() < 1e-6, "{curve:?} ignores the cap: {a} vs {b}");
+        assert!(
+            (a - b).abs() < 1e-6,
+            "{curve:?} ignores the cap: {a} vs {b}"
+        );
     }
 
     // The editor says so on the line that picks the curve.
@@ -5824,7 +7426,9 @@ fn the_one_euro_filter_smooths_jitter_but_not_a_fast_move() {
         last
     };
     // Jitter about zero: the filter should land near zero, not near the last sample.
-    let jitter: Vec<f32> = (0..40).map(|i| if i % 2 == 0 { 3.0 } else { -3.0 }).collect();
+    let jitter: Vec<f32> = (0..40)
+        .map(|i| if i % 2 == 0 { 3.0 } else { -3.0 })
+        .collect();
     let calm = settle(&jitter);
     assert!(calm.abs() < 1.5, "jitter at rest is smoothed away: {calm}");
 
@@ -5839,22 +7443,35 @@ fn the_one_euro_filter_smooths_jitter_but_not_a_fast_move() {
 #[test]
 fn angle_snap_straightens_a_turn_without_slowing_it() {
     use super::cc::{angle_snap, Settings as Cc};
-    let s = Cc { angle_snap: 10.0, ..Default::default() };
+    let s = Cc {
+        angle_snap: 10.0,
+        ..Default::default()
+    };
     // 5 degrees off horizontal: inside the zone, so it snaps flat.
     let (x, y) = (100.0f32, 100.0 * 5.0f32.to_radians().tan());
     let mag = (x * x + y * y).sqrt();
     let (sx, sy) = angle_snap(&s, x, y);
     assert!(sy.abs() < 1e-3, "the off-axis part goes: {sy}");
-    assert!((sx - mag).abs() < 1e-3, "and the speed is kept, not lost: {sx} vs {mag}");
+    assert!(
+        (sx - mag).abs() < 1e-3,
+        "and the speed is kept, not lost: {sx} vs {mag}"
+    );
 
     // 30 degrees off: well outside, untouched.
     let (x, y) = (100.0f32, 100.0 * 30.0f32.to_radians().tan());
-    assert_eq!(angle_snap(&s, x, y), (x, y), "outside the zone nothing happens");
+    assert_eq!(
+        angle_snap(&s, x, y),
+        (x, y),
+        "outside the zone nothing happens"
+    );
 
     // Nearly vertical snaps to vertical, and keeps its sign.
     let (x, y) = (100.0 * 5.0f32.to_radians().tan(), -100.0f32);
     let (sx, sy) = angle_snap(&s, x, y);
-    assert!(sx.abs() < 1e-3 && sy < 0.0, "snaps down, still downward: {sx}, {sy}");
+    assert!(
+        sx.abs() < 1e-3 && sy < 0.0,
+        "snaps down, still downward: {sx}, {sy}"
+    );
 
     // Switched off, it never touches anything.
     let off = Cc::default();
@@ -5866,7 +7483,11 @@ fn angle_snap_straightens_a_turn_without_slowing_it() {
 #[test]
 fn the_eased_angle_snap_ramps_in_from_nothing() {
     use super::cc::{angle_snap, Settings as Cc};
-    let eased = Cc { angle_snap: 20.0, angle_snap_ease: true, ..Default::default() };
+    let eased = Cc {
+        angle_snap: 20.0,
+        angle_snap_ease: true,
+        ..Default::default()
+    };
     let at = |deg: f32| {
         let (x, y) = (100.0f32, 100.0 * deg.to_radians().tan());
         (angle_snap(&eased, x, y), (x * x + y * y).sqrt())
@@ -5882,7 +7503,10 @@ fn the_eased_angle_snap_ramps_in_from_nothing() {
     // Halfway in, part way snapped.
     let ((_, mid_y), _) = at(10.0);
     let straight = 100.0 * 10.0f32.to_radians().tan();
-    assert!(mid_y.abs() < straight && mid_y.abs() > 0.0, "partly snapped: {mid_y}");
+    assert!(
+        mid_y.abs() < straight && mid_y.abs() > 0.0,
+        "partly snapped: {mid_y}"
+    );
     // All the way in, flat.
     let ((_, in_y), _) = at(0.5);
     assert!(in_y.abs() < straight * 0.2, "nearly flat: {in_y}");
@@ -5893,7 +7517,11 @@ fn the_eased_angle_snap_ramps_in_from_nothing() {
 #[test]
 fn the_deceleration_brake_only_bites_when_the_pad_is_stopping() {
     use super::cc::{Brake, Settings as Cc};
-    let on = Cc { brake_strength: 0.8, brake_threshold: 25.0, ..Default::default() };
+    let on = Cc {
+        brake_strength: 0.8,
+        brake_threshold: 25.0,
+        ..Default::default()
+    };
 
     // Steady speed inside the band: nothing to brake.
     let mut b = Brake::default();
@@ -5901,7 +7529,10 @@ fn the_deceleration_brake_only_bites_when_the_pad_is_stopping() {
     for _ in 0..40 {
         mult = b.tick(&on, DT, 30.0, 30.0);
     }
-    assert!((mult - 1.0).abs() < 1e-6, "a steady turn is not braked: {mult}");
+    assert!(
+        (mult - 1.0).abs() < 1e-6,
+        "a steady turn is not braked: {mult}"
+    );
 
     // Now a real stop: turning at 60 deg/s and arrested in a single tick, ending
     // slow but still moving — that last part matters, because the speed gate is
@@ -5942,11 +7573,13 @@ fn the_deceleration_brake_only_bites_when_the_pad_is_stopping() {
 #[test]
 fn yaw_plus_roll_mixes_roll_into_the_turn() {
     let with = |roll_pct: f32, roll_rate: f32| {
-        let cfg = format!(
-            "{AIM_CFG}\nGYRO_SPACE = YAW_PLUS_ROLL\nROLL_CONTRIBUTION = {roll_pct}"
-        );
+        let cfg = format!("{AIM_CFG}\nGYRO_SPACE = YAW_PLUS_ROLL\nROLL_CONTRIBUTION = {roll_pct}");
         let mut a = Aiming::new(&cfg);
-        a.gyro = Gyro { roll: roll_rate, pitch: 0.0, yaw: 30.0 };
+        a.gyro = Gyro {
+            roll: roll_rate,
+            pitch: 0.0,
+            yaw: 30.0,
+        };
         a.ticks(3).x
     };
     // With no roll contribution, rolling the pad does nothing to the turn.
@@ -5975,7 +7608,10 @@ fn yaw_plus_roll_mixes_roll_into_the_turn() {
     // fork's, since the same line in the fork would be inert.
     let local = one("ROLL_CONTRIBUTION = 50");
     assert!(
-        local.notes.iter().any(|n| n.contains("FlexInput also mixes")),
+        local
+            .notes
+            .iter()
+            .any(|n| n.contains("FlexInput also mixes")),
         "LOCAL mixes it in: {:?}",
         local.notes
     );
@@ -5996,7 +7632,11 @@ fn local_with_a_roll_share_is_yaw_plus_roll() {
         let mut a = Aiming::new(&format!(
             "{AIM_CFG}\nGYRO_SPACE = {space}\nROLL_CONTRIBUTION = 60"
         ));
-        a.gyro = Gyro { roll: 40.0, pitch: 25.0, yaw: 30.0 };
+        a.gyro = Gyro {
+            roll: 40.0,
+            pitch: 25.0,
+            yaw: 30.0,
+        };
         a.ticks(3)
     };
     let local = run("LOCAL");
@@ -6007,8 +7647,15 @@ fn local_with_a_roll_share_is_yaw_plus_roll() {
     );
     // And the roll really is in there.
     let mut plain = Aiming::new(&format!("{AIM_CFG}\nGYRO_SPACE = LOCAL"));
-    plain.gyro = Gyro { roll: 40.0, pitch: 25.0, yaw: 30.0 };
-    assert!((plain.ticks(3).x - local.x).abs() > 0.1, "the share changes the turn");
+    plain.gyro = Gyro {
+        roll: 40.0,
+        pitch: 25.0,
+        yaw: 30.0,
+    };
+    assert!(
+        (plain.ticks(3).x - local.x).abs() > 0.1,
+        "the share changes the turn"
+    );
 }
 
 /// LOCAL keeps the roll share working with any axis pick — it joins whichever
@@ -6020,10 +7667,17 @@ fn local_roll_share_joins_whatever_axis_drives_the_turn() {
         let mut a = Aiming::new(&format!(
             "{AIM_CFG}\nMOUSE_X_FROM_GYRO_AXIS = X\nROLL_CONTRIBUTION = {pct}"
         ));
-        a.gyro = Gyro { roll: 50.0, pitch: 0.0, yaw: 0.0 };
+        a.gyro = Gyro {
+            roll: 50.0,
+            pitch: 0.0,
+            yaw: 0.0,
+        };
         a.ticks(3).x
     };
-    assert!(run(0.0).abs() < 1e-6, "no pitch and no share: nothing turns");
+    assert!(
+        run(0.0).abs() < 1e-6,
+        "no pitch and no share: nothing turns"
+    );
     assert!(run(100.0).abs() > 0.1, "the roll share turns on its own");
 }
 
@@ -6034,7 +7688,11 @@ fn body_turn(hold: f32, rate: f32) -> Gyro {
     let (sin, cos) = hold.to_radians().sin_cos();
     // JSM Y = -yaw and JSM Z = +roll (see `aim.rs`); a flat pad turning right is
     // `yaw = rate`, so the tilted turn is JSM (0, -rate cos, -rate sin).
-    Gyro { roll: -rate * sin, pitch: 0.0, yaw: rate * cos }
+    Gyro {
+        roll: -rate * sin,
+        pitch: 0.0,
+        yaw: rate * cos,
+    }
 }
 
 /// LOCAL_AXIS_OFFSET says how far the neutral hold is pitched. Held at that angle,
@@ -6043,13 +7701,18 @@ fn body_turn(hold: f32, rate: f32) -> Gyro {
 #[test]
 fn local_axis_offset_measures_the_turn_about_the_neutral_hold() {
     let run = |offset: f32, g: Gyro| {
-        let mut a = Aiming::new(&format!("{AIM_CFG}
-LOCAL_AXIS_OFFSET = {offset}"));
+        let mut a = Aiming::new(&format!(
+            "{AIM_CFG}
+LOCAL_AXIS_OFFSET = {offset}"
+        ));
         a.gyro = g;
         a.tick()
     };
     let flat = run(0.0, body_turn(0.0, 90.0));
-    assert!(flat.x > 0.0 && flat.y.abs() < 1e-6, "0 is stock LOCAL: {flat:?}");
+    assert!(
+        flat.x > 0.0 && flat.y.abs() < 1e-6,
+        "0 is stock LOCAL: {flat:?}"
+    );
 
     let hold = 40.0f32;
     let stock = run(0.0, body_turn(hold, 90.0));
@@ -6058,12 +7721,21 @@ LOCAL_AXIS_OFFSET = {offset}"));
         "stock LOCAL loses the roll share of a tilted turn: {stock:?} vs {flat:?}"
     );
     let fixed = run(hold, body_turn(hold, 90.0));
-    assert!((fixed.x - flat.x).abs() < 1e-4, "the whole turn comes back: {fixed:?} vs {flat:?}");
-    assert!(fixed.y.abs() < 1e-6, "and a turn stays horizontal: {fixed:?}");
+    assert!(
+        (fixed.x - flat.x).abs() < 1e-4,
+        "the whole turn comes back: {fixed:?} vs {flat:?}"
+    );
+    assert!(
+        fixed.y.abs() < 1e-6,
+        "and a turn stays horizontal: {fixed:?}"
+    );
 
     // The sign is not a coin toss: the wrong way round makes it worse, not better.
     let wrong = run(-hold, body_turn(hold, 90.0));
-    assert!(wrong.x < stock.x, "a negative offset is a nose-down hold: {wrong:?}");
+    assert!(
+        wrong.x < stock.x,
+        "a negative offset is a nose-down hold: {wrong:?}"
+    );
 }
 
 /// Pitch is the pad's own under any offset: the neutral hold is pitched ABOUT the
@@ -6071,14 +7743,20 @@ LOCAL_AXIS_OFFSET = {offset}"));
 #[test]
 fn local_axis_offset_leaves_pitch_alone() {
     let pitch_up = |offset: f32| {
-        let mut a = Aiming::new(&format!("{AIM_CFG}
-LOCAL_AXIS_OFFSET = {offset}"));
+        let mut a = Aiming::new(&format!(
+            "{AIM_CFG}
+LOCAL_AXIS_OFFSET = {offset}"
+        ));
         a.turn(90.0, 0.0)
     };
     let base = pitch_up(0.0);
     assert!(base.y.abs() > 0.1, "not vacuous: {base:?}");
     for offset in [-60.0, 25.0, 90.0] {
-        assert!((pitch_up(offset) - base).length() < 1e-6, "{offset}: {:?} vs {base:?}", pitch_up(offset));
+        assert!(
+            (pitch_up(offset) - base).length() < 1e-6,
+            "{offset}: {:?} vs {base:?}",
+            pitch_up(offset)
+        );
     }
 }
 
@@ -6092,16 +7770,25 @@ fn local_axis_offset_agrees_with_world_turn_at_that_hold() {
     let settle = |a: &mut Aiming| {
         // Our accel reads (0,0,1) flat and (1,0,0) nose-up 90°.
         a.accel = Some(glam::Vec3::new(sin, 0.0, cos));
-        for _ in 0..400 { a.turn(0.0, 0.0); }
+        for _ in 0..400 {
+            a.turn(0.0, 0.0);
+        }
         a.gyro = body_turn(hold, 90.0);
         a.tick()
     };
-    let world = settle(&mut Aiming::new(&format!("{AIM_CFG}
-GYRO_SPACE = WORLD_TURN")));
-    let local = settle(&mut Aiming::new(&format!("{AIM_CFG}
-LOCAL_AXIS_OFFSET = {hold}")));
+    let world = settle(&mut Aiming::new(&format!(
+        "{AIM_CFG}
+GYRO_SPACE = WORLD_TURN"
+    )));
+    let local = settle(&mut Aiming::new(&format!(
+        "{AIM_CFG}
+LOCAL_AXIS_OFFSET = {hold}"
+    )));
     assert!(world.x > 0.1, "not vacuous: {world:?}");
-    assert!((world.x - local.x).abs() / world.x < 0.01, "{world:?} vs {local:?}");
+    assert!(
+        (world.x - local.x).abs() / world.x < 0.01,
+        "{world:?} vs {local:?}"
+    );
 }
 
 /// With the offset set, `ROLL_CONTRIBUTION` is a share of roll about the NEUTRAL
@@ -6109,13 +7796,20 @@ LOCAL_AXIS_OFFSET = {hold}")));
 #[test]
 fn local_roll_share_is_taken_about_the_neutral_hold() {
     let run = |pct: f32| {
-        let mut a = Aiming::new(&format!("{AIM_CFG}
+        let mut a = Aiming::new(&format!(
+            "{AIM_CFG}
 LOCAL_AXIS_OFFSET = 30
-ROLL_CONTRIBUTION = {pct}"));
+ROLL_CONTRIBUTION = {pct}"
+        ));
         a.gyro = body_turn(30.0, 90.0);
         a.tick()
     };
-    assert!((run(0.0) - run(100.0)).length() < 1e-4, "{:?} vs {:?}", run(0.0), run(100.0));
+    assert!(
+        (run(0.0) - run(100.0)).length() < 1e-4,
+        "{:?} vs {:?}",
+        run(0.0),
+        run(100.0)
+    );
 }
 
 /// The offset is a LOCAL thing: a gravity space ignores it, and the line says so.
@@ -6124,32 +7818,57 @@ ROLL_CONTRIBUTION = {pct}"));
 fn local_axis_offset_is_local_only_and_ours() {
     let under_local = one("LOCAL_AXIS_OFFSET = 15");
     assert_eq!(under_local.status, LineStatus::Ok);
-    assert!(under_local.notes.iter().any(|n| n.contains("FlexInput's own")), "{:?}", under_local.notes);
-    assert!(!under_local.notes.iter().any(|n| n.contains("only does anything")));
-
-    let under_gravity =
-        compile("GYRO_SPACE = WORLD_TURN\nLOCAL_AXIS_OFFSET = 15").lines[1].clone();
     assert!(
-        under_gravity.notes.iter().any(|n| n.contains("only does anything with `GYRO_SPACE = LOCAL`")),
+        under_local
+            .notes
+            .iter()
+            .any(|n| n.contains("FlexInput's own")),
+        "{:?}",
+        under_local.notes
+    );
+    assert!(!under_local
+        .notes
+        .iter()
+        .any(|n| n.contains("only does anything")));
+
+    let under_gravity = compile("GYRO_SPACE = WORLD_TURN\nLOCAL_AXIS_OFFSET = 15").lines[1].clone();
+    assert!(
+        under_gravity
+            .notes
+            .iter()
+            .any(|n| n.contains("only does anything with `GYRO_SPACE = LOCAL`")),
         "{:?}",
         under_gravity.notes
     );
 
     // A hold past vertical either way is an error, not a silent wrap.
-    assert!(matches!(one("LOCAL_AXIS_OFFSET = 91").status, LineStatus::Error(_)));
-    assert!(matches!(one("LOCAL_AXIS_OFFSET = -90").status, LineStatus::Ok));
+    assert!(matches!(
+        one("LOCAL_AXIS_OFFSET = 91").status,
+        LineStatus::Error(_)
+    ));
+    assert!(matches!(
+        one("LOCAL_AXIS_OFFSET = -90").status,
+        LineStatus::Ok
+    ));
 
     // And a gravity space really ignores it.
     let turn = |cfg: &str| {
         let mut a = Aiming::new(cfg);
         a.accel = Some(glam::Vec3::new(0.0, 0.0, 1.0)); // flat, face up
-        for _ in 0..200 { a.turn(0.0, 0.0); } // let gravity settle
+        for _ in 0..200 {
+            a.turn(0.0, 0.0);
+        } // let gravity settle
         a.turn(0.0, 90.0)
     };
     let base = turn(&format!("{AIM_CFG}\nGYRO_SPACE = PLAYER_TURN"));
-    let offs = turn(&format!("{AIM_CFG}\nGYRO_SPACE = PLAYER_TURN\nLOCAL_AXIS_OFFSET = 30"));
+    let offs = turn(&format!(
+        "{AIM_CFG}\nGYRO_SPACE = PLAYER_TURN\nLOCAL_AXIS_OFFSET = 30"
+    ));
     // Not vacuous: the gravity space is really turning the camera here.
-    assert!(base.length() > 0.1, "PLAYER_TURN should aim once gravity settles: {base:?}");
+    assert!(
+        base.length() > 0.1,
+        "PLAYER_TURN should aim once gravity settles: {base:?}"
+    );
     assert!((base - offs).length() < 1e-6, "{base:?} vs {offs:?}");
 }
 
@@ -6230,10 +7949,7 @@ fn the_forks_misc_buttons_are_our_misc_pins() {
 /// something else entirely.
 #[test]
 fn the_fork_names_we_have_no_pin_for_say_they_never_fire() {
-    for (name, expect) in [
-        ("LMINI", "mini shoulder"),
-        ("RMINI", "mini shoulder"),
-    ] {
+    for (name, expect) in [("LMINI", "mini shoulder"), ("RMINI", "mini shoulder")] {
         let info = one(&format!("{name} = E"));
         assert_eq!(
             info.status,
@@ -6243,7 +7959,10 @@ fn the_fork_names_we_have_no_pin_for_say_they_never_fire() {
         );
         let notes = info.notes.join(" ");
         assert!(notes.contains("never fires here"), "{name}: {notes}");
-        assert!(notes.contains(expect), "{name} says what it would need: {notes}");
+        assert!(
+            notes.contains(expect),
+            "{name} says what it would need: {notes}"
+        );
     }
 }
 
@@ -6307,7 +8026,11 @@ fn the_chosen_curve_changes_what_the_gyro_does() {
              MAX_GYRO_THRESHOLD = 100\nREAL_WORLD_CALIBRATION = 1\nGYRO_SMOOTH_TIME = 0\n{extra}"
         );
         let mut a = Aiming::new(&cfg);
-        a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw,
+        };
         a.ticks(3).x
     };
     // At a quarter of the way up the threshold band, QUADRATIC is far gentler than
@@ -6332,9 +8055,17 @@ fn the_brake_reaches_the_gyro_output() {
     // The same turn, once with the brake and once without, arrested in a tick.
     let run = |cfg: &str| {
         let mut a = Aiming::new(cfg);
-        a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 50.0 };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 50.0,
+        };
         let steady = a.ticks(20).x;
-        a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 8.0 };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 8.0,
+        };
         let mut lowest = f32::MAX;
         for _ in 0..5 {
             lowest = lowest.min(a.tick().x.abs());
@@ -6353,7 +8084,6 @@ fn the_brake_reaches_the_gyro_output() {
     );
 }
 
-
 /// What `REAL_WORLD_CALIBRATION` means, pinned to a number anyone can check by hand:
 /// it is **mouse counts per degree turned**, so turning the pad through 90 degrees at
 /// `RWC = 1` and `GYRO_SENS = 1` moves the pointer 90 counts, and `IN_GAME_SENS`
@@ -6369,11 +8099,14 @@ fn the_brake_reaches_the_gyro_output() {
 fn real_world_calibration_is_mouse_counts_per_degree() {
     // Turn at 90 deg/s for exactly one second, in 100 ticks of 10 ms.
     let sweep = |extra: &str| {
-        let cfg = format!(
-            "GYRO_SENS = 1\nGYRO_SMOOTH_TIME = 0\nREAL_WORLD_CALIBRATION = 1\n{extra}"
-        );
+        let cfg =
+            format!("GYRO_SENS = 1\nGYRO_SMOOTH_TIME = 0\nREAL_WORLD_CALIBRATION = 1\n{extra}");
         let mut a = Aiming::new(&cfg);
-        a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 90.0 };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 90.0,
+        };
         let mut total = 0.0;
         for _ in 0..100 {
             total += a.tick().x;
@@ -6405,7 +8138,10 @@ fn real_world_calibration_is_mouse_counts_per_degree() {
 
     // `GYRO_SENS` multiplies on top, as JSM's own feel multiplier.
     let double = sweep("GYRO_SENS = 2");
-    assert!((double - 180.0).abs() < 1.0, "GYRO_SENS multiplies: {double}");
+    assert!(
+        (double - 180.0).abs() < 1.0,
+        "GYRO_SENS multiplies: {double}"
+    );
 }
 
 /// `POWER` climbs steeply past its reference speed — the reference is what sets
@@ -6418,13 +8154,31 @@ fn the_power_curve_climbs_from_its_reference_speed() {
 
     // A hundredth of a degree per second reference: by 1 deg/s it is already at the
     // top, because that is a hundred times the reference.
-    let quick = Cc { curve: Curve::Power, power_vref: 0.01, power_exponent: 0.5, ..Default::default() };
-    assert!(at(quick, 1.0) > 4.9, "far past the reference it is at the top: {}", at(quick, 1.0));
+    let quick = Cc {
+        curve: Curve::Power,
+        power_vref: 0.01,
+        power_exponent: 0.5,
+        ..Default::default()
+    };
+    assert!(
+        at(quick, 1.0) > 4.9,
+        "far past the reference it is at the top: {}",
+        at(quick, 1.0)
+    );
 
     // Move the reference out and the same speed is barely off the bottom — which is
     // the whole point of having one.
-    let slow = Cc { curve: Curve::Power, power_vref: 100.0, power_exponent: 0.5, ..Default::default() };
-    assert!(at(slow, 1.0) < 2.0, "well short of it, still low: {}", at(slow, 1.0));
+    let slow = Cc {
+        curve: Curve::Power,
+        power_vref: 100.0,
+        power_exponent: 0.5,
+        ..Default::default()
+    };
+    assert!(
+        at(slow, 1.0) < 2.0,
+        "well short of it, still low: {}",
+        at(slow, 1.0)
+    );
     assert!(
         at(quick, 1.0) > at(slow, 1.0) * 2.0,
         "the reference speed decides, not the exponent alone"
@@ -6448,7 +8202,10 @@ fn the_one_euro_cutoff_opens_up_with_speed() {
     // With no speed coefficient it lags badly; with one it keeps up.
     let lag_without = ramp(0.0);
     let lag_with = ramp(3.0);
-    assert!(lag_without > 0.0, "a plain low-pass lags a ramp: {lag_without}");
+    assert!(
+        lag_without > 0.0,
+        "a plain low-pass lags a ramp: {lag_without}"
+    );
     assert!(
         lag_with < lag_without * 0.5,
         "opening the cutoff with speed cuts the lag: {lag_with} against {lag_without}"
@@ -6460,9 +8217,16 @@ fn the_one_euro_cutoff_opens_up_with_speed() {
 #[test]
 fn the_brake_ignores_speeding_up_a_dead_stop_and_a_gentle_slowdown() {
     use super::cc::{Brake, Settings as Cc};
-    let on = Cc { brake_strength: 1.0, brake_threshold: 25.0, ..Default::default() };
+    let on = Cc {
+        brake_strength: 1.0,
+        brake_threshold: 25.0,
+        ..Default::default()
+    };
     let lowest = |from: f32, to: f32, thr: f32| {
-        let s = Cc { brake_threshold: thr, ..on };
+        let s = Cc {
+            brake_threshold: thr,
+            ..on
+        };
         let mut b = Brake::default();
         for _ in 0..10 {
             b.tick(&s, DT, from, from);
@@ -6476,7 +8240,11 @@ fn the_brake_ignores_speeding_up_a_dead_stop_and_a_gentle_slowdown() {
 
     // Speeding up just as hard: not braking. Braking an acceleration would fight the
     // flick it is supposed to be cleaning up after.
-    assert_eq!(lowest(8.0, 60.0, 25.0), 1.0, "a hard acceleration is not braked");
+    assert_eq!(
+        lowest(8.0, 60.0, 25.0),
+        1.0,
+        "a hard acceleration is not braked"
+    );
 
     // Stopping dead: outside the 2..60 deg/s band, so nothing to damp — the camera
     // has already stopped, and damping zero achieves nothing but a surprise on the
@@ -6485,11 +8253,18 @@ fn the_brake_ignores_speeding_up_a_dead_stop_and_a_gentle_slowdown() {
 
     // Slowing gently, under the threshold: left alone. Without the threshold every
     // ordinary slowdown would be damped.
-    assert_eq!(lowest(30.0, 28.0, 25.0), 1.0, "a gentle slowdown is under the threshold");
+    assert_eq!(
+        lowest(30.0, 28.0, 25.0),
+        1.0,
+        "a gentle slowdown is under the threshold"
+    );
 
     // And the same slowdown with a low enough threshold IS braked, which proves the
     // threshold is what made the difference rather than the shape of the test.
-    assert!(lowest(30.0, 28.0, 0.5) < 1.0, "with a low threshold it bites");
+    assert!(
+        lowest(30.0, 28.0, 0.5) < 1.0,
+        "with a low threshold it bites"
+    );
 }
 
 /// Decay smoothing reaches the gyro output, and is off unless asked for.
@@ -6504,15 +8279,25 @@ fn decay_smoothing_reaches_the_gyro_output() {
         // Settle at rest, then step to a slow turn.
         a.gyro = Gyro::default();
         a.ticks(20);
-        a.gyro = Gyro { roll: 0.0, pitch: 0.0, yaw: 30.0 };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 30.0,
+        };
         a.tick().x
     };
     let with_decay = step("GYRO_SMOOTHING_DECAY = ON");
     let without = step("GYRO_SMOOTHING_DECAY = OFF");
     // The full, unsmoothed value: 30 deg/s at calibration 1 over a 10 ms tick.
     let full = 0.3;
-    assert!(with_decay > 0.0 && with_decay < full * 0.5, "decay smooths the step: {with_decay}");
-    assert!(without > 0.0 && without < full * 0.5, "so does the rolling average: {without}");
+    assert!(
+        with_decay > 0.0 && with_decay < full * 0.5,
+        "decay smooths the step: {with_decay}"
+    );
+    assert!(
+        without > 0.0 && without < full * 0.5,
+        "so does the rolling average: {without}"
+    );
     // Both smooth, so "is it smoothed" proves nothing. What proves the decay smoother
     // is the one running is that it gives a DIFFERENT answer to the same two
     // settings — which is exactly what the editor warns about on that line.
@@ -6560,16 +8345,22 @@ fn the_one_euro_filter_reaches_the_gyro_output() {
 #[test]
 fn angle_snap_reaches_the_gyro_output() {
     let aim = |extra: &str| {
-        let cfg = format!(
-            "GYRO_SENS = 1\nREAL_WORLD_CALIBRATION = 1\nGYRO_SMOOTH_TIME = 0\n{extra}"
-        );
+        let cfg =
+            format!("GYRO_SENS = 1\nREAL_WORLD_CALIBRATION = 1\nGYRO_SMOOTH_TIME = 0\n{extra}");
         let mut a = Aiming::new(&cfg);
         // Mostly yaw with a little pitch: about 6 degrees off level.
-        a.gyro = Gyro { roll: 0.0, pitch: 6.0, yaw: 60.0 };
+        a.gyro = Gyro {
+            roll: 0.0,
+            pitch: 6.0,
+            yaw: 60.0,
+        };
         a.ticks(3)
     };
     let plain = aim("");
-    assert!(plain.y.abs() > 0.01, "without snapping the tilt shows: {plain:?}");
+    assert!(
+        plain.y.abs() > 0.01,
+        "without snapping the tilt shows: {plain:?}"
+    );
 
     let snapped = aim("GYRO_ANGLE_SNAP = 20");
     assert!(
@@ -6588,7 +8379,10 @@ fn angle_snap_reaches_the_gyro_output() {
 /// controls by either name, so one config drives the pad whichever route reads it.
 #[test]
 fn misc_buttons_reach_a_steam_controllers_own_pins() {
-    for (n, (misc, own)) in flexinput_core::automap::STEAM_MISC_ALIASES.iter().enumerate() {
+    for (n, (misc, own)) in flexinput_core::automap::STEAM_MISC_ALIASES
+        .iter()
+        .enumerate()
+    {
         let line = format!("MISC{} = E", n + 1);
         for pin in [*misc, *own] {
             let out = run_node(&line, false, &[pin], 3);
@@ -6602,9 +8396,15 @@ fn misc_buttons_reach_a_steam_controllers_own_pins() {
     for (line, pin) in [("LTOUCH = E", "btn_cap_l"), ("RTOUCH = E", "btn_cap_r")] {
         assert_eq!(one(line).status, LineStatus::Ok, "{line}");
         let out = run_node(line, false, &[pin], 3);
-        assert!(out.get("key_e").map(|s| s.as_bool()).unwrap_or(false), "{line} reads {pin}: {out:?}");
+        assert!(
+            out.get("key_e").map(|s| s.as_bool()).unwrap_or(false),
+            "{line} reads {pin}: {out:?}"
+        );
         let other = run_node(line, false, &["btn_misc1"], 3);
-        assert!(!other.get("key_e").map(|s| s.as_bool()).unwrap_or(false), "{line} on another pin");
+        assert!(
+            !other.get("key_e").map(|s| s.as_bool()).unwrap_or(false),
+            "{line} on another pin"
+        );
     }
 }
 
@@ -6619,20 +8419,46 @@ fn capture_is_the_capture_button_wherever_a_pad_has_one() {
     let fired = |out: &PinSigs| out.get("key_e").map(|s| s.as_bool()).unwrap_or(false);
     let t = |on: bool| Signal::Bool(on);
     // A DualSense: no Capture pin at all, so the touchpad click is CAPTURE.
-    assert!(fired(&run_node_with("CAPTURE = E", false, &[("btn_touchpad", t(true))], 3)));
+    assert!(fired(&run_node_with(
+        "CAPTURE = E",
+        false,
+        &[("btn_touchpad", t(true))],
+        3
+    )));
     // A Switch Pro: Capture, no touchpad.
-    assert!(fired(&run_node_with("CAPTURE = E", false, &[("btn_capture", t(true))], 3)));
+    assert!(fired(&run_node_with(
+        "CAPTURE = E",
+        false,
+        &[("btn_capture", t(true))],
+        3
+    )));
     // A Steam Controller: both pins reported, every report.
     let sc = |pad_click: bool, three_dot: bool| {
-        run_node_with("CAPTURE = E", false, &[("btn_touchpad", t(pad_click)), ("btn_capture", t(three_dot))], 3)
+        run_node_with(
+            "CAPTURE = E",
+            false,
+            &[
+                ("btn_touchpad", t(pad_click)),
+                ("btn_capture", t(three_dot)),
+            ],
+            3,
+        )
     };
     assert!(fired(&sc(false, true)), "the three-dot button is CAPTURE");
     let out = sc(true, false);
     assert!(!fired(&out), "the left pad click is not: {out:?}");
-    assert_eq!(out.get("btn_touchpad").map(|s| s.as_bool()), Some(true), "and it still passes through");
+    assert_eq!(
+        out.get("btn_touchpad").map(|s| s.as_bool()),
+        Some(true),
+        "and it still passes through"
+    );
     // On the DualSense the click IS CAPTURE, so the binding takes it over.
     let ds = run_node_with("CAPTURE = E", false, &[("btn_touchpad", t(true))], 3);
-    assert_ne!(ds.get("btn_touchpad").map(|s| s.as_bool()), Some(true), "claimed on a PlayStation pad: {ds:?}");
+    assert_ne!(
+        ds.get("btn_touchpad").map(|s| s.as_bool()),
+        Some(true),
+        "claimed on a PlayStation pad: {ds:?}"
+    );
 }
 
 /// An alias never takes a pin's name from the button that owns it: Learn on a
@@ -6679,13 +8505,20 @@ fn a_numeric_setting_gets_a_slider() {
     let text = "GYRO_SENS = 4\nS = A\n# a comment\nRIGHT_STICK_MODE = AIM\nFLICK_TIME = 0.1";
     let ks = super::knobs::knobs(text);
     let names: Vec<&str> = ks.iter().map(|k| k.name.as_str()).collect();
-    assert_eq!(names, vec!["GYRO_SENS", "FLICK_TIME"], "only the numeric settings");
+    assert_eq!(
+        names,
+        vec!["GYRO_SENS", "FLICK_TIME"],
+        "only the numeric settings"
+    );
     assert_eq!(ks[0].line, 0, "and it knows which line it is on");
     assert_eq!(ks[0].value, 4.0);
     assert_eq!(ks[1].line, 4);
 
     // A setting this module doesn't run gets none — a slider on a dead line lies.
-    assert!(super::knobs::knobs("AUTOLOAD = ON").is_empty(), "an ignored setting");
+    assert!(
+        super::knobs::knobs("AUTOLOAD = ON").is_empty(),
+        "an ignored setting"
+    );
     assert!(
         super::knobs::knobs("SCREEN_RESOLUTION_X = 1920").is_empty(),
         "a pending setting"
@@ -6725,10 +8558,19 @@ fn a_paired_setting_gets_a_fader_per_number() {
 fn each_half_of_a_pair_writes_its_own_number() {
     use super::knobs::set_knob_part;
     let line = "GYRO_SENS   =  2   3   # tuned";
-    assert_eq!(set_knob_part(line, 0, Some(1), 4.5, false), "GYRO_SENS   =  2   4.5   # tuned");
-    assert_eq!(set_knob_part(line, 0, Some(0), 1.0, false), "GYRO_SENS   =  1   3   # tuned");
+    assert_eq!(
+        set_knob_part(line, 0, Some(1), 4.5, false),
+        "GYRO_SENS   =  2   4.5   # tuned"
+    );
+    assert_eq!(
+        set_knob_part(line, 0, Some(0), 1.0, false),
+        "GYRO_SENS   =  1   3   # tuned"
+    );
     // A single-number line is part `None`: its one number.
-    assert_eq!(set_knob_part("STICK_SENS = 360", 0, None, 540.0, false), "STICK_SENS = 540");
+    assert_eq!(
+        set_knob_part("STICK_SENS = 360", 0, None, 540.0, false),
+        "STICK_SENS = 540"
+    );
 }
 
 /// Splitting writes the number twice, which means exactly what it meant before —
@@ -6748,9 +8590,15 @@ fn split_and_join_round_trip_through_the_text() {
 
     // `toggle_pair` picks the right one from the fader it is given.
     let single = &knobs("STICK_SENS = 360")[0];
-    assert_eq!(toggle_pair("STICK_SENS = 360", single).as_deref(), Some("STICK_SENS = 360 360"));
+    assert_eq!(
+        toggle_pair("STICK_SENS = 360", single).as_deref(),
+        Some("STICK_SENS = 360 360")
+    );
     let half = &knobs("STICK_SENS = 360 180")[1];
-    assert_eq!(toggle_pair("STICK_SENS = 360 180", half).as_deref(), Some("STICK_SENS = 360"));
+    assert_eq!(
+        toggle_pair("STICK_SENS = 360 180", half).as_deref(),
+        Some("STICK_SENS = 360")
+    );
     // A setting with no pair form has nothing to toggle.
     let plain = &knobs("STICK_POWER = 2")[0];
     assert_eq!(toggle_pair("STICK_POWER = 2", plain), None);
@@ -6772,7 +8620,11 @@ fn grid_size_faders_stay_inside_twenty_five_cells() {
 #[test]
 fn a_slider_maps_its_value_onto_its_range() {
     let k = &super::knobs::knobs("DECEL_BRAKE_STRENGTH = 0.5")[0];
-    assert_eq!((k.lo, k.hi), (0.0, 1.0), "a fraction has its natural bounds");
+    assert_eq!(
+        (k.lo, k.hi),
+        (0.0, 1.0),
+        "a fraction has its natural bounds"
+    );
     assert!((k.t() - 0.5).abs() < 1e-6, "halfway along");
     assert!((k.at(0.25) - 0.25).abs() < 1e-6, "and back again");
 
@@ -6784,7 +8636,11 @@ fn a_slider_maps_its_value_onto_its_range() {
     // A value outside the slider's range still reads; the handle just pegs.
     let k = &super::knobs::knobs("GYRO_SENS = 99")[0];
     assert_eq!(k.value, 99.0, "the value is what the config says");
-    assert_eq!(k.t(), 1.0, "the handle pegs rather than running off the end");
+    assert_eq!(
+        k.t(),
+        1.0,
+        "the handle pegs rather than running off the end"
+    );
 }
 
 /// Dragging a slider rewrites only the number, leaving the line otherwise as the
@@ -6794,17 +8650,25 @@ fn setting_a_slider_rewrites_only_the_number() {
     let text = "GYRO_SENS = 4   # feel free to tune\nS = A";
     let out = super::knobs::set_knob(text, 0, 7.5, false);
     assert_eq!(
-        out,
-        "GYRO_SENS = 7.5   # feel free to tune\nS = A",
+        out, "GYRO_SENS = 7.5   # feel free to tune\nS = A",
         "the comment and the rest of the file survive"
     );
 
     // A whole number is written without a pointless decimal tail.
-    assert_eq!(super::knobs::set_knob("GYRO_SENS = 4", 0, 6.0, false), "GYRO_SENS = 6");
-    assert_eq!(super::knobs::set_knob("HOLD_PRESS_TIME = 150", 0, 200.4, true), "HOLD_PRESS_TIME = 200");
+    assert_eq!(
+        super::knobs::set_knob("GYRO_SENS = 4", 0, 6.0, false),
+        "GYRO_SENS = 6"
+    );
+    assert_eq!(
+        super::knobs::set_knob("HOLD_PRESS_TIME = 150", 0, 200.4, true),
+        "HOLD_PRESS_TIME = 200"
+    );
     // And a trailing newline is not eaten, or editing the last line would reflow
     // the file every time.
-    assert_eq!(super::knobs::set_knob("GYRO_SENS = 4\n", 0, 5.0, false), "GYRO_SENS = 5\n");
+    assert_eq!(
+        super::knobs::set_knob("GYRO_SENS = 4\n", 0, 5.0, false),
+        "GYRO_SENS = 5\n"
+    );
 
     // The rewritten text parses back to the value that was set — the round trip is
     // the point, since the text is the only source of truth.
@@ -6827,7 +8691,10 @@ fn a_deflection_puts_a_number_in_the_slot_and_then_walks_it() {
     assert_eq!(scrub("GYRO_SENS = 0", val, 1).unwrap(), "GYRO_SENS = 1");
     // Zero, unless the setting can't take zero — seeding a value the setting
     // has no use for would be its own small lie.
-    assert_eq!(scrub("IN_GAME_SENS = ?", val, 1).unwrap(), "IN_GAME_SENS = 0.1");
+    assert_eq!(
+        scrub("IN_GAME_SENS = ?", val, 1).unwrap(),
+        "IN_GAME_SENS = 0.1"
+    );
 
     // The step comes from the setting's own range. A deadzone walking in whole
     // numbers would offer "off" and "all of it" and nothing in between.
@@ -6837,13 +8704,22 @@ fn a_deflection_puts_a_number_in_the_slot_and_then_walks_it() {
     );
     // Milliseconds in a 0..1000 range walk in fifties, not in ones — 1ms is
     // below what anyone can feel, and 200 pushes is not a gesture.
-    assert_eq!(scrub("HOLD_PRESS_TIME = 150", val, 1).unwrap(), "HOLD_PRESS_TIME = 200");
+    assert_eq!(
+        scrub("HOLD_PRESS_TIME = 150", val, 1).unwrap(),
+        "HOLD_PRESS_TIME = 200"
+    );
     // But never coarser than a whole unit. Twenty steps across this setting's
     // 0..50 would be a step of 2, walking straight past every odd number — and
     // it is the gyro's deadzone, so it is the one people nudge while watching
     // the curve.
-    assert_eq!(scrub("GYRO_CUTOFF_SPEED = 0", val, 1).unwrap(), "GYRO_CUTOFF_SPEED = 1");
-    assert_eq!(scrub("LEAN_THRESHOLD = 14", val, 1).unwrap(), "LEAN_THRESHOLD = 15");
+    assert_eq!(
+        scrub("GYRO_CUTOFF_SPEED = 0", val, 1).unwrap(),
+        "GYRO_CUTOFF_SPEED = 1"
+    );
+    assert_eq!(
+        scrub("LEAN_THRESHOLD = 14", val, 1).unwrap(),
+        "LEAN_THRESHOLD = 15"
+    );
 
     // The steps land on multiples of themselves, so a number typed by hand is
     // tidied onto the grid rather than carrying its offset through every push.
@@ -6873,7 +8749,10 @@ fn a_deflection_puts_a_number_in_the_slot_and_then_walks_it() {
 
     // A modeshift sets the same setting, so the chord in front of the name
     // doesn't change what its number means.
-    assert_eq!(scrub("ZL,GYRO_SENS = 2", val, 1).unwrap(), "ZL,GYRO_SENS = 3");
+    assert_eq!(
+        scrub("ZL,GYRO_SENS = 2", val, 1).unwrap(),
+        "ZL,GYRO_SENS = 3"
+    );
     assert_eq!(
         scrub("ZL,GYRO_SENS = 0", val, -1).unwrap(),
         "ZL,GYRO_SENS = 0",
@@ -6901,13 +8780,23 @@ fn the_stick_only_scrubs_what_is_already_a_number() {
     // So is the setting's name, the `=`, and a comment.
     assert!(scrub("GYRO_SENS = 2", Cursor { line: 0, token: 0 }, 1).is_none());
     assert!(scrub("GYRO_SENS = 2", Cursor { line: 0, token: 1 }, 1).is_none());
-    assert!(scrub("GYRO_SENS = 2 # 2 is plenty", Cursor { line: 0, token: 3 }, 1).is_none());
+    assert!(scrub(
+        "GYRO_SENS = 2 # 2 is plenty",
+        Cursor { line: 0, token: 3 },
+        1
+    )
+    .is_none());
     // A slot on a blank line is in the NAME position, where a number would be
     // nonsense — the command list is what fills that.
     assert!(scrub("?", Cursor { line: 0, token: 0 }, 1).is_none());
     // And nothing under the cursor is not an edit.
-    assert!(scrub("
-", Cursor { line: 0, token: 0 }, 1).is_none());
+    assert!(scrub(
+        "
+",
+        Cursor { line: 0, token: 0 },
+        1
+    )
+    .is_none());
 }
 
 /// The number the stick writes is a number the parser reads back — the text is
@@ -6918,12 +8807,17 @@ fn a_scrubbed_number_reaches_the_config_it_was_typed_into() {
     use super::cursor::Cursor;
     let val = Cursor { line: 0, token: 2 };
     let mut text = "MIN_GYRO_THRESHOLD = ?
-".to_string();
+"
+    .to_string();
     for _ in 0..4 {
         text = super::knobs::scrub(&text, val, 1).expect("a value to walk");
     }
-    assert_eq!(text, "MIN_GYRO_THRESHOLD = 3
-", "zero, then three steps of one");
+    assert_eq!(
+        text,
+        "MIN_GYRO_THRESHOLD = 3
+",
+        "zero, then three steps of one"
+    );
     assert_eq!(compile(&text).aim.min_threshold, 3.0);
     // And the line the slider machinery sees agrees with it.
     assert_eq!(super::knobs::knobs(&text)[0].value, 3.0);
@@ -6943,8 +8837,16 @@ fn gyro_sens_under_a_ramp_flattens_it_and_the_editor_says_where() {
     assert_eq!(cfg.aim.max_sens, (2.3, 2.0));
 
     let note_on = |i: usize| cfg.lines[i].notes.join(" ");
-    assert!(note_on(0).contains("line 4"), "MIN says who took it: {}", note_on(0));
-    assert!(note_on(1).contains("line 4"), "MAX says who took it: {}", note_on(1));
+    assert!(
+        note_on(0).contains("line 4"),
+        "MIN says who took it: {}",
+        note_on(0)
+    );
+    assert!(
+        note_on(1).contains("line 4"),
+        "MAX says who took it: {}",
+        note_on(1)
+    );
     assert!(
         note_on(3).contains("MIN_GYRO_SENS") && note_on(3).contains("MAX_GYRO_SENS"),
         "and GYRO_SENS says what it did: {}",
@@ -6952,7 +8854,11 @@ fn gyro_sens_under_a_ramp_flattens_it_and_the_editor_says_where() {
     );
     // The chorded one applies only while ZR is held, so it replaces nothing and
     // must not be blamed for the flattening.
-    assert!(note_on(4).is_empty(), "a chord replaces nothing: {}", note_on(4));
+    assert!(
+        note_on(4).is_empty(),
+        "a chord replaces nothing: {}",
+        note_on(4)
+    );
 
     // The ramp on its own is left alone — this must not cry wolf on a config
     // that is doing exactly what it looks like.
@@ -6981,7 +8887,11 @@ fn a_value_outside_a_sliders_range_is_kept_until_the_slider_is_dragged() {
     let k = &super::knobs::knobs(text)[0];
     assert_eq!(k.value, 2500.0, "the config's value is read as written");
     assert_eq!((k.lo, k.hi), (0.0, 1000.0), "the span real configs live in");
-    assert_eq!(k.t(), 1.0, "the handle sits at the end rather than off the track");
+    assert_eq!(
+        k.t(),
+        1.0,
+        "the handle sits at the end rather than off the track"
+    );
     // The parser still takes it — a slider has no say in what is legal.
     assert_eq!(compile(text).aim.real_world_calibration, 2500.0);
     // Dragging anywhere lands in range.
@@ -6989,8 +8899,12 @@ fn a_value_outside_a_sliders_range_is_kept_until_the_slider_is_dragged() {
         let v = k.at(t);
         assert!((0.0..=1000.0).contains(&v), "at({t}) = {v}");
     }
-    assert_eq!(compile(&super::knobs::set_knob(text, 0, k.at(0.5), false))
-        .aim.real_world_calibration, 500.0);
+    assert_eq!(
+        compile(&super::knobs::set_knob(text, 0, k.at(0.5), false))
+            .aim
+            .real_world_calibration,
+        500.0
+    );
 }
 
 /// The calibration slider has to hold every number a real game asks for.
@@ -7033,8 +8947,14 @@ fn the_curve_preview_matches_the_curve_the_config_chose() {
     let linear = curve_of("ACCEL_CURVE = LINEAR");
     assert_eq!(linear.len(), 41, "as many samples as asked for");
     assert!(linear[0].dps == 0.0, "starts at a standstill");
-    assert!((linear[0].sens - 1.0).abs() < 1e-5, "at the low sensitivity");
-    assert!(linear.last().unwrap().dps > 100.0, "and runs past the top threshold");
+    assert!(
+        (linear[0].sens - 1.0).abs() < 1e-5,
+        "at the low sensitivity"
+    );
+    assert!(
+        linear.last().unwrap().dps > 100.0,
+        "and runs past the top threshold"
+    );
 
     // Quadratic is below the straight line partway up, as it is in the engine.
     // Sampled by SPEED, halfway up the threshold band — picking a fraction of the
@@ -7086,19 +9006,36 @@ fn a_setting_says_which_input_you_need_to_feel_it() {
     let plain = compile("");
     assert_eq!(feel_of(&plain, "GYRO_SENS"), Feel::Gyro);
     assert_eq!(feel_of(&plain, "REAL_WORLD_CALIBRATION"), Feel::Gyro);
-    assert_eq!(feel_of(&plain, "ACCEL_SIGMOID_WIDTH"), Feel::Gyro, "the fork's too");
-    assert_eq!(feel_of(&plain, "LEAN_THRESHOLD"), Feel::Gyro, "accel is the same wire");
+    assert_eq!(
+        feel_of(&plain, "ACCEL_SIGMOID_WIDTH"),
+        Feel::Gyro,
+        "the fork's too"
+    );
+    assert_eq!(
+        feel_of(&plain, "LEAN_THRESHOLD"),
+        Feel::Gyro,
+        "accel is the same wire"
+    );
     assert_eq!(feel_of(&plain, "TRIGGER_THRESHOLD"), Feel::Triggers);
     // Lower case reads the same as a config may spell it either way.
     assert_eq!(feel_of(&plain, "gyro_sens"), Feel::Gyro);
 
     // A setting that names its side means that side.
-    assert_eq!(feel_of(&plain, "LEFT_STICK_DEADZONE_INNER"), Feel::Stick(Hand::Left));
-    assert_eq!(feel_of(&plain, "RIGHT_STICK_DEADZONE_OUTER"), Feel::Stick(Hand::Right));
+    assert_eq!(
+        feel_of(&plain, "LEFT_STICK_DEADZONE_INNER"),
+        Feel::Stick(Hand::Left)
+    );
+    assert_eq!(
+        feel_of(&plain, "RIGHT_STICK_DEADZONE_OUTER"),
+        Feel::Stick(Hand::Right)
+    );
 
     // ...and one that doesn't means whichever stick the CONFIG aims with.
     let right_aims = compile("RIGHT_STICK_MODE = AIM\n");
-    assert_eq!(feel_of(&right_aims, "STICK_POWER"), Feel::Stick(Hand::Right));
+    assert_eq!(
+        feel_of(&right_aims, "STICK_POWER"),
+        Feel::Stick(Hand::Right)
+    );
     let left_aims = compile("LEFT_STICK_MODE = AIM\n");
     assert_eq!(
         feel_of(&left_aims, "STICK_POWER"),
@@ -7110,7 +9047,10 @@ fn a_setting_says_which_input_you_need_to_feel_it() {
     // gyro routed there, the gyro is what you need to feel — not the stick whose
     // name is on the setting.
     let gyro_to_left = compile("GYRO_OUTPUT = LEFT_STICK\n");
-    assert_eq!(feel_of(&gyro_to_left, "LEFT_STICK_UNDEADZONE_INNER"), Feel::Gyro);
+    assert_eq!(
+        feel_of(&gyro_to_left, "LEFT_STICK_UNDEADZONE_INNER"),
+        Feel::Gyro
+    );
     assert_eq!(
         feel_of(&gyro_to_left, "RIGHT_STICK_UNDEADZONE_INNER"),
         Feel::Stick(Hand::Right),
@@ -7149,9 +9089,16 @@ fn the_curve_shows_a_gyro_deadzone_that_the_config_actually_applies() {
     // A hard cutoff: nothing below 5°/s reaches the game at all.
     let cfg = compile("GYRO_SENS = 3\nGYRO_CUTOFF_SPEED = 5\n");
     let hard = sens_curve_warped(&cfg, 400, 0.25);
-    assert_eq!(at(&hard, 1.0), 0.0, "inside the deadzone the curve is flat zero");
+    assert_eq!(
+        at(&hard, 1.0),
+        0.0,
+        "inside the deadzone the curve is flat zero"
+    );
     assert_eq!(at(&hard, 4.0), 0.0);
-    assert!((at(&hard, 50.0) - 3.0).abs() < 1e-3, "and full sensitivity past it");
+    assert!(
+        (at(&hard, 50.0) - 3.0).abs() < 1e-3,
+        "and full sensitivity past it"
+    );
 
     // A recovery band fades back in across it rather than switching on.
     let ramped = sens_curve_warped(
@@ -7161,7 +9108,10 @@ fn the_curve_shows_a_gyro_deadzone_that_the_config_actually_applies() {
     );
     assert_eq!(at(&ramped, 1.0), 0.0, "still nothing below the cutoff");
     let mid = at(&ramped, 10.0);
-    assert!(mid > 0.1 && mid < 2.9, "halfway up the band, part way in: {mid}");
+    assert!(
+        mid > 0.1 && mid < 2.9,
+        "halfway up the band, part way in: {mid}"
+    );
     assert!(at(&ramped, 20.0) > mid, "and further in higher up");
 
     // No cutoff set: the curve is exactly what it was, so this can't quietly
@@ -7213,20 +9163,32 @@ fn stick_axis_inversion_flips_the_stick_aim_and_leaves_the_gyro_alone() {
     assert!(plain.x > 0.0, "right aims right by default");
 
     let flipped = Aiming::new(&format!("{base}\nSTICK_AXIS_X = INVERTED")).stick(1, 1.0, 0.0);
-    assert!((flipped.x + plain.x).abs() < 1e-6, "inverted X mirrors it: {flipped:?}");
+    assert!(
+        (flipped.x + plain.x).abs() < 1e-6,
+        "inverted X mirrors it: {flipped:?}"
+    );
 
     let up_plain = Aiming::new(base).stick(1, 0.0, 1.0);
     let up_flip = Aiming::new(&format!("{base}\nSTICK_AXIS_Y = INVERTED")).stick(1, 0.0, 1.0);
-    assert!(up_plain.y > 0.0 && (up_flip.y + up_plain.y).abs() < 1e-6, "and Y: {up_flip:?}");
+    assert!(
+        up_plain.y > 0.0 && (up_flip.y + up_plain.y).abs() < 1e-6,
+        "and Y: {up_flip:?}"
+    );
 
     // One axis at a time: inverting X must not touch Y.
     let only_x = Aiming::new(&format!("{base}\nSTICK_AXIS_X = INVERTED")).stick(1, 0.0, 1.0);
-    assert!((only_x.y - up_plain.y).abs() < 1e-6, "Y is untouched: {only_x:?}");
+    assert!(
+        (only_x.y - up_plain.y).abs() < 1e-6,
+        "Y is untouched: {only_x:?}"
+    );
 
     // It is the STICK's inversion, not the gyro's — setting the gyro's leaves
     // the stick alone.
     let gyro_only = Aiming::new(&format!("{base}\nGYRO_AXIS_X = INVERTED")).stick(1, 1.0, 0.0);
-    assert!((gyro_only.x - plain.x).abs() < 1e-6, "the gyro's setting isn't the stick's");
+    assert!(
+        (gyro_only.x - plain.x).abs() < 1e-6,
+        "the gyro's setting isn't the stick's"
+    );
 
     // And it compiles clean, rather than as a promise.
     let cfg = compile("STICK_AXIS_X = INVERTED\nSTICK_AXIS_Y = STANDARD\n");
@@ -7252,9 +9214,13 @@ fn no_diagnostic_promises_a_numbered_phase() {
             continue;
         }
         assert!(
-            !(lower.contains("phase 1") || lower.contains("phase 2") || lower.contains("phase 3")
-                || lower.contains("phase 4") || lower.contains("phase 5")
-                || lower.contains("later phase") || lower.contains("a later phase")),
+            !(lower.contains("phase 1")
+                || lower.contains("phase 2")
+                || lower.contains("phase 3")
+                || lower.contains("phase 4")
+                || lower.contains("phase 5")
+                || lower.contains("later phase")
+                || lower.contains("a later phase")),
             "parse.rs:{} tells the user to wait for a phase: {}",
             n + 1,
             line.trim()
@@ -7423,7 +9389,10 @@ fn turning_past_full_stick_is_reported_as_the_peak() {
 #[test]
 fn a_circled_stick_and_the_gyro_turn_the_360_together_without_a_flick_config() {
     let _guard = alone();
-    for cfg in ["REAL_WORLD_CALIBRATION = 40", "REAL_WORLD_CALIBRATION = 40\nRIGHT_STICK_MODE = AIM"] {
+    for cfg in [
+        "REAL_WORLD_CALIBRATION = 40",
+        "REAL_WORLD_CALIBRATION = 40\nRIGHT_STICK_MODE = AIM",
+    ] {
         let snap = sweeping(cfg, "yaw", "mouse");
         let uid = snap.node_uid;
         let key = format!("collector:{uid}");
@@ -7438,11 +9407,23 @@ fn a_circled_stick_and_the_gyro_turn_the_360_together_without_a_flick_config() {
             let a = ((i / 4).min(10) as f32 * 9.0).to_radians();
             let v = glam::Vec2::new(a.sin(), a.cos());
             let mut dev: BusMap = BusMap::default();
-            dev.insert((PAD.to_string(), "right_stick".to_string()), Signal::Vec2(v));
-            dev.insert((PAD.to_string(), "right_stick_x".to_string()), Signal::Float(v.x));
-            dev.insert((PAD.to_string(), "right_stick_y".to_string()), Signal::Float(v.y));
+            dev.insert(
+                (PAD.to_string(), "right_stick".to_string()),
+                Signal::Vec2(v),
+            );
+            dev.insert(
+                (PAD.to_string(), "right_stick_x".to_string()),
+                Signal::Float(v.x),
+            );
+            dev.insert(
+                (PAD.to_string(), "right_stick_y".to_string()),
+                Signal::Float(v.y),
+            );
             // And the pad turning at 90°/s the whole time: 36° over the 400 ms.
-            dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(90.0 / 2000.0));
+            dev.insert(
+                (PAD.to_string(), "gyro_z".to_string()),
+                Signal::Float(90.0 / 2000.0),
+            );
             let mut collector: BusMap = BusMap::default();
             out = super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.001);
             last_bus = collector
@@ -7458,13 +9439,20 @@ fn a_circled_stick_and_the_gyro_turn_the_360_together_without_a_flick_config() {
             }
         }
         // 90° swept + 36° turned = 126°, at 40 counts/° is 5040 counts, to the right.
-        assert!((total_x - 5040.0).abs() < 1.0, "{cfg}: expected 5040 counts, got {total_x}");
+        assert!(
+            (total_x - 5040.0).abs() < 1.0,
+            "{cfg}: expected 5040 counts, got {total_x}"
+        );
         let deg = match out.get(super::eval::cal_deg_out(1)).copied().flatten() {
             Some(Signal::Float(f)) => f,
             other => panic!("got {other:?}"),
         };
         assert!((deg - 126.0).abs() < 0.1, "{cfg}: expected 126°, got {deg}");
-        assert_eq!(last_bus.get("right_stick"), Some(&Signal::Vec2(glam::Vec2::ZERO)), "{cfg}");
+        assert_eq!(
+            last_bus.get("right_stick"),
+            Some(&Signal::Vec2(glam::Vec2::ZERO)),
+            "{cfg}"
+        );
     }
 }
 
@@ -7480,7 +9468,10 @@ fn calibrating_the_mouse_holds_a_gyro_driven_stick_still() {
         "mouse",
     );
     let (bus, _) = run_sweep(&snap, &[("gyro_z", 180.0)], 1, 0.010);
-    assert_eq!(bus.get("right_stick"), Some(&Signal::Vec2(glam::Vec2::ZERO)));
+    assert_eq!(
+        bus.get("right_stick"),
+        Some(&Signal::Vec2(glam::Vec2::ZERO))
+    );
     match bus.get("mouse_move") {
         Some(Signal::Vec2(v)) => assert!(v.x > 0.0, "the mouse is what should move"),
         other => panic!("got {other:?}"),
@@ -7513,19 +9504,32 @@ fn the_pitch_method_measures_the_vertical_and_blocks_the_horizontal() {
 #[test]
 fn stick_and_touchpad_sens_get_faders() {
     let k = super::knobs::knobs("RIGHT_STICK_MODE = AIM\nSTICK_SENS = 540");
-    let sens = k.iter().find(|k| k.name == "STICK_SENS").expect("STICK_SENS should get a fader");
+    let sens = k
+        .iter()
+        .find(|k| k.name == "STICK_SENS")
+        .expect("STICK_SENS should get a fader");
     assert_eq!(sens.value, 540.0);
-    assert!(sens.lo <= 360.0 && 360.0 <= sens.hi, "JSM's default sits inside the range");
+    assert!(
+        sens.lo <= 360.0 && 360.0 <= sens.hi,
+        "JSM's default sits inside the range"
+    );
     // The pair form (separate vertical) is two faders, one per number.
     assert_eq!(super::knobs::knobs("STICK_SENS = 360 180").len(), 2);
 
     // TOUCHPAD_SENS had the same gap.
     let t = super::knobs::knobs("TOUCHPAD_MODE = MOUSE\nTOUCHPAD_SENS = 2");
-    assert!(t.iter().any(|k| k.name == "TOUCHPAD_SENS" && k.value == 2.0), "{t:?}");
+    assert!(
+        t.iter()
+            .any(|k| k.name == "TOUCHPAD_SENS" && k.value == 2.0),
+        "{t:?}"
+    );
 
     let cfg = compile("RIGHT_STICK_MODE = AIM\nSTICK_SENS = 540");
     assert!(
-        matches!(super::knobs::feel_of(&cfg, "STICK_SENS"), super::knobs::Feel::Stick(_)),
+        matches!(
+            super::knobs::feel_of(&cfg, "STICK_SENS"),
+            super::knobs::Feel::Stick(_)
+        ),
         "tuning it should pass the aiming stick through"
     );
 }
@@ -7541,14 +9545,30 @@ fn a_trigger_effect_gets_a_named_fader_per_number() {
     let labels: Vec<String> = k.iter().map(|k| k.label()).collect();
     assert_eq!(
         labels,
-        ["start zone (R BOW)", "end zone (R BOW)", "force (R BOW)", "snap force (R BOW)"]
+        [
+            "start zone (R BOW)",
+            "end zone (R BOW)",
+            "force (R BOW)",
+            "snap force (R BOW)"
+        ]
     );
-    assert_eq!(k.iter().map(|k| k.value).collect::<Vec<_>>(), [2.0, 6.0, 4.0, 7.0]);
+    assert_eq!(
+        k.iter().map(|k| k.value).collect::<Vec<_>>(),
+        [2.0, 6.0, 4.0, 7.0]
+    );
     assert!(k.iter().all(|k| k.integral && k.lo == 0.0 && k.hi == 8.0));
     // Every fader has its own key, and each names the setting it belongs to.
     let keys: Vec<String> = k.iter().map(|k| k.key()).collect();
-    assert_eq!(keys.iter().collect::<std::collections::HashSet<_>>().len(), 4, "{keys:?}");
-    assert!(keys.iter().all(|key| key_setting(key) == "RIGHT_TRIGGER_EFFECT"), "{keys:?}");
+    assert_eq!(
+        keys.iter().collect::<std::collections::HashSet<_>>().len(),
+        4,
+        "{keys:?}"
+    );
+    assert!(
+        keys.iter()
+            .all(|key| key_setting(key) == "RIGHT_TRIGGER_EFFECT"),
+        "{keys:?}"
+    );
     // The snap force's fader moves the snap force, and nothing else.
     assert_eq!(
         set_knob_part(text, 0, k[3].part, 3.0, true),
@@ -7575,15 +9595,35 @@ fn a_pads_haptics_setting_gets_a_named_fader_per_number() {
     let labels: Vec<String> = k.iter().map(|k| k.label()).collect();
     assert_eq!(
         labels,
-        ["strength (L PRESS)", "tick density (L PRESS)", "smoothness (L PRESS)", "curve (L PRESS)"]
+        [
+            "strength (L PRESS)",
+            "tick density (L PRESS)",
+            "smoothness (L PRESS)",
+            "curve (L PRESS)"
+        ]
     );
-    assert_eq!(k.iter().map(|k| k.value).collect::<Vec<_>>(), [80.0, 12.0, 30.0, -40.0]);
+    assert_eq!(
+        k.iter().map(|k| k.value).collect::<Vec<_>>(),
+        [80.0, 12.0, 30.0, -40.0]
+    );
     assert_eq!((k[0].lo, k[0].hi), (0.0, 100.0), "strength in per cent");
-    assert_eq!((k[1].lo, k[1].hi), (2.0, 32.0), "a press's ticks are steps across the press");
+    assert_eq!(
+        (k[1].lo, k[1].hi),
+        (2.0, 32.0),
+        "a press's ticks are steps across the press"
+    );
     assert_eq!((k[3].lo, k[3].hi), (-100.0, 100.0), "the curve is signed");
     let keys: Vec<String> = k.iter().map(|k| k.key()).collect();
-    assert_eq!(keys.iter().collect::<std::collections::HashSet<_>>().len(), 4, "{keys:?}");
-    assert!(keys.iter().all(|key| key_setting(key) == "LEFT_TOUCHPAD_HAPTICS_PRESS"), "{keys:?}");
+    assert_eq!(
+        keys.iter().collect::<std::collections::HashSet<_>>().len(),
+        4,
+        "{keys:?}"
+    );
+    assert!(
+        keys.iter()
+            .all(|key| key_setting(key) == "LEFT_TOUCHPAD_HAPTICS_PRESS"),
+        "{keys:?}"
+    );
     assert_eq!(
         set_knob_part(text, 0, k[2].part, 50.0, true),
         "LEFT_TOUCHPAD_HAPTICS_PRESS = 80 12 50 -40 # press ticks",
@@ -7594,9 +9634,20 @@ fn a_pads_haptics_setting_gets_a_named_fader_per_number() {
     // naming no pad says so on its faders.
     let t = knobs("TOUCHPAD_HAPTICS_TRACK = 60");
     assert_eq!(t[1].label(), "tick density (LR TRACK)");
-    assert_eq!((t[1].lo, t[1].hi), (4.0, 50.0), "the Area Mapper's tick-density range");
-    assert_eq!(t[1].value, 20.0, "a number the line left out reads as the template");
-    assert_eq!(t.len(), 4, "all four faders show, so every one can be reached");
+    assert_eq!(
+        (t[1].lo, t[1].hi),
+        (4.0, 50.0),
+        "the Area Mapper's tick-density range"
+    );
+    assert_eq!(
+        t[1].value, 20.0,
+        "a number the line left out reads as the template"
+    );
+    assert_eq!(
+        t.len(),
+        4,
+        "all four faders show, so every one can be reached"
+    );
     assert_eq!(
         set_knob_part("TOUCHPAD_HAPTICS_TRACK = 60", 0, t[3].part, -30.0, true),
         "TOUCHPAD_HAPTICS_TRACK = 60 20 0 -30",
@@ -7607,10 +9658,15 @@ fn a_pads_haptics_setting_gets_a_named_fader_per_number() {
     // A ball's friction is a fader too, once the line names the ball.
     let b = knobs("LEFT_TOUCHPAD_MODE = TRACKBALL 6");
     assert_eq!(b[0].label(), "friction (L BALL)");
-    assert_eq!((b[0].lo, b[0].hi), (0.5, 20.0), "the modules' own friction range");
+    assert_eq!(
+        (b[0].lo, b[0].hi),
+        (0.5, 20.0),
+        "the modules' own friction range"
+    );
     assert_eq!(b[0].value, 6.0);
     assert_eq!(
-        knobs("LEFT_TOUCHPAD_MODE = TRACKBALL")[0].value, 3.0,
+        knobs("LEFT_TOUCHPAD_MODE = TRACKBALL")[0].value,
+        3.0,
         "a friction the line left out reads as the ball's default"
     );
     assert_eq!(
@@ -7634,7 +9690,11 @@ fn stepping_a_trigger_mode_fills_and_trims_its_numbers() {
         text = cycle_value(&text, mode, 1).expect("modes to step through");
         seen.push(text.split_once("= ").unwrap().1.to_string());
         let c = compile(&text);
-        assert!(errors(&c).is_empty(), "every step is a line JSM takes: {text} {:?}", errors(&c));
+        assert!(
+            errors(&c).is_empty(),
+            "every step is a line JSM takes: {text} {:?}",
+            errors(&c)
+        );
     }
     assert_eq!(
         seen,
@@ -7687,7 +9747,10 @@ fn scrubbing_a_trigger_number_keeps_to_its_range() {
     let text = "LEFT_TRIGGER_EFFECT = SEMI_AUTOMATIC 7 8 5";
     let start = Cursor { line: 0, token: 3 };
     let up = super::knobs::scrub(text, start, 1);
-    assert!(up.is_none() || up.as_deref() == Some(text), "already at the top: {up:?}");
+    assert!(
+        up.is_none() || up.as_deref() == Some(text),
+        "already at the top: {up:?}"
+    );
     assert_eq!(
         super::knobs::scrub(text, start, -1).as_deref(),
         Some("LEFT_TRIGGER_EFFECT = SEMI_AUTOMATIC 6 8 5")
@@ -7703,14 +9766,29 @@ fn scrubbing_a_trigger_number_keeps_to_its_range() {
 fn a_button_plays_a_note_on_the_configs_channel() {
     let text = "S = MIDI_C4\nW = MIDI_CC7_CH10\nMIDI_CHANNEL = 3\nMIDI_VELOCITY = 127";
     let bus = run_node(text, false, &["btn_south", "btn_west"], 2);
-    assert_eq!(bus.get("midi:note:3:60"), Some(&Signal::Bool(true)), "{bus:?}");
+    assert_eq!(
+        bus.get("midi:note:3:60"),
+        Some(&Signal::Bool(true)),
+        "{bus:?}"
+    );
     assert_eq!(bus.get("midi:vel:3:60"), Some(&Signal::Float(1.0)));
-    assert_eq!(bus.get("midi:cc:10:7"), Some(&Signal::Float(1.0)), "the name's own channel wins");
-    assert!(bus.contains_key("__midi_out__:midi:note:3:60"), "played MIDI is produced");
+    assert_eq!(
+        bus.get("midi:cc:10:7"),
+        Some(&Signal::Float(1.0)),
+        "the name's own channel wins"
+    );
+    assert!(
+        bus.contains_key("__midi_out__:midi:note:3:60"),
+        "played MIDI is produced"
+    );
     assert!(bus.contains_key("__midi_out__:midi:cc:10:7"));
 
     let bus = run_node(text, false, &[], 2);
-    assert_eq!(bus.get("midi:note:3:60"), Some(&Signal::Bool(false)), "released, the note lifts");
+    assert_eq!(
+        bus.get("midi:note:3:60"),
+        Some(&Signal::Bool(false)),
+        "released, the note lifts"
+    );
     assert_eq!(bus.get("midi:cc:10:7"), Some(&Signal::Float(0.0)));
 }
 
@@ -7722,7 +9800,10 @@ fn a_midi_message_presses_a_key() {
     let bus = run_node_with(text, false, &[("midi:note:*:60", Signal::Bool(true))], 2);
     assert!(on(&bus, "key_space"), "{bus:?}");
     let bus = run_node_with(text, false, &[("midi:note:1:62", Signal::Bool(true))], 2);
-    assert!(!on(&bus, "key_enter"), "channel 1 isn't the channel 2 the line names");
+    assert!(
+        !on(&bus, "key_enter"),
+        "channel 1 isn't the channel 2 the line names"
+    );
     let bus = run_node_with(text, false, &[("midi:note:2:62", Signal::Bool(true))], 2);
     assert!(on(&bus, "key_enter"));
 }
@@ -7731,8 +9812,19 @@ fn a_midi_message_presses_a_key() {
 #[test]
 fn midi_in_channel_narrows_the_silent_inputs() {
     let text = "MIDI_C4 = SPACE\nMIDI_IN_CHANNEL = 5";
-    let bus = run_node_with(text, false, &[("midi:note:*:60", Signal::Bool(true)), ("midi:note:4:60", Signal::Bool(true))], 2);
-    assert!(!on(&bus, "key_space"), "a note on channel 4 isn't channel 5");
+    let bus = run_node_with(
+        text,
+        false,
+        &[
+            ("midi:note:*:60", Signal::Bool(true)),
+            ("midi:note:4:60", Signal::Bool(true)),
+        ],
+        2,
+    );
+    assert!(
+        !on(&bus, "key_space"),
+        "a note on channel 4 isn't channel 5"
+    );
     let bus = run_node_with(text, false, &[("midi:note:5:60", Signal::Bool(true))], 2);
     assert!(on(&bus, "key_space"));
 }
@@ -7754,8 +9846,17 @@ fn a_knob_presses_past_the_threshold() {
 fn strict_mode_silences_midi_as_well() {
     let bus = run_node_with("S = SPACE", true, &[("midi:cc:1:7", Signal::Float(0.8))], 2);
     assert_eq!(bus.get("midi:cc:1:7"), Some(&Signal::Float(0.0)), "{bus:?}");
-    let bus = run_node_with("S = SPACE", false, &[("midi:cc:1:7", Signal::Float(0.8))], 2);
-    assert_eq!(bus.get("midi:cc:1:7"), Some(&Signal::Float(0.8)), "pass-through carries it on");
+    let bus = run_node_with(
+        "S = SPACE",
+        false,
+        &[("midi:cc:1:7", Signal::Float(0.8))],
+        2,
+    );
+    assert_eq!(
+        bus.get("midi:cc:1:7"),
+        Some(&Signal::Float(0.8)),
+        "pass-through carries it on"
+    );
 }
 
 /// What a MIDI name can't be, the line says.
@@ -7766,10 +9867,16 @@ fn midi_lines_refuse_what_cannot_work() {
     assert!(err("S = MIDI_C4_CHANY"), "an output picks a channel");
     assert!(err("MIDI_BPM = SPACE"), "a tempo is not pressed");
     assert!(err("S = MIDI_CC300"));
-    assert!(err("L,MIDI_CHANNEL = 2"), "a channel can't change under a held note");
+    assert!(
+        err("L,MIDI_CHANNEL = 2"),
+        "a channel can't change under a held note"
+    );
     assert!(!err("L,MIDI_VELOCITY = 20"), "velocity can");
     assert!(!err("S = MIDI_PC5'"));
-    assert!(!err("MIDI_C4,MIDI_E4 = ^LCONTROL"), "MIDI chords like any button");
+    assert!(
+        !err("MIDI_C4,MIDI_E4 = ^LCONTROL"),
+        "MIDI chords like any button"
+    );
 }
 
 /// A stick in MIDI mode sends its position, centred at 64, and is the config's:
@@ -7779,19 +9886,52 @@ fn a_stick_in_midi_mode_sends_its_position() {
     let text = "LEFT_STICK_MODE = MIDI\nLEFT_MIDI_X = MIDI_CC1\nLEFT_MIDI_Y = MIDI_PB_CH2\n\
                 STICK_DEADZONE_INNER = 0\nSTICK_DEADZONE_OUTER = 0";
     // A point on the stick's circle, so the stick side's length clamp leaves it be.
-    let bus = run_node_with(text, false, &[("left_stick", Signal::Vec2(glam::Vec2::new(0.6, -0.8)))], 2);
-    let Some(Signal::Float(x)) = bus.get("midi:cc:1:1") else { panic!("no cc: {bus:?}") };
-    assert!((x - 0.8).abs() < 1e-4, "0.6 right is 0.8 of the way up from 64-centred, got {x}");
-    let Some(Signal::Float(b)) = bus.get("midi:pb:2") else { panic!("no bend: {bus:?}") };
-    assert!((b + 0.8).abs() < 1e-4, "a bend takes the axis as it stands, got {b}");
+    let bus = run_node_with(
+        text,
+        false,
+        &[("left_stick", Signal::Vec2(glam::Vec2::new(0.6, -0.8)))],
+        2,
+    );
+    let Some(Signal::Float(x)) = bus.get("midi:cc:1:1") else {
+        panic!("no cc: {bus:?}")
+    };
+    assert!(
+        (x - 0.8).abs() < 1e-4,
+        "0.6 right is 0.8 of the way up from 64-centred, got {x}"
+    );
+    let Some(Signal::Float(b)) = bus.get("midi:pb:2") else {
+        panic!("no bend: {bus:?}")
+    };
+    assert!(
+        (b + 0.8).abs() < 1e-4,
+        "a bend takes the axis as it stands, got {b}"
+    );
     assert!(bus.contains_key("__midi_out__:midi:cc:1:1"));
-    assert_eq!(bus.get("left_stick"), Some(&Signal::Vec2(glam::Vec2::ZERO)), "the stick is claimed");
+    assert_eq!(
+        bus.get("left_stick"),
+        Some(&Signal::Vec2(glam::Vec2::ZERO)),
+        "the stick is claimed"
+    );
 
-    let bus = run_node_with(text, false, &[("left_stick", Signal::Vec2(glam::Vec2::ZERO))], 2);
-    assert_eq!(bus.get("midi:cc:1:1"), Some(&Signal::Float(0.5)), "at rest it sits at 64");
+    let bus = run_node_with(
+        text,
+        false,
+        &[("left_stick", Signal::Vec2(glam::Vec2::ZERO))],
+        2,
+    );
+    assert_eq!(
+        bus.get("midi:cc:1:1"),
+        Some(&Signal::Float(0.5)),
+        "at rest it sits at 64"
+    );
 
     // Without the mode the target is inert, and the stick passes through.
-    let bus = run_node_with("LEFT_MIDI_X = MIDI_CC1", false, &[("left_stick", Signal::Vec2(glam::Vec2::new(1.0, 0.0)))], 2);
+    let bus = run_node_with(
+        "LEFT_MIDI_X = MIDI_CC1",
+        false,
+        &[("left_stick", Signal::Vec2(glam::Vec2::new(1.0, 0.0)))],
+        2,
+    );
     assert!(!bus.contains_key("midi:cc:1:1"), "{bus:?}");
 }
 
@@ -7801,8 +9941,13 @@ fn an_accel_axis_sends_with_just_a_target() {
     // 1 g on a bus that carries fractions of 8 g, over a 2 g full scale.
     let text = "ACCEL_MIDI_Z = MIDI_CC20";
     let bus = run_node_with(text, false, &[("accel_z", Signal::Float(1.0 / 8.0))], 2);
-    let Some(Signal::Float(v)) = bus.get("midi:cc:1:20") else { panic!("{bus:?}") };
-    assert!((v - 0.75).abs() < 1e-4, "half scale up from centre, got {v}");
+    let Some(Signal::Float(v)) = bus.get("midi:cc:1:20") else {
+        panic!("{bus:?}")
+    };
+    assert!(
+        (v - 0.75).abs() < 1e-4,
+        "half scale up from centre, got {v}"
+    );
 }
 
 /// The touchpad in MIDI mode is an XY pad: the finger's place, from the bottom
@@ -7811,26 +9956,45 @@ fn an_accel_axis_sends_with_just_a_target() {
 fn the_touchpad_in_midi_mode_is_an_xy_pad() {
     let _guard = alone();
     let uid = 7301;
-    let snap = jsm_snap(uid, "TOUCHPAD_MODE = MIDI\nTOUCH_MIDI_X = MIDI_CC70\nTOUCH_MIDI_Y = MIDI_CC71", false);
+    let snap = jsm_snap(
+        uid,
+        "TOUCHPAD_MODE = MIDI\nTOUCH_MIDI_X = MIDI_CC70\nTOUCH_MIDI_Y = MIDI_CC71",
+        false,
+    );
     let key = format!("collector:{uid}");
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut run = |finger: Option<(f32, f32)>| -> PinSigs {
         let mut dev: BusMap = BusMap::default();
         if let Some((x, y)) = finger {
-            dev.insert((PAD.to_string(), "touch1_active".to_string()), Signal::Bool(true));
+            dev.insert(
+                (PAD.to_string(), "touch1_active".to_string()),
+                Signal::Bool(true),
+            );
             dev.insert((PAD.to_string(), "touch1_x".to_string()), Signal::Float(x));
             dev.insert((PAD.to_string(), "touch1_y".to_string()), Signal::Float(y));
         }
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
-        collector.into_iter().filter(|((d, _), _)| *d == key).map(|((_, p), s)| (p, s)).collect()
+        collector
+            .into_iter()
+            .filter(|((d, _), _)| *d == key)
+            .map(|((_, p), s)| (p, s))
+            .collect()
     };
     // Right edge, top edge (the bus counts y from the top).
     let bus = run(Some((1.0, -1.0)));
-    assert_eq!(bus.get("midi:cc:1:70"), Some(&Signal::Float(1.0)), "{bus:?}");
+    assert_eq!(
+        bus.get("midi:cc:1:70"),
+        Some(&Signal::Float(1.0)),
+        "{bus:?}"
+    );
     assert_eq!(bus.get("midi:cc:1:71"), Some(&Signal::Float(1.0)));
     let bus = run(None);
-    assert_eq!(bus.get("midi:cc:1:70"), Some(&Signal::Float(1.0)), "lifted, it holds");
+    assert_eq!(
+        bus.get("midi:cc:1:70"),
+        Some(&Signal::Float(1.0)),
+        "lifted, it holds"
+    );
 }
 
 /// The gyro sends its rate once GYRO_OUTPUT says MIDI, over GYRO_MIDI_SCALE —
@@ -7841,12 +10005,25 @@ fn the_gyro_sends_midi_and_its_button_still_stops_it() {
     // 50 deg/s of roll on a bus that carries fractions of 2000 deg/s.
     let roll = ("gyro_x", Signal::Float(50.0 / 2000.0));
     let bus = run_node_with(text, false, &[roll], 2);
-    let Some(Signal::Float(v)) = bus.get("midi:cc:1:30") else { panic!("{bus:?}") };
-    assert!((v - 0.75).abs() < 1e-3, "half scale up from centre, got {v}");
-    assert_eq!(bus.get("gyro_x"), Some(&Signal::Float(0.0)), "the gyro is the config's now");
+    let Some(Signal::Float(v)) = bus.get("midi:cc:1:30") else {
+        panic!("{bus:?}")
+    };
+    assert!(
+        (v - 0.75).abs() < 1e-3,
+        "half scale up from centre, got {v}"
+    );
+    assert_eq!(
+        bus.get("gyro_x"),
+        Some(&Signal::Float(0.0)),
+        "the gyro is the config's now"
+    );
 
     let bus = run_node_with(text, false, &[roll, ("btn_south", Signal::Bool(true))], 2);
-    assert_eq!(bus.get("midi:cc:1:30"), Some(&Signal::Float(0.5)), "GYRO_OFF held: back to centre");
+    assert_eq!(
+        bus.get("midi:cc:1:30"),
+        Some(&Signal::Float(0.5)),
+        "GYRO_OFF held: back to centre"
+    );
 }
 
 /// The lines say what a target or a mode word can't be.
@@ -7858,21 +10035,45 @@ fn midi_source_lines_refuse_what_cannot_work() {
     assert!(!err("GYRO_OUTPUT = MIDI"));
     assert!(!err("MOTION_STICK_MODE = MIDI"));
     assert!(!err("TOUCHPAD_MODE = MIDI"));
-    assert!(!err("L,LEFT_MIDI_X = MIDI_CC2"), "a target can change with a chord");
+    assert!(
+        !err("L,LEFT_MIDI_X = MIDI_CC2"),
+        "a target can change with a chord"
+    );
 }
 
 /// A trigger bound to a MIDI value hands it the pull — the pull IS the value.
 #[test]
 fn a_trigger_bound_to_a_controller_sends_its_pull() {
-    let bus = run_node_with("ZL = MIDI_CC7", false, &[("left_trigger", Signal::Float(0.3))], 2);
-    let Some(Signal::Float(v)) = bus.get("midi:cc:1:7") else { panic!("{bus:?}") };
+    let bus = run_node_with(
+        "ZL = MIDI_CC7",
+        false,
+        &[("left_trigger", Signal::Float(0.3))],
+        2,
+    );
+    let Some(Signal::Float(v)) = bus.get("midi:cc:1:7") else {
+        panic!("{bus:?}")
+    };
     assert!((v - 0.3).abs() < 1e-4, "got {v}");
     // Bound to a half of the bend, the pull pushes that way from the centre.
-    let bus = run_node_with("ZL = MIDI_PB_UP", false, &[("left_trigger", Signal::Float(0.3))], 2);
-    let Some(Signal::Float(v)) = bus.get("midi:pb:1") else { panic!("{bus:?}") };
+    let bus = run_node_with(
+        "ZL = MIDI_PB_UP",
+        false,
+        &[("left_trigger", Signal::Float(0.3))],
+        2,
+    );
+    let Some(Signal::Float(v)) = bus.get("midi:pb:1") else {
+        panic!("{bus:?}")
+    };
     assert!((v - 0.3).abs() < 1e-4, "got {v}");
-    let bus = run_node_with("ZL = MIDI_PB_DOWN", false, &[("left_trigger", Signal::Float(0.3))], 2);
-    let Some(Signal::Float(v)) = bus.get("midi:pb:1") else { panic!("{bus:?}") };
+    let bus = run_node_with(
+        "ZL = MIDI_PB_DOWN",
+        false,
+        &[("left_trigger", Signal::Float(0.3))],
+        2,
+    );
+    let Some(Signal::Float(v)) = bus.get("midi:pb:1") else {
+        panic!("{bus:?}")
+    };
     assert!((v + 0.3).abs() < 1e-4, "got {v}");
 }
 
@@ -7882,10 +10083,18 @@ fn a_trigger_bound_to_a_controller_sends_its_pull() {
 fn two_halves_of_a_bend_add_up() {
     let text = "ZL = MIDI_PB_DOWN
 ZR = MIDI_PB_UP";
-    let both = [("left_trigger", Signal::Float(0.2)), ("right_trigger", Signal::Float(0.7))];
+    let both = [
+        ("left_trigger", Signal::Float(0.2)),
+        ("right_trigger", Signal::Float(0.7)),
+    ];
     let bus = run_node_with(text, false, &both, 2);
-    let Some(Signal::Float(v)) = bus.get("midi:pb:1") else { panic!("{bus:?}") };
-    assert!((v - 0.5).abs() < 1e-4, "0.7 up and 0.2 down leave 0.5 up, got {v}");
+    let Some(Signal::Float(v)) = bus.get("midi:pb:1") else {
+        panic!("{bus:?}")
+    };
+    assert!(
+        (v - 0.5).abs() < 1e-4,
+        "0.7 up and 0.2 down leave 0.5 up, got {v}"
+    );
     // A button pushes all the way.
     let bus = run_node("S = MIDI_PB_DOWN", false, &["btn_south"], 2);
     assert_eq!(bus.get("midi:pb:1"), Some(&Signal::Float(-1.0)), "{bus:?}");
@@ -7899,10 +10108,20 @@ fn the_whole_bend_wants_a_way_unless_a_bend_drives_it() {
     assert!(err("ZL = MIDI_PB"));
     assert!(err("S = MIDI_PB_CH2"));
     assert!(!err("ZL = MIDI_PB_UP"));
-    assert!(!err("MIDI_PB = MIDI_PB_CH2"), "a bend drives a bend, both ways");
+    assert!(
+        !err("MIDI_PB = MIDI_PB_CH2"),
+        "a bend drives a bend, both ways"
+    );
     // And a whole bend passes through signed.
-    let bus = run_node_with("MIDI_PB = MIDI_PB_CH2", false, &[("midi:pb:*", Signal::Float(-0.6))], 2);
-    let Some(Signal::Float(v)) = bus.get("midi:pb:2") else { panic!("{bus:?}") };
+    let bus = run_node_with(
+        "MIDI_PB = MIDI_PB_CH2",
+        false,
+        &[("midi:pb:*", Signal::Float(-0.6))],
+        2,
+    );
+    let Some(Signal::Float(v)) = bus.get("midi:pb:2") else {
+        panic!("{bus:?}")
+    };
     assert!((v + 0.6).abs() < 1e-4, "got {v}");
 }
 
@@ -7914,19 +10133,36 @@ fn a_bend_half_presses_only_its_own_way() {
 MIDI_PB_UP = X_RT";
     let bus = run_node_with(text, false, &[("midi:pb:*", Signal::Float(-0.8))], 2);
     assert!(on(&bus, "key_space"), "{bus:?}");
-    assert_eq!(bus.get("right_trigger"), Some(&Signal::Float(0.0)), "the up half is at rest");
+    assert_eq!(
+        bus.get("right_trigger"),
+        Some(&Signal::Float(0.0)),
+        "the up half is at rest"
+    );
     let bus = run_node_with(text, false, &[("midi:pb:*", Signal::Float(0.4))], 2);
     assert!(!on(&bus, "key_space"));
-    let Some(Signal::Float(v)) = bus.get("right_trigger") else { panic!("{bus:?}") };
+    let Some(Signal::Float(v)) = bus.get("right_trigger") else {
+        panic!("{bus:?}")
+    };
     assert!((v - 0.4).abs() < 1e-4, "got {v}");
 }
 
 /// A note played from a trigger takes its velocity from how far it is pulled.
 #[test]
 fn a_note_played_from_a_trigger_takes_its_velocity_from_the_pull() {
-    let bus = run_node_with("ZR = MIDI_C4", false, &[("right_trigger", Signal::Float(0.6))], 2);
-    assert_eq!(bus.get("midi:note:1:60"), Some(&Signal::Bool(true)), "{bus:?}");
-    let Some(Signal::Float(v)) = bus.get("midi:vel:1:60") else { panic!("{bus:?}") };
+    let bus = run_node_with(
+        "ZR = MIDI_C4",
+        false,
+        &[("right_trigger", Signal::Float(0.6))],
+        2,
+    );
+    assert_eq!(
+        bus.get("midi:note:1:60"),
+        Some(&Signal::Bool(true)),
+        "{bus:?}"
+    );
+    let Some(Signal::Float(v)) = bus.get("midi:vel:1:60") else {
+        panic!("{bus:?}")
+    };
     assert!((v - 0.6).abs() < 1e-4, "got {v}");
 }
 
@@ -7935,9 +10171,19 @@ fn a_note_played_from_a_trigger_takes_its_velocity_from_the_pull() {
 /// button.
 #[test]
 fn a_knob_drives_a_virtual_trigger_by_its_value() {
-    let bus = run_node_with("MIDI_CC7 = X_LT", false, &[("midi:cc:*:7", Signal::Float(0.2))], 2);
-    let Some(Signal::Float(v)) = bus.get("left_trigger") else { panic!("{bus:?}") };
-    assert!((v - 0.2).abs() < 1e-4, "below the button threshold it still passes, got {v}");
+    let bus = run_node_with(
+        "MIDI_CC7 = X_LT",
+        false,
+        &[("midi:cc:*:7", Signal::Float(0.2))],
+        2,
+    );
+    let Some(Signal::Float(v)) = bus.get("left_trigger") else {
+        panic!("{bus:?}")
+    };
+    assert!(
+        (v - 0.2).abs() < 1e-4,
+        "below the button threshold it still passes, got {v}"
+    );
 }
 
 /// A note bound to a value hands it the velocity the note arrived with.
@@ -7948,7 +10194,9 @@ fn a_note_bound_to_a_trigger_gives_its_velocity() {
         ("midi:vel:*:60", Signal::Float(0.5)),
     ];
     let bus = run_node_with("MIDI_C4 = X_RT", false, &sigs, 2);
-    let Some(Signal::Float(v)) = bus.get("right_trigger") else { panic!("{bus:?}") };
+    let Some(Signal::Float(v)) = bus.get("right_trigger") else {
+        panic!("{bus:?}")
+    };
     assert!((v - 0.5).abs() < 1e-4, "got {v}");
 }
 
@@ -7957,18 +10205,37 @@ fn a_note_bound_to_a_trigger_gives_its_velocity() {
 /// pull through. Only MIDI, which is ours, carries a value through a binding.
 #[test]
 fn a_trigger_bound_to_a_pad_trigger_is_still_a_full_press() {
-    let bus = run_node_with("ZL = X_LT", false, &[("left_trigger", Signal::Float(0.3))], 2);
-    assert_eq!(bus.get("left_trigger"), Some(&Signal::Float(1.0)), "{bus:?}");
+    let bus = run_node_with(
+        "ZL = X_LT",
+        false,
+        &[("left_trigger", Signal::Float(0.3))],
+        2,
+    );
+    assert_eq!(
+        bus.get("left_trigger"),
+        Some(&Signal::Float(1.0)),
+        "{bus:?}"
+    );
 }
 
 /// A SysEx has no word spelling, so it goes behind `@` as its pin id — and so
 /// can any MIDI pin. One a port reports but nothing can send is refused.
 #[test]
 fn a_sysex_goes_behind_at_as_its_pin_id() {
-    assert_eq!(steps("S = @\"midi:sx:F07E7F0601F7\"")[0].out, Out::Pin("midi:sx:F07E7F0601F7".into()));
-    assert!(matches!(one("S = @\"midi:rt:bpm\"").status, LineStatus::Error(_)));
+    assert_eq!(
+        steps("S = @\"midi:sx:F07E7F0601F7\"")[0].out,
+        Out::Pin("midi:sx:F07E7F0601F7".into())
+    );
+    assert!(matches!(
+        one("S = @\"midi:rt:bpm\"").status,
+        LineStatus::Error(_)
+    ));
     let bus = run_node("S = @\"midi:sx:F07E7F0601F7\"", false, &["btn_south"], 2);
-    assert_eq!(bus.get("midi:sx:F07E7F0601F7"), Some(&Signal::Bool(true)), "{bus:?}");
+    assert_eq!(
+        bus.get("midi:sx:F07E7F0601F7"),
+        Some(&Signal::Bool(true)),
+        "{bus:?}"
+    );
     assert!(bus.contains_key("__midi_out__:midi:sx:F07E7F0601F7"));
 }
 
@@ -8029,7 +10296,10 @@ fn an_at_name_on_the_left_reads_a_port_another_node_drives() {
     // South holds @Jump on the writer; then East with it fires the chord.
     run(&mut state, &["btn_south"]);
     let both = run(&mut state, &["btn_south", "btn_east"]);
-    assert!(key_space_on(&both, 922), "the chord through the port fires: {both:?}");
+    assert!(
+        key_space_on(&both, 922),
+        "the chord through the port fires: {both:?}"
+    );
 }
 
 /// Evaluated before the node that drives it, a port still reads — last tick's
@@ -8043,9 +10313,19 @@ fn an_at_name_reads_last_ticks_value_when_its_driver_runs_later() {
         .entry(crate::eval::MACRO_CARRY_UID)
         .or_default()
         .macro_prev
-        .insert(("macro".to_string(), "macro:aa11bb22".to_string()), Signal::Bool(true));
+        .insert(
+            ("macro".to_string(), "macro:aa11bb22".to_string()),
+            Signal::Bool(true),
+        );
     let mut collector: BusMap = BusMap::default();
-    super::eval::jsm_publish(&reader, reader.node_uid, &BusMap::default(), &mut collector, &mut state, 0.010);
+    super::eval::jsm_publish(
+        &reader,
+        reader.node_uid,
+        &BusMap::default(),
+        &mut collector,
+        &mut state,
+        0.010,
+    );
     assert!(key_space_on(&collector, 923), "{collector:?}");
 }
 
@@ -8067,7 +10347,12 @@ fn an_at_name_on_the_left_says_why_it_cant_be_read() {
     assert!(err("E,@Crouch = SPACE").contains("once its name is finished"));
     assert!(err("@\"Menu — Show\" = SPACE").contains("Virtual Menu entry"));
     // And a known port reads fine, as a chord, a modeshift chord, or alone.
-    for ok in ["@Jump = SPACE", "E,@Jump = SPACE", "@jump,GYRO_SENS = 2", "@\"Jump\" = A"] {
+    for ok in [
+        "@Jump = SPACE",
+        "E,@Jump = SPACE",
+        "@jump,GYRO_SENS = 2",
+        "@\"Jump\" = A",
+    ] {
         let c = super::parse::compile_full(ok, &[], &ports);
         assert!(errors(&c).is_empty(), "{ok}: {:?}", errors(&c));
     }
@@ -8095,14 +10380,27 @@ fn gyro_travel(text: &str, aim_held: bool) -> f32 {
     let key = format!("collector:{}", snap.node_uid);
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut dev: BusMap = BusMap::default();
-    dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(90.0 / 2000.0));
+    dev.insert(
+        (PAD.to_string(), "gyro_z".to_string()),
+        Signal::Float(90.0 / 2000.0),
+    );
     let mut total = 0.0;
     for _ in 0..20 {
         let mut collector: BusMap = BusMap::default();
         if aim_held {
-            collector.insert(("macro".to_string(), "macro:aa11bb22".to_string()), Signal::Bool(true));
+            collector.insert(
+                ("macro".to_string(), "macro:aa11bb22".to_string()),
+                Signal::Bool(true),
+            );
         }
-        super::eval::jsm_publish(&snap, snap.node_uid, &dev, &mut collector, &mut state, 0.010);
+        super::eval::jsm_publish(
+            &snap,
+            snap.node_uid,
+            &dev,
+            &mut collector,
+            &mut state,
+            0.010,
+        );
         if let Some(Signal::Vec2(m)) = collector.get(&(key.clone(), "mouse_move".to_string())) {
             total += m.length();
         }
@@ -8121,7 +10419,11 @@ fn gyro_off_and_on_take_a_macro_port() {
     assert!(gyro_travel(&off, false) > 0.1, "not held: the gyro aims");
     assert_eq!(gyro_travel(&off, true), 0.0, "held: GYRO_OFF stops it");
     let on = format!("{AIM_CFG}\nGYRO_ON = @Jump");
-    assert_eq!(gyro_travel(&on, false), 0.0, "GYRO_ON: off until the port is held");
+    assert_eq!(
+        gyro_travel(&on, false),
+        0.0,
+        "GYRO_ON: off until the port is held"
+    );
     assert!(gyro_travel(&on, true) > 0.1);
 
     // The compiled source is the port, by its id.
@@ -8131,7 +10433,11 @@ fn gyro_off_and_on_take_a_macro_port() {
     // As a modeshift, the held chord's copy carries the port, not the name.
     let c = super::parse::compile_full("E,GYRO_ON = @Jump", &[], &ports);
     assert!(errors(&c).is_empty(), "{:?}", errors(&c));
-    assert!(c.modeshifts[0].value.starts_with("@macro:aa11bb22"), "{:?}", c.modeshifts[0].value);
+    assert!(
+        c.modeshifts[0].value.starts_with("@macro:aa11bb22"),
+        "{:?}",
+        c.modeshifts[0].value
+    );
     let held = super::parse::resolve(&c, &[Btn::E]);
     assert!(
         format!("{:?}", held.aim.gyro_button).contains("Macro"),
@@ -8155,8 +10461,15 @@ fn an_included_tab_resolves_its_ports() {
     let c = super::parse::compile_full("base.txt\nN = B", &tabs, &ports);
     assert!(errors(&c).is_empty(), "{:?}", errors(&c));
     let notes = c.lines[0].notes.join(" ");
-    assert!(!notes.contains("errors of its own"), "the included tab compiled clean: {notes}");
-    assert_eq!(c.bindings.len(), 3, "both of the base tab's bindings, and this one");
+    assert!(
+        !notes.contains("errors of its own"),
+        "the included tab compiled clean: {notes}"
+    );
+    assert_eq!(
+        c.bindings.len(),
+        3,
+        "both of the base tab's bindings, and this one"
+    );
 }
 
 /// Run a reader node once with the `Jump` port carrying `sig` in namespace `ns`.
@@ -8165,7 +10478,14 @@ fn read_port(text: &str, ns: &str, sig: Signal) -> BusMap {
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut collector: BusMap = BusMap::default();
     collector.insert((ns.to_string(), "macro:aa11bb22".to_string()), sig);
-    super::eval::jsm_publish(&snap, snap.node_uid, &BusMap::default(), &mut collector, &mut state, 0.010);
+    super::eval::jsm_publish(
+        &snap,
+        snap.node_uid,
+        &BusMap::default(),
+        &mut collector,
+        &mut state,
+        0.010,
+    );
     collector
 }
 
@@ -8176,15 +10496,42 @@ fn read_port(text: &str, ns: &str, sig: Signal) -> BusMap {
 fn a_port_presses_at_its_threshold() {
     let _guard = alone();
     let f = |v: f32| Signal::Float(v);
-    assert!(!key_space_on(&read_port("@Jump = SPACE", "macro", f(0.4)), 941), "below half");
-    assert!(key_space_on(&read_port("@Jump = SPACE", "macro", f(0.6)), 941), "past half");
-    assert!(key_space_on(&read_port("@Jump>30 = SPACE", "macro", f(0.4)), 941), "past its own 30%");
-    assert!(!key_space_on(&read_port("@Jump>30 = SPACE", "macro", f(0.2)), 941));
-    assert!(key_space_on(&read_port("@Jump>0 = SPACE", "macro", f(0.01)), 941), ">0 is any movement");
-    assert!(key_space_on(&read_port("@Jump = SPACE", "macro", Signal::Bool(true)), 941), "a bool is full");
+    assert!(
+        !key_space_on(&read_port("@Jump = SPACE", "macro", f(0.4)), 941),
+        "below half"
+    );
+    assert!(
+        key_space_on(&read_port("@Jump = SPACE", "macro", f(0.6)), 941),
+        "past half"
+    );
+    assert!(
+        key_space_on(&read_port("@Jump>30 = SPACE", "macro", f(0.4)), 941),
+        "past its own 30%"
+    );
+    assert!(!key_space_on(
+        &read_port("@Jump>30 = SPACE", "macro", f(0.2)),
+        941
+    ));
+    assert!(
+        key_space_on(&read_port("@Jump>0 = SPACE", "macro", f(0.01)), 941),
+        ">0 is any movement"
+    );
+    assert!(
+        key_space_on(
+            &read_port("@Jump = SPACE", "macro", Signal::Bool(true)),
+            941
+        ),
+        "a bool is full"
+    );
     let v = |x: f32, y: f32| Signal::Vec2(glam::Vec2::new(x, y));
-    assert!(key_space_on(&read_port("@Jump = SPACE", "macro#v2", v(0.6, 0.6)), 941), "length 0.85");
-    assert!(!key_space_on(&read_port("@Jump = SPACE", "macro#v2", v(0.2, 0.2)), 941));
+    assert!(
+        key_space_on(&read_port("@Jump = SPACE", "macro#v2", v(0.6, 0.6)), 941),
+        "length 0.85"
+    );
+    assert!(!key_space_on(
+        &read_port("@Jump = SPACE", "macro#v2", v(0.2, 0.2)),
+        941
+    ));
     // In a chord the threshold travels with the name.
     let ports = [("Jump".to_string(), "macro:aa11bb22".to_string())];
     let c = super::parse::compile_full("E,@\"Jump\">75 = A", &[], &ports);
@@ -8200,7 +10547,10 @@ fn a_port_feeds_its_amount_to_a_value() {
     let pull = out
         .get(&("collector:941".to_string(), "left_trigger".to_string()))
         .map(|s| s.as_float());
-    assert!(pull.is_some_and(|p| (p - 0.3).abs() < 1e-4), "the pull, not full: {pull:?}");
+    assert!(
+        pull.is_some_and(|p| (p - 0.3).abs() < 1e-4),
+        "the pull, not full: {pull:?}"
+    );
 }
 
 /// Written from something with a reading — a trigger's pull — a port carries
@@ -8211,24 +10561,44 @@ fn a_trigger_writes_its_pull_into_a_port() {
     let snap = with_ports(jsm_snap(942, "ZL = @Jump\nS = @\"Menu — Show\"", false));
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut dev: BusMap = BusMap::default();
-    dev.insert((PAD.to_string(), "left_trigger".to_string()), Signal::Float(0.3));
-    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    dev.insert(
+        (PAD.to_string(), "left_trigger".to_string()),
+        Signal::Float(0.3),
+    );
+    dev.insert(
+        (PAD.to_string(), "btn_south".to_string()),
+        Signal::Bool(true),
+    );
     let mut collector: BusMap = BusMap::default();
-    super::eval::jsm_publish(&snap, snap.node_uid, &dev, &mut collector, &mut state, 0.010);
-    let port = collector.get(&("macro".to_string(), "macro:aa11bb22".to_string())).copied();
+    super::eval::jsm_publish(
+        &snap,
+        snap.node_uid,
+        &dev,
+        &mut collector,
+        &mut state,
+        0.010,
+    );
+    let port = collector
+        .get(&("macro".to_string(), "macro:aa11bb22".to_string()))
+        .copied();
     assert!(
         port.is_some_and(|s| (s.as_float() - 0.3).abs() < 1e-4),
         "the trigger's pull: {port:?}"
     );
     // A Virtual Menu entry is a press either way.
-    let menu = collector.get(&("macro".to_string(), "menu:feedf00d_show".to_string())).copied();
+    let menu = collector
+        .get(&("macro".to_string(), "menu:feedf00d_show".to_string()))
+        .copied();
     assert_eq!(menu.map(|s| s.as_bool()), Some(true), "{collector:?}");
 }
 
 #[test]
 fn a_malformed_threshold_says_what_is_wrong() {
     let ports = [("Jump".to_string(), "macro:aa11bb22".to_string())];
-    for (line, want) in [("@Jump> = A", "needs a percent"), ("@Jump>150 = A", "0 to 100")] {
+    for (line, want) in [
+        ("@Jump> = A", "needs a percent"),
+        ("@Jump>150 = A", "0 to 100"),
+    ] {
         let c = super::parse::compile_full(line, &[], &ports);
         match &c.lines[0].status {
             LineStatus::Error(e) => assert!(e.contains(want), "{line}: {e}"),
@@ -8238,7 +10608,11 @@ fn a_malformed_threshold_says_what_is_wrong() {
     // And the gyro switch takes one too.
     let c = super::parse::compile_full("GYRO_OFF = @Jump>20", &[], &ports);
     assert!(errors(&c).is_empty(), "{:?}", errors(&c));
-    assert!(format!("{:?}", c.aim.gyro_button).contains("Some(20)"), "{:?}", c.aim.gyro_button);
+    assert!(
+        format!("{:?}", c.aim.gyro_button).contains("Some(20)"),
+        "{:?}",
+        c.aim.gyro_button
+    );
 }
 
 /// A macro the node owns and shows as a pin puts its value on that output, the
@@ -8251,25 +10625,52 @@ fn a_shown_macro_is_an_output_pin_of_the_node() {
         super::eval::JSM_MACROS_PARAM.to_string(),
         serde_json::json!([{ "id": "aa11bb22", "name": "Jump", "icon": "", "type": "Any" }]),
     );
-    snap.params.insert(super::eval::JSM_MACRO_OUTS_PARAM.to_string(), serde_json::json!(["macro:aa11bb22"]));
+    snap.params.insert(
+        super::eval::JSM_MACRO_OUTS_PARAM.to_string(),
+        serde_json::json!(["macro:aa11bb22"]),
+    );
     snap.n_outputs = 2;
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let run = |state: &mut HashMap<usize, NodeState>, held: bool| {
         let mut dev: BusMap = BusMap::default();
-        dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(held));
+        dev.insert(
+            (PAD.to_string(), "btn_south".to_string()),
+            Signal::Bool(held),
+        );
         let mut collector: BusMap = BusMap::default();
         super::eval::jsm_publish(&snap, snap.node_uid, &dev, &mut collector, state, 0.010)
     };
     let out = run(&mut state, true);
-    assert_eq!(out.len(), 10, "bus, one pin, the three readouts, then the stick rotation's five");
-    assert_eq!(out[1].map(|s| s.as_bool()), Some(true), "held: the pin is on");
-    assert!(matches!(out[super::eval::cal_deg_out(2)], Some(Signal::Float(_))));
-    assert!(matches!(out[super::eval::curve_dps_out(2)], Some(Signal::Float(_))));
-    assert!(matches!(out[super::eval::rotation_out(2) + 3], Some(Signal::Bool(false))));
+    assert_eq!(
+        out.len(),
+        10,
+        "bus, one pin, the three readouts, then the stick rotation's five"
+    );
+    assert_eq!(
+        out[1].map(|s| s.as_bool()),
+        Some(true),
+        "held: the pin is on"
+    );
+    assert!(matches!(
+        out[super::eval::cal_deg_out(2)],
+        Some(Signal::Float(_))
+    ));
+    assert!(matches!(
+        out[super::eval::curve_dps_out(2)],
+        Some(Signal::Float(_))
+    ));
+    assert!(matches!(
+        out[super::eval::rotation_out(2) + 3],
+        Some(Signal::Bool(false))
+    ));
     // Released, the Any pin carries nothing once last tick's value is gone.
     run(&mut state, false);
     let out = run(&mut state, false);
-    assert!(out[1].is_none_or(|s| !s.as_bool()), "released: {:?}", out[1]);
+    assert!(
+        out[1].is_none_or(|s| !s.as_bool()),
+        "released: {:?}",
+        out[1]
+    );
 }
 
 // ── GYRO_OUTPUT = *_STICK_ROTATION (FlexInput's own) ─────────────────────────
@@ -8303,41 +10704,70 @@ fn run_rotation(
     let _guard = alone();
     let uid = 4243;
     let snap = jsm_snap(uid, text, strict);
-    let dev: BusMap =
-        sigs.iter().map(|(p, s)| ((PAD.to_string(), p.clone()), *s)).collect();
+    let dev: BusMap = sigs
+        .iter()
+        .map(|(p, s)| ((PAD.to_string(), p.clone()), *s))
+        .collect();
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut last = (PinSigs::default(), Vec::new());
     for _ in 0..ticks {
         let mut collector: BusMap = BusMap::default();
         let out = super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
         let key = format!("collector:{uid}");
-        let bus = collector.into_iter().filter(|((d, _), _)| *d == key).map(|((_, p), s)| (p, s)).collect();
+        let bus = collector
+            .into_iter()
+            .filter(|((d, _), _)| *d == key)
+            .map(|((_, p), s)| (p, s))
+            .collect();
         last = (bus, out);
     }
     last
 }
 
 fn bearing_of(bus: &PinSigs, stick: &str) -> (f32, glam::Vec2) {
-    let Some(Signal::Vec2(v)) = bus.get(stick) else { panic!("{stick} is published as a vector") };
+    let Some(Signal::Vec2(v)) = bus.get(stick) else {
+        panic!("{stick} is published as a vector")
+    };
     (v.x.atan2(v.y).to_degrees(), *v)
 }
 
 #[test]
 fn rotation_turns_the_pushed_right_stick_with_the_pad() {
     // 100°/s for a tenth of a second, at GYRO_SENS 1: ten degrees clockwise.
-    let (bus, out) = run_rotation(ROT_CFG, false, &rot_pad("right_stick", glam::Vec2::new(0.0, 0.9), 100.0), 10);
+    let (bus, out) = run_rotation(
+        ROT_CFG,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.0, 0.9), 100.0),
+        10,
+    );
     let (deg, v) = bearing_of(&bus, "right_stick");
-    assert!((deg - 10.0).abs() < 0.2, "turned clockwise by the turn: {deg} {v:?}");
-    assert!((v.length() - 0.9).abs() < 1e-4, "its length untouched: {v:?}");
-    assert_eq!(bus.get("right_stick_x").map(|s| s.as_float()), Some(v.x), "the axes agree");
+    assert!(
+        (deg - 10.0).abs() < 0.2,
+        "turned clockwise by the turn: {deg} {v:?}"
+    );
+    assert!(
+        (v.length() - 0.9).abs() < 1e-4,
+        "its length untouched: {v:?}"
+    );
+    assert_eq!(
+        bus.get("right_stick_x").map(|s| s.as_float()),
+        Some(v.x),
+        "the axes agree"
+    );
     assert_eq!(bus.get("right_stick_y").map(|s| s.as_float()), Some(v.y));
     // The left stick is nobody's business here.
     assert_eq!(bus.get("left_stick"), Some(&Signal::Vec2(glam::Vec2::ZERO)));
     // The Tune panel's circle reads the same four values the module shows.
     let at = super::eval::rotation_out(1);
-    assert_eq!(out[at], Some(Signal::Vec2(glam::Vec2::new(0.0, 0.9))), "the stick as it came");
+    assert_eq!(
+        out[at],
+        Some(Signal::Vec2(glam::Vec2::new(0.0, 0.9))),
+        "the stick as it came"
+    );
     assert_eq!(out[at + 1], Some(Signal::Vec2(v)), "the stick as it goes");
-    let Some(Signal::Float(off)) = out[at + 2] else { panic!("an offset") };
+    let Some(Signal::Float(off)) = out[at + 2] else {
+        panic!("an offset")
+    };
     assert!((off - 10.0).abs() < 0.2, "{off}");
     assert_eq!(out[at + 3], Some(Signal::Bool(true)));
 }
@@ -8345,7 +10775,12 @@ fn rotation_turns_the_pushed_right_stick_with_the_pad() {
 #[test]
 fn rotation_is_scaled_by_gyro_sens_and_turns_left_too() {
     let cfg = "GYRO_SENS = 0.5\nGYRO_SMOOTH_TIME = 0\nGYRO_OUTPUT = RIGHT_STICK_ROTATION";
-    let (bus, _) = run_rotation(cfg, false, &rot_pad("right_stick", glam::Vec2::new(1.0, 0.0), -100.0), 10);
+    let (bus, _) = run_rotation(
+        cfg,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(1.0, 0.0), -100.0),
+        10,
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     // Pointing right (90°), turned left by half of ten degrees.
     assert!((deg - 85.0).abs() < 0.2, "{deg}");
@@ -8354,12 +10789,28 @@ fn rotation_is_scaled_by_gyro_sens_and_turns_left_too() {
 #[test]
 fn rotation_leaves_a_stick_inside_its_deadzone_exactly_as_it_came() {
     let cfg = format!("{ROT_CFG}\nGYRO_STICK_ROTATION_DEADZONE = 0.5");
-    let (bus, out) = run_rotation(&cfg, false, &rot_pad("right_stick", glam::Vec2::new(0.3, 0.3), 300.0), 10);
-    assert_eq!(bus.get("right_stick"), Some(&Signal::Vec2(glam::Vec2::new(0.3, 0.3))));
+    let (bus, out) = run_rotation(
+        &cfg,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.3, 0.3), 300.0),
+        10,
+    );
+    assert_eq!(
+        bus.get("right_stick"),
+        Some(&Signal::Vec2(glam::Vec2::new(0.3, 0.3)))
+    );
     assert_eq!(bus.get("right_stick_x"), Some(&Signal::Float(0.3)));
-    assert_eq!(out[super::eval::rotation_out(1) + 3], Some(Signal::Bool(false)));
+    assert_eq!(
+        out[super::eval::rotation_out(1) + 3],
+        Some(Signal::Bool(false))
+    );
     // At the default 0.2 the same stick is out, and turns.
-    let (bus, _) = run_rotation(ROT_CFG, false, &rot_pad("right_stick", glam::Vec2::new(0.3, 0.3), 300.0), 10);
+    let (bus, _) = run_rotation(
+        ROT_CFG,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.3, 0.3), 300.0),
+        10,
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 75.0).abs() < 0.5, "45° + 30°: {deg}");
 }
@@ -8367,12 +10818,25 @@ fn rotation_leaves_a_stick_inside_its_deadzone_exactly_as_it_came() {
 #[test]
 fn rotation_turns_the_left_stick_when_told_to() {
     let cfg = "GYRO_SENS = 1\nGYRO_SMOOTH_TIME = 0\nGYRO_OUTPUT = LEFT_STICK_ROTATION";
-    let (bus, _) = run_rotation(cfg, false, &rot_pad("left_stick", glam::Vec2::new(0.0, 1.0), 100.0), 10);
+    let (bus, _) = run_rotation(
+        cfg,
+        false,
+        &rot_pad("left_stick", glam::Vec2::new(0.0, 1.0), 100.0),
+        10,
+    );
     let (deg, _) = bearing_of(&bus, "left_stick");
     assert!((deg - 10.0).abs() < 0.2, "{deg}");
     // And a right stick pushed meanwhile is the pad's own, untouched.
-    let (bus, _) = run_rotation(cfg, false, &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 100.0), 10);
-    assert_eq!(bus.get("right_stick"), Some(&Signal::Vec2(glam::Vec2::new(0.0, 1.0))));
+    let (bus, _) = run_rotation(
+        cfg,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 100.0),
+        10,
+    );
+    assert_eq!(
+        bus.get("right_stick"),
+        Some(&Signal::Vec2(glam::Vec2::new(0.0, 1.0)))
+    );
 }
 
 #[test]
@@ -8382,14 +10846,26 @@ fn rotation_stops_while_the_gyro_is_switched_off() {
     sigs.push(("btn_east".into(), Signal::Bool(true)));
     let (bus, _) = run_rotation(&cfg, false, &sigs, 10);
     let (deg, _) = bearing_of(&bus, "right_stick");
-    assert!(deg.abs() < 0.01, "GYRO_OFF holds the turn where it is: {deg}");
+    assert!(
+        deg.abs() < 0.01,
+        "GYRO_OFF holds the turn where it is: {deg}"
+    );
 }
 
 #[test]
 fn rotation_silences_the_gyro_mouse_as_any_stick_output_does() {
-    let (bus, _) = run_rotation(ROT_CFG, false, &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 100.0), 10);
+    let (bus, _) = run_rotation(
+        ROT_CFG,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 100.0),
+        10,
+    );
     if let Some(Signal::Vec2(m)) = bus.get("mouse_move") {
-        assert_eq!(*m, glam::Vec2::ZERO, "the gyro turns the stick, not the mouse");
+        assert_eq!(
+            *m,
+            glam::Vec2::ZERO,
+            "the gyro turns the stick, not the mouse"
+        );
     }
 }
 
@@ -8398,7 +10874,12 @@ fn rotation_turns_a_stick_this_config_drives_in_strict_mode() {
     // Strict: nothing passes unless the config says so, so the stick has to be
     // routed to the virtual pad — and the turn lands on what is routed.
     let cfg = format!("{ROT_CFG}\nRIGHT_STICK_MODE = RIGHT_STICK");
-    let (bus, _) = run_rotation(&cfg, true, &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 100.0), 10);
+    let (bus, _) = run_rotation(
+        &cfg,
+        true,
+        &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 100.0),
+        10,
+    );
     let (deg, v) = bearing_of(&bus, "right_stick");
     // Nine ticks' worth, not ten: a virtual stick takes the PREVIOUS tick's
     // direction (JSM's own lag, kept on purpose — see `pad.rs`), so on the first
@@ -8411,7 +10892,14 @@ fn rotation_turns_a_stick_this_config_drives_in_strict_mode() {
 fn rotation_lines_say_they_are_flexinputs_own() {
     let c = compile("GYRO_OUTPUT = RIGHT_STICK_ROTATION");
     assert_eq!(c.lines[0].status, LineStatus::Ok);
-    assert!(c.lines[0].notes.iter().any(|n| n.contains("FlexInput's own")), "{:?}", c.lines[0].notes);
+    assert!(
+        c.lines[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("FlexInput's own")),
+        "{:?}",
+        c.lines[0].notes
+    );
     assert!(
         c.lines[0].notes.iter().all(|n| !n.contains("     ")),
         "no broken line continuations: {:?}",
@@ -8419,22 +10907,47 @@ fn rotation_lines_say_they_are_flexinputs_own() {
     );
     // A flick says where the stick points — there is nothing to turn.
     let c = compile("FLICK_STICK_OUTPUT = RIGHT_STICK_ROTATION");
-    assert!(matches!(c.lines[0].status, LineStatus::Error(_)), "{:?}", c.lines[0].status);
+    assert!(
+        matches!(c.lines[0].status, LineStatus::Error(_)),
+        "{:?}",
+        c.lines[0].status
+    );
     // The two settings, alone, say they do nothing yet.
-    for line in ["GYRO_STICK_ROTATION_DEADZONE = 0.3", "GYRO_STICK_ROTATION_SMOOTH_TIME = 0.1"] {
+    for line in [
+        "GYRO_STICK_ROTATION_DEADZONE = 0.3",
+        "GYRO_STICK_ROTATION_SMOOTH_TIME = 0.1",
+    ] {
         let c = compile(line);
         assert_eq!(c.lines[0].status, LineStatus::Ok, "{line}");
         assert!(
-            c.lines[0].notes.iter().any(|n| n.contains("only does anything")),
+            c.lines[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("only does anything")),
             "{line}: {:?}",
             c.lines[0].notes
         );
         let c = compile(&format!("GYRO_OUTPUT = LEFT_STICK_ROTATION\n{line}"));
-        assert!(c.lines[1].notes.iter().all(|n| !n.contains("only does anything")), "{line}");
+        assert!(
+            c.lines[1]
+                .notes
+                .iter()
+                .all(|n| !n.contains("only does anything")),
+            "{line}"
+        );
     }
-    assert!(matches!(compile("GYRO_STICK_ROTATION_DEADZONE = 2").lines[0].status, LineStatus::Error(_)));
-    assert!(matches!(compile("GYRO_STICK_ROTATION_SMOOTH_TIME = -1").lines[0].status, LineStatus::Error(_)));
-    for name in ["GYRO_STICK_ROTATION_DEADZONE", "GYRO_STICK_ROTATION_SMOOTH_TIME"] {
+    assert!(matches!(
+        compile("GYRO_STICK_ROTATION_DEADZONE = 2").lines[0].status,
+        LineStatus::Error(_)
+    ));
+    assert!(matches!(
+        compile("GYRO_STICK_ROTATION_SMOOTH_TIME = -1").lines[0].status,
+        LineStatus::Error(_)
+    ));
+    for name in [
+        "GYRO_STICK_ROTATION_DEADZONE",
+        "GYRO_STICK_ROTATION_SMOOTH_TIME",
+    ] {
         assert!(super::help::help_for(name).is_some(), "{name} has help");
     }
 }
@@ -8444,9 +10957,15 @@ fn tuning_a_rotation_lets_the_gyro_and_its_stick_out() {
     use super::knobs::{feel_of, Feel, Hand};
     let c = compile(ROT_CFG);
     assert_eq!(feel_of(&c, "GYRO_SENS"), Feel::GyroAndStick(Hand::Right));
-    assert_eq!(feel_of(&c, "GYRO_STICK_ROTATION_DEADZONE"), Feel::GyroAndStick(Hand::Right));
+    assert_eq!(
+        feel_of(&c, "GYRO_STICK_ROTATION_DEADZONE"),
+        Feel::GyroAndStick(Hand::Right)
+    );
     let c = compile("GYRO_OUTPUT = LEFT_STICK_ROTATION");
-    assert_eq!(feel_of(&c, "GYRO_STICK_ROTATION_SMOOTH_TIME"), Feel::GyroAndStick(Hand::Left));
+    assert_eq!(
+        feel_of(&c, "GYRO_STICK_ROTATION_SMOOTH_TIME"),
+        Feel::GyroAndStick(Hand::Left)
+    );
     // Aiming the mouse, the gyro is still just the gyro.
     assert_eq!(feel_of(&compile("GYRO_SENS = 1"), "GYRO_SENS"), Feel::Gyro);
 }
@@ -8454,18 +10973,35 @@ fn tuning_a_rotation_lets_the_gyro_and_its_stick_out() {
 #[test]
 fn rotation_relative_holds_the_turn_rate_times_the_return_time() {
     // 40°/s for two seconds against a 0.1 s return: 4°, where absolute would be 80°.
-    let cfg = format!("{ROT_CFG}\nGYRO_STICK_ROTATION_MODE = RELATIVE\nGYRO_STICK_ROTATION_RETURN_TIME = 0.1");
-    let (bus, _) = run_rotation(&cfg, false, &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 40.0), 200);
+    let cfg = format!(
+        "{ROT_CFG}\nGYRO_STICK_ROTATION_MODE = RELATIVE\nGYRO_STICK_ROTATION_RETURN_TIME = 0.1"
+    );
+    let (bus, _) = run_rotation(
+        &cfg,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 40.0),
+        200,
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 4.0).abs() < 0.05, "{deg}");
     // Left at its default return time (0.25 s): 10°.
     let cfg = format!("{ROT_CFG}\nGYRO_STICK_ROTATION_MODE = RELATIVE");
-    let (bus, _) = run_rotation(&cfg, false, &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 40.0), 200);
+    let (bus, _) = run_rotation(
+        &cfg,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 40.0),
+        200,
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 10.0).abs() < 0.1, "{deg}");
     // Back to absolute, the same turn adds up.
     let cfg = format!("{ROT_CFG}\nGYRO_STICK_ROTATION_MODE = ABSOLUTE");
-    let (bus, _) = run_rotation(&cfg, false, &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 40.0), 200);
+    let (bus, _) = run_rotation(
+        &cfg,
+        false,
+        &rot_pad("right_stick", glam::Vec2::new(0.0, 1.0), 40.0),
+        200,
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 80.0).abs() < 0.2, "{deg}");
 }
@@ -8473,13 +11009,27 @@ fn rotation_relative_holds_the_turn_rate_times_the_return_time() {
 #[test]
 fn rotation_with_no_deadzone_keeps_its_turn_with_the_stick_centred() {
     let cfg = format!("{ROT_CFG}\nGYRO_STICK_ROTATION_DEADZONE = 0");
-    let (bus, out) = run_rotation(&cfg, false, &rot_pad("right_stick", glam::Vec2::ZERO, 100.0), 10);
-    assert_eq!(bus.get("right_stick"), Some(&Signal::Vec2(glam::Vec2::ZERO)), "centred stays centred");
+    let (bus, out) = run_rotation(
+        &cfg,
+        false,
+        &rot_pad("right_stick", glam::Vec2::ZERO, 100.0),
+        10,
+    );
+    assert_eq!(
+        bus.get("right_stick"),
+        Some(&Signal::Vec2(glam::Vec2::ZERO)),
+        "centred stays centred"
+    );
     let at = super::eval::rotation_out(1);
     assert_eq!(out[at + 3], Some(Signal::Bool(true)), "but the turn is on");
-    let Some(Signal::Float(off)) = out[at + 2] else { panic!("an offset") };
+    let Some(Signal::Float(off)) = out[at + 2] else {
+        panic!("an offset")
+    };
     assert!((off - 10.0).abs() < 0.2, "{off}");
-    assert!(compile("GYRO_STICK_ROTATION_DEADZONE = 0").lines[0].notes.iter().any(|n| n.contains("never dropped")));
+    assert!(compile("GYRO_STICK_ROTATION_DEADZONE = 0").lines[0]
+        .notes
+        .iter()
+        .any(|n| n.contains("never dropped")));
 }
 
 #[test]
@@ -8492,13 +11042,32 @@ fn rotation_mode_and_return_time_parse_and_say_when_they_do_nothing() {
         ("GYRO_STICK_ROTATION_RETURN_TIME = -1", false),
     ] {
         let c = compile(line);
-        assert_eq!(c.lines[0].status == LineStatus::Ok, ok, "{line}: {:?}", c.lines[0].status);
+        assert_eq!(
+            c.lines[0].status == LineStatus::Ok,
+            ok,
+            "{line}: {:?}",
+            c.lines[0].status
+        );
     }
     let c = compile("GYRO_STICK_ROTATION_RETURN_TIME = 0.3");
-    assert!(c.lines[0].notes.iter().any(|n| n.contains("RELATIVE")), "{:?}", c.lines[0].notes);
+    assert!(
+        c.lines[0].notes.iter().any(|n| n.contains("RELATIVE")),
+        "{:?}",
+        c.lines[0].notes
+    );
     let c = compile("GYRO_OUTPUT = RIGHT_STICK_ROTATION\nGYRO_STICK_ROTATION_MODE = RELATIVE\nGYRO_STICK_ROTATION_RETURN_TIME = 0.3");
-    assert!(c.lines[2].notes.iter().all(|n| !n.contains("only does anything")), "{:?}", c.lines[2].notes);
-    for name in ["GYRO_STICK_ROTATION_MODE", "GYRO_STICK_ROTATION_RETURN_TIME"] {
+    assert!(
+        c.lines[2]
+            .notes
+            .iter()
+            .all(|n| !n.contains("only does anything")),
+        "{:?}",
+        c.lines[2].notes
+    );
+    for name in [
+        "GYRO_STICK_ROTATION_MODE",
+        "GYRO_STICK_ROTATION_RETURN_TIME",
+    ] {
         assert!(super::help::help_for(name).is_some(), "{name} has help");
     }
 }
@@ -8518,11 +11087,18 @@ fn run_seq(
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut last = (PinSigs::default(), Vec::new());
     for (sigs, ticks) in frames {
-        let dev: BusMap = sigs.iter().map(|(p, s)| ((PAD.to_string(), p.clone()), *s)).collect();
+        let dev: BusMap = sigs
+            .iter()
+            .map(|(p, s)| ((PAD.to_string(), p.clone()), *s))
+            .collect();
         for _ in 0..*ticks {
             let mut collector: BusMap = BusMap::default();
             let out = super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
-            let bus = collector.into_iter().filter(|((d, _), _)| *d == key).map(|((_, p), s)| (p, s)).collect();
+            let bus = collector
+                .into_iter()
+                .filter(|((d, _), _)| *d == key)
+                .map(|((_, p), s)| (p, s))
+                .collect();
             last = (bus, out);
         }
     }
@@ -8545,7 +11121,13 @@ fn a_gyro_off_binding_holds_the_gyro_off_while_its_button_is_held() {
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!(deg.abs() < 0.01, "off for the whole hold: {deg}");
     // Let go and it turns again.
-    let (bus, _) = run_seq(&cfg, &[(turning(100.0, &["btn_south"]), 10), (turning(100.0, &[]), 10)]);
+    let (bus, _) = run_seq(
+        &cfg,
+        &[
+            (turning(100.0, &["btn_south"]), 10),
+            (turning(100.0, &[]), 10),
+        ],
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 10.0).abs() < 0.2, "on again once released: {deg}");
 }
@@ -8557,7 +11139,15 @@ fn a_toggled_gyro_off_stays_off_until_toggled_back() {
     let (bus, _) = run_seq(&cfg, &[tap.clone(), (turning(100.0, &[]), 10)]);
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!(deg.abs() < 0.01, "toggled off, released, still off: {deg}");
-    let (bus, _) = run_seq(&cfg, &[tap.clone(), (turning(0.0, &[]), 2), tap, (turning(100.0, &[]), 10)]);
+    let (bus, _) = run_seq(
+        &cfg,
+        &[
+            tap.clone(),
+            (turning(0.0, &[]), 2),
+            tap,
+            (turning(100.0, &[]), 10),
+        ],
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 10.0).abs() < 0.2, "toggled back on: {deg}");
 }
@@ -8572,7 +11162,10 @@ fn a_tapped_gyro_action_lasts_jsms_long_tap() {
     assert!(deg.abs() < 0.01, "still off 0.3 s after the tap: {deg}");
     let (bus, _) = run_seq(&cfg, &[tap, (turning(100.0, &[]), 80)]);
     let (deg, _) = bearing_of(&bus, "right_stick");
-    assert!(deg > 25.0 && deg < 35.0, "back on after half a second: {deg}");
+    assert!(
+        deg > 25.0 && deg < 35.0,
+        "back on after half a second: {deg}"
+    );
 }
 
 #[test]
@@ -8582,7 +11175,10 @@ fn a_gyro_off_on_hold_takes_over_once_the_hold_time_passes() {
     let cfg = format!("{ROT_CFG}\nS = SPACE GYRO_OFF");
     let (bus, _) = run_seq(&cfg, &[(turning(100.0, &["btn_south"]), 50)]);
     let (deg, _) = bearing_of(&bus, "right_stick");
-    assert!((14.0..=16.5).contains(&deg), "the hold switched it off and kept it off: {deg}");
+    assert!(
+        (14.0..=16.5).contains(&deg),
+        "the hold switched it off and kept it off: {deg}"
+    );
 }
 
 #[test]
@@ -8590,33 +11186,52 @@ fn a_bound_setting_changes_it_from_then_on() {
     // A tap sets the sensitivity to a half; from then the same turn goes half as far.
     let cfg = format!("{ROT_CFG}\nS = \"GYRO_SENS = 0.5\"");
     let tap = (turning(0.0, &["btn_south"]), 2);
-    let (bus, _) = run_seq(&cfg, &[tap.clone(), (turning(0.0, &[]), 2), (turning(100.0, &[]), 10)]);
+    let (bus, _) = run_seq(
+        &cfg,
+        &[
+            tap.clone(),
+            (turning(0.0, &[]), 2),
+            (turning(100.0, &[]), 10),
+        ],
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 5.0).abs() < 0.2, "half the turn: {deg}");
     // RESET_MAPPINGS puts the config back.
     let cfg = format!("{cfg}\nN = \"RESET_MAPPINGS\"");
-    let (bus, _) = run_seq(&cfg, &[
-        tap,
-        (turning(0.0, &[]), 2),
-        (turning(0.0, &["btn_north"]), 2),
-        (turning(0.0, &[]), 2),
-        (turning(100.0, &[]), 10),
-    ]);
+    let (bus, _) = run_seq(
+        &cfg,
+        &[
+            tap,
+            (turning(0.0, &[]), 2),
+            (turning(0.0, &["btn_north"]), 2),
+            (turning(0.0, &[]), 2),
+            (turning(100.0, &[]), 10),
+        ],
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
-    assert!((deg - 10.0).abs() < 0.2, "back to the config as written: {deg}");
+    assert!(
+        (deg - 10.0).abs() < 0.2,
+        "back to the config as written: {deg}"
+    );
 }
 
 #[test]
 fn a_bound_setting_yields_to_a_held_chord_as_the_console_does() {
     // The command changes the base; a modeshift held on top still wins.
     let cfg = format!("{ROT_CFG}\nS = \"GYRO_SENS = 0.5\"\nW,GYRO_SENS = 2");
-    let (bus, _) = run_seq(&cfg, &[
-        (turning(0.0, &["btn_south"]), 2),
-        (turning(0.0, &["btn_west"]), 2),
-        (turning(100.0, &["btn_west"]), 10),
-    ]);
+    let (bus, _) = run_seq(
+        &cfg,
+        &[
+            (turning(0.0, &["btn_south"]), 2),
+            (turning(0.0, &["btn_west"]), 2),
+            (turning(100.0, &["btn_west"]), 10),
+        ],
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
-    assert!((deg - 20.0).abs() < 0.3, "the chord's 2, not the command's 0.5: {deg}");
+    assert!(
+        (deg - 20.0).abs() < 0.3,
+        "the chord's 2, not the command's 0.5: {deg}"
+    );
 }
 
 /// The right stick at `deg` (0 up, clockwise) and `len`, the pad turning at `yaw`.
@@ -8630,32 +11245,60 @@ fn rotation_takeover_holds_the_thumbs_direction_until_the_outer_zone() {
     let cfg = format!("{ROT_CFG}\nGYRO_STICK_ROTATION_TAKEOVER = ON");
     let at = super::eval::rotation_out(1);
     // Aim at 30°, turn 10° with the pad, let the thumb drift to 50°: still 40°.
-    let (bus, out) = run_seq(&cfg, &[
-        (stick_at(30.0, 0.6, 0.0), 5),
-        (stick_at(30.0, 0.6, 100.0), 10),
-        (stick_at(50.0, 0.6, 0.0), 5),
-    ]);
+    let (bus, out) = run_seq(
+        &cfg,
+        &[
+            (stick_at(30.0, 0.6, 0.0), 5),
+            (stick_at(30.0, 0.6, 100.0), 10),
+            (stick_at(50.0, 0.6, 0.0), 5),
+        ],
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 40.0).abs() < 0.2, "{deg}");
-    assert_eq!(out[at + 4], Some(Signal::Bool(true)), "the gyro has taken over");
+    assert_eq!(
+        out[at + 4],
+        Some(Signal::Bool(true)),
+        "the gyro has taken over"
+    );
     // Out to the rim: the thumb's 50° again, with the 10° on top.
-    let (bus, out) = run_seq(&cfg, &[
-        (stick_at(30.0, 0.6, 0.0), 5),
-        (stick_at(30.0, 0.6, 100.0), 10),
-        (stick_at(50.0, 0.95, 0.0), 5),
-    ]);
+    let (bus, out) = run_seq(
+        &cfg,
+        &[
+            (stick_at(30.0, 0.6, 0.0), 5),
+            (stick_at(30.0, 0.6, 100.0), 10),
+            (stick_at(50.0, 0.95, 0.0), 5),
+        ],
+    );
     let (deg, _) = bearing_of(&bus, "right_stick");
     assert!((deg - 60.0).abs() < 0.2, "{deg}");
     assert_eq!(out[at + 4], Some(Signal::Bool(false)));
     // A lower outer zone gives it back sooner; without TAKEOVER nothing holds.
     let low = format!("{cfg}\nGYRO_STICK_ROTATION_OUTER = 0.5");
-    let (bus, _) = run_seq(&low, &[(stick_at(30.0, 0.6, 100.0), 10), (stick_at(50.0, 0.6, 0.0), 5)]);
+    let (bus, _) = run_seq(
+        &low,
+        &[
+            (stick_at(30.0, 0.6, 100.0), 10),
+            (stick_at(50.0, 0.6, 0.0), 5),
+        ],
+    );
     assert!((bearing_of(&bus, "right_stick").0 - 60.0).abs() < 0.2);
-    let (bus, _) = run_seq(ROT_CFG, &[(stick_at(30.0, 0.6, 100.0), 10), (stick_at(50.0, 0.6, 0.0), 5)]);
+    let (bus, _) = run_seq(
+        ROT_CFG,
+        &[
+            (stick_at(30.0, 0.6, 100.0), 10),
+            (stick_at(50.0, 0.6, 0.0), 5),
+        ],
+    );
     assert!((bearing_of(&bus, "right_stick").0 - 60.0).abs() < 0.2);
     // A takeover speed above the turn: the thumb keeps aiming.
     let fast = format!("{cfg}\nGYRO_STICK_ROTATION_TAKEOVER_SPEED = 150");
-    let (bus, _) = run_seq(&fast, &[(stick_at(30.0, 0.6, 100.0), 10), (stick_at(50.0, 0.6, 0.0), 5)]);
+    let (bus, _) = run_seq(
+        &fast,
+        &[
+            (stick_at(30.0, 0.6, 100.0), 10),
+            (stick_at(50.0, 0.6, 0.0), 5),
+        ],
+    );
     assert!((bearing_of(&bus, "right_stick").0 - 60.0).abs() < 0.2);
 }
 
@@ -8671,15 +11314,37 @@ fn rotation_takeover_settings_parse_and_say_when_they_do_nothing() {
         ("GYRO_STICK_ROTATION_OUTER = 1.5", false),
     ] {
         let c = compile(line);
-        assert_eq!(c.lines[0].status == LineStatus::Ok, ok, "{line}: {:?}", c.lines[0].status);
+        assert_eq!(
+            c.lines[0].status == LineStatus::Ok,
+            ok,
+            "{line}: {:?}",
+            c.lines[0].status
+        );
     }
-    for line in ["GYRO_STICK_ROTATION_TAKEOVER_SPEED = 15", "GYRO_STICK_ROTATION_OUTER = 0.8"] {
+    for line in [
+        "GYRO_STICK_ROTATION_TAKEOVER_SPEED = 15",
+        "GYRO_STICK_ROTATION_OUTER = 0.8",
+    ] {
         let c = compile(line);
-        assert!(c.lines[0].notes.iter().any(|n| n.contains("TAKEOVER = ON")), "{line}: {:?}", c.lines[0].notes);
+        assert!(
+            c.lines[0].notes.iter().any(|n| n.contains("TAKEOVER = ON")),
+            "{line}: {:?}",
+            c.lines[0].notes
+        );
         let c = compile(&format!("GYRO_STICK_ROTATION_TAKEOVER = ON\n{line}"));
-        assert!(c.lines[1].notes.iter().all(|n| !n.contains("TAKEOVER = ON")), "{line}");
+        assert!(
+            c.lines[1]
+                .notes
+                .iter()
+                .all(|n| !n.contains("TAKEOVER = ON")),
+            "{line}"
+        );
     }
-    for name in ["GYRO_STICK_ROTATION_TAKEOVER", "GYRO_STICK_ROTATION_TAKEOVER_SPEED", "GYRO_STICK_ROTATION_OUTER"] {
+    for name in [
+        "GYRO_STICK_ROTATION_TAKEOVER",
+        "GYRO_STICK_ROTATION_TAKEOVER_SPEED",
+        "GYRO_STICK_ROTATION_OUTER",
+    ] {
         assert!(super::help::help_for(name).is_some(), "{name} has help");
     }
 }
@@ -8688,19 +11353,41 @@ fn rotation_takeover_settings_parse_and_say_when_they_do_nothing() {
 fn bound_settings_are_checked_and_say_how_long_they_last() {
     let c = compile("S = \"GYRO_SENS = 2\"");
     assert_eq!(c.lines[0].status, LineStatus::Ok, "{:?}", c.lines[0].status);
-    assert!(c.lines[0].notes.iter().any(|n| n.contains("from then on")), "{:?}", c.lines[0].notes);
-    assert!(c.lines[0].notes.iter().all(|n| !n.contains("does nothing")), "{:?}", c.lines[0].notes);
+    assert!(
+        c.lines[0].notes.iter().any(|n| n.contains("from then on")),
+        "{:?}",
+        c.lines[0].notes
+    );
+    assert!(
+        c.lines[0].notes.iter().all(|n| !n.contains("does nothing")),
+        "{:?}",
+        c.lines[0].notes
+    );
     // A bad value is an error on the binding, not a button that does nothing.
     let c = compile("S = \"STICK_DEADZONE_INNER = 2\"");
-    assert!(matches!(&c.lines[0].status, LineStatus::Error(e) if e.contains("STICK_DEADZONE_INNER")), "{:?}", c.lines[0].status);
+    assert!(
+        matches!(&c.lines[0].status, LineStatus::Error(e) if e.contains("STICK_DEADZONE_INNER")),
+        "{:?}",
+        c.lines[0].status
+    );
     // A channel can't change under held notes, from a button any more than a chord.
     let c = compile("S = \"MIDI_CHANNEL = 3\"");
-    assert!(matches!(c.lines[0].status, LineStatus::Error(_)), "{:?}", c.lines[0].status);
+    assert!(
+        matches!(c.lines[0].status, LineStatus::Error(_)),
+        "{:?}",
+        c.lines[0].status
+    );
     // A setting that isn't live here says so, rather than "not a command".
     let c = compile("S = \"SCREEN_RESOLUTION_X = 1920\"");
-    assert!(c.lines[0].notes.iter().any(|n| n.contains("isn't live here")), "{:?}", c.lines[0].notes);
+    assert!(
+        c.lines[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("isn't live here")),
+        "{:?}",
+        c.lines[0].notes
+    );
 }
-
 
 // A double press is timed JSM's way: after a tap, the window counts from its
 // RELEASE. A user's `N = r e` / `N,N = Y` never doubled at a normal pace: the
@@ -8719,8 +11406,14 @@ N,N = Y";
             seen.extend(r.tick());
         }
     }
-    assert!(seen.contains("key_y"), "a 90 ms tap, a 90 ms gap: a double press: {seen:?}");
-    assert!(!seen.contains("key_r") && !seen.contains("key_e"), "and nothing of N's own: {seen:?}");
+    assert!(
+        seen.contains("key_y"),
+        "a 90 ms tap, a 90 ms gap: a double press: {seen:?}"
+    );
+    assert!(
+        !seen.contains("key_r") && !seen.contains("key_e"),
+        "and nothing of N's own: {seen:?}"
+    );
 
     // Past the window from the release, it is two presses: the tap, then N again.
     let mut r = Rig::new(cfg);
@@ -8731,8 +11424,14 @@ N,N = Y";
             seen.extend(r.tick());
         }
     }
-    assert!(!seen.contains("key_y"), "170 ms after the release is too late: {seen:?}");
-    assert!(seen.contains("key_r") && seen.contains("key_e"), "the tap, then the hold: {seen:?}");
+    assert!(
+        !seen.contains("key_y"),
+        "170 ms after the release is too late: {seen:?}"
+    );
+    assert!(
+        seen.contains("key_r") && seen.contains("key_e"),
+        "the tap, then the hold: {seen:?}"
+    );
 
     // A first press held past the hold time has no double: JSM counts that
     // window from the press's start, long gone by its release.
@@ -8744,24 +11443,41 @@ N,N = Y";
             seen.extend(r.tick());
         }
     }
-    assert!(!seen.contains("key_y"), "a held press doesn't lead to a double: {seen:?}");
+    assert!(
+        !seen.contains("key_y"),
+        "a held press doesn't lead to a double: {seen:?}"
+    );
 }
 
 // After a double press the next press starts afresh: a third press straight
 // after is N's own, not a second double.
 #[test]
 fn a_third_press_after_a_double_starts_afresh() {
-    let mut r = Rig::new("N = R
-N,N = Y");
+    let mut r = Rig::new(
+        "N = R
+N,N = Y",
+    );
     let mut ys = 0;
     let mut was = false;
     let mut saw_r_after = false;
-    for (i, (down, n)) in [(true, 5), (false, 5), (true, 5), (false, 5), (true, 5), (false, 30)].into_iter().enumerate() {
+    for (i, (down, n)) in [
+        (true, 5),
+        (false, 5),
+        (true, 5),
+        (false, 5),
+        (true, 5),
+        (false, 30),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         r.set(Btn::N, down);
         for _ in 0..n {
             let pins = r.tick();
             let y = pins.contains("key_y");
-            if y && !was { ys += 1; }
+            if y && !was {
+                ys += 1;
+            }
             was = y;
             saw_r_after |= i >= 4 && pins.contains("key_r");
         }
@@ -8777,10 +11493,36 @@ N,N = Y");
 fn a_bound_flick_reads_its_angle_and_its_time() {
     use super::names::{out_from_name, Out};
     let out = |n: &str| out_from_name(n).map(|o| o.out);
-    assert_eq!(out("FLICK_R90"), Some(Out::Flick { deg: 90.0, secs: None }));
-    assert_eq!(out("flick_l45"), Some(Out::Flick { deg: -45.0, secs: None }));
-    assert_eq!(out("FLICK_R180_120MS"), Some(Out::Flick { deg: 180.0, secs: Some(0.12) }));
-    for bad in ["FLICK_R0", "FLICK_R361", "FLICK_90", "FLICK_R", "FLICK_R90_120", "FLICK_RX", "FLICK_TIME"] {
+    assert_eq!(
+        out("FLICK_R90"),
+        Some(Out::Flick {
+            deg: 90.0,
+            secs: None
+        })
+    );
+    assert_eq!(
+        out("flick_l45"),
+        Some(Out::Flick {
+            deg: -45.0,
+            secs: None
+        })
+    );
+    assert_eq!(
+        out("FLICK_R180_120MS"),
+        Some(Out::Flick {
+            deg: 180.0,
+            secs: Some(0.12)
+        })
+    );
+    for bad in [
+        "FLICK_R0",
+        "FLICK_R361",
+        "FLICK_90",
+        "FLICK_R",
+        "FLICK_R90_120",
+        "FLICK_RX",
+        "FLICK_TIME",
+    ] {
         assert_eq!(out(bad), None, "{bad}");
     }
 }
@@ -8791,7 +11533,9 @@ fn a_bound_flick_on_a_line_compiles_like_any_binding() {
     let c = compile("S = FLICK_R90\nE = !FLICK_L45/\nN = FLICK_R0");
     assert_eq!(c.lines[0].status, LineStatus::Ok);
     assert_eq!(c.lines[1].status, LineStatus::Ok);
-    let LineStatus::Error(why) = &c.lines[2].status else { panic!("{:?}", c.lines[2].status) };
+    let LineStatus::Error(why) = &c.lines[2].status else {
+        panic!("{:?}", c.lines[2].status)
+    };
     assert!(why.contains("FLICK_R90"), "{why}");
 }
 
@@ -8809,7 +11553,10 @@ fn a_bound_flick_turns_its_angle_eased_over_flick_time() {
             smallest = smallest.min(x.abs());
         }
     }
-    assert!((total + 180.0).abs() < 0.5, "90° left at 2 counts per degree: {total}");
+    assert!(
+        (total + 180.0).abs() < 0.5,
+        "90° left at 2 counts per degree: {total}"
+    );
     assert!(smallest < biggest, "eased, not an even stream");
 }
 
@@ -8833,7 +11580,11 @@ fn a_bound_flick_to_a_stick_is_a_rate_and_lands_exactly() {
     let mut a = Aiming::new(cfg);
     a.a.start_flick(90.0, None);
     let rates: Vec<f32> = (0..300).map(|_| a.aimed().flick_dps.x).collect();
-    assert!((rates[0] - 360.0).abs() < 1e-3, "right, at full rate: {}", rates[0]);
+    assert!(
+        (rates[0] - 360.0).abs() < 1e-3,
+        "right, at full rate: {}",
+        rates[0]
+    );
     let turned: f32 = rates.iter().map(|r| r * DT).sum();
     assert!((turned - 90.0).abs() < 1e-2, "{turned}");
 
@@ -8850,7 +11601,8 @@ fn a_bound_flick_to_a_stick_is_a_rate_and_lands_exactly() {
 // is reproduced for its own aiming; a binding of ours shouldn't vanish to it.
 #[test]
 fn a_bound_flick_still_reaches_the_mouse_with_the_gyro_on_a_stick() {
-    let mut a = Aiming::new("GYRO_OUTPUT = RIGHT_STICK\nREAL_WORLD_CALIBRATION = 1\nFLICK_TIME = 0.05");
+    let mut a =
+        Aiming::new("GYRO_OUTPUT = RIGHT_STICK\nREAL_WORLD_CALIBRATION = 1\nFLICK_TIME = 0.05");
     a.a.start_flick(90.0, None);
     let total: f32 = (0..100).map(|_| a.tick().x).sum();
     assert!((total - 90.0).abs() < 0.5, "{total}");
@@ -8862,14 +11614,21 @@ fn a_bound_flick_still_reaches_the_mouse_with_the_gyro_on_a_stick() {
 fn a_bound_flick_turns_once_per_press_through_the_node() {
     let _guard = alone();
     let uid = 4242;
-    let snap = jsm_snap(uid, "S = FLICK_R90\nREAL_WORLD_CALIBRATION = 1\nFLICK_TIME = 0.02", false);
+    let snap = jsm_snap(
+        uid,
+        "S = FLICK_R90\nREAL_WORLD_CALIBRATION = 1\nFLICK_TIME = 0.02",
+        false,
+    );
     let key = format!("collector:{uid}");
     let mut state: HashMap<usize, NodeState> = HashMap::new();
     let mut run = |down: bool, ticks: usize| {
         let mut sum = 0.0f32;
         for _ in 0..ticks {
             let mut dev: BusMap = BusMap::default();
-            dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(down));
+            dev.insert(
+                (PAD.to_string(), "btn_south".to_string()),
+                Signal::Bool(down),
+            );
             let mut c = BusMap::default();
             super::eval::jsm_publish(&snap, uid, &dev, &mut c, &mut state, 0.010);
             if let Some(Signal::Vec2(v)) = c.get(&(key.clone(), "mouse_move".to_string())) {
@@ -8880,7 +11639,13 @@ fn a_bound_flick_turns_once_per_press_through_the_node() {
     };
     assert_eq!(run(false, 3), 0.0);
     let held = run(true, 100);
-    assert!((held - 90.0).abs() < 0.5, "held a long time, one turn: {held}");
+    assert!(
+        (held - 90.0).abs() < 0.5,
+        "held a long time, one turn: {held}"
+    );
     assert_eq!(run(false, 10), 0.0, "letting go does nothing");
-    assert!((run(true, 100) - 90.0).abs() < 0.5, "pressed again, it turns again");
+    assert!(
+        (run(true, 100) - 90.0).abs() < 0.5,
+        "pressed again, it turns again"
+    );
 }

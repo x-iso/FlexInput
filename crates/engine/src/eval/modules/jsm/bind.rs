@@ -13,10 +13,10 @@
 //! ```
 //!
 //! On top of that a press has to decide WHICH binding it belongs to: the top of
-//! the chord stack, a double press, a simultaneous or diagonal pair, or the
-//! button's own binding. That decision happens once, when the button goes down
-//! (except for a simultaneous press, which waits out its window first, and a
-//! chord line's `~` wait, FlexInput's own, which can hold it back too).
+//! the chord stack, a double press, a simultaneous pair, a diagonal group, or
+//! the button's own binding. That decision happens once, when the button goes
+//! down (except for a simultaneous press, which waits out its window first, and
+//! a chord line's `~` wait, FlexInput's own, which can hold it back too).
 //!
 //! The top of the stack is JSM's rule: of the held chords binding the button,
 //! the one pressed last. A chord line's rank (`ZR,E:0`, FlexInput's own) goes
@@ -49,7 +49,9 @@ const EXTENDED_TAP_HOLD: Secs = 0.500;
 enum Role {
     Idle,
     /// Down, waiting to see whether a simultaneous partner joins in time.
-    WaitSim { until: Secs },
+    WaitSim {
+        until: Secs,
+    },
     /// Down, its binding held back by a chord line's `~` (FlexInput's own):
     /// either a chord that could still come and win it (`ZR,E~40` — E waits for
     /// ZR), or its own binding waiting to see whether it gets used as a chord
@@ -66,7 +68,9 @@ enum Role {
 }
 
 impl Default for Role {
-    fn default() -> Self { Role::Idle }
+    fn default() -> Self {
+        Role::Idle
+    }
 }
 
 #[derive(Default)]
@@ -92,7 +96,11 @@ struct BtnRun {
 struct Press {
     binding: usize,
     owner: Btn,
-    partner: Option<Btn>,
+    /// The buttons this press rides on: the other end of a simultaneous pair,
+    /// the rest of a diagonal. Empty for a single button, a double press and a
+    /// chord — a chord's buttons keep their own roles, and releasing one leaves
+    /// the pressed button's binding alone, as JSM's stack does.
+    members: Vec<Btn>,
     start: Secs,
     hold_fired: bool,
     turbo_next: Secs,
@@ -165,7 +173,9 @@ impl Default for Runtime {
 impl Runtime {
     /// The chords held right now, oldest first — what a modeshift resolves
     /// against (`parse::resolve`).
-    pub fn chords(&self) -> &[Btn] { &self.chords }
+    pub fn chords(&self) -> &[Btn] {
+        &self.chords
+    }
 
     /// Which buttons are holding each held pin, and through which binding, for
     /// a pin that takes its value from the button rather than just being on
@@ -176,7 +186,9 @@ impl Runtime {
         let mut out: HashMap<String, Vec<(Btn, usize)>> = HashMap::new();
         for p in self.presses.iter().filter(|p| !p.ended) {
             for pin in &p.held {
-                out.entry(pin.clone()).or_default().push((p.owner, p.binding));
+                out.entry(pin.clone())
+                    .or_default()
+                    .push((p.owner, p.binding));
             }
         }
         out
@@ -208,7 +220,12 @@ impl Runtime {
 
     /// The buttons down right now.
     pub fn held_buttons(&self) -> Vec<Btn> {
-        let mut v: Vec<Btn> = self.buttons.iter().filter(|(_, r)| r.down).map(|(b, _)| *b).collect();
+        let mut v: Vec<Btn> = self
+            .buttons
+            .iter()
+            .filter(|(_, r)| r.down)
+            .map(|(b, _)| *b)
+            .collect();
         v.sort_by_key(|b| b.name());
         v
     }
@@ -302,7 +319,8 @@ impl Runtime {
         }
         // ── a simultaneous press that ran out of patience resolves on its own
         for &b in &watched {
-            let expired = matches!(self.buttons[&b].role, Role::WaitSim { until } if until <= self.t);
+            let expired =
+                matches!(self.buttons[&b].role, Role::WaitSim { until } if until <= self.t);
             if expired {
                 self.settle(b, cfg, timings);
             }
@@ -345,26 +363,53 @@ impl Runtime {
         }
 
         // A second press inside the window turns into the double-press binding.
-        let repeat = self.buttons[&b].double_until.is_some_and(|until| self.t <= until);
+        let repeat = self.buttons[&b]
+            .double_until
+            .is_some_and(|until| self.t <= until);
         self.buttons.entry(b).or_default().double_until = None;
         if repeat {
             if let Some(i) = find(cfg, |t| matches!(t, Trigger::Double(x) if *x == b)) {
                 self.buttons.entry(b).or_default().pending_tap = None;
-                self.start(i, b, None, self.t, cfg, timings);
+                self.start(i, b, Vec::new(), self.t, cfg, timings);
                 return;
             }
         }
 
-        // A simultaneous pair needs both buttons inside the window: if the
-        // partner is already waiting, they pair up now; otherwise wait for it.
-        if let Some((i, partner)) = sim_partner(cfg, b) {
-            let ready = matches!(self.buttons.get(&partner).map(|r| r.role), Some(Role::WaitSim { .. }));
-            if ready {
-                self.take_over(partner);
-                self.start(i, b, Some(partner), self.t, cfg, timings);
-                return;
-            }
-            self.buttons.entry(b).or_default().role = Role::WaitSim { until: self.t + Secs::from(timings.sim) };
+        // A simultaneous pair needs both buttons inside the window: if any of
+        // this button's partners is already waiting, they pair up now; if the
+        // button has a pair at all, wait for it. (A button in two pairs waits
+        // on both, and pairs with whichever arrives — JSM scans its partners
+        // the same way.)
+        let ready = cfg.bindings.iter().enumerate().find_map(|(i, x)| {
+            let Trigger::Sim(a, c) = &x.trigger else {
+                return None;
+            };
+            let p = if *a == b {
+                *c
+            } else if *c == b {
+                *a
+            } else {
+                return None;
+            };
+            matches!(
+                self.buttons.get(&p).map(|r| r.role),
+                Some(Role::WaitSim { .. })
+            )
+            .then_some((i, p))
+        });
+        if let Some((i, partner)) = ready {
+            self.take_over(partner);
+            self.start(i, b, vec![partner], self.t, cfg, timings);
+            return;
+        }
+        if cfg
+            .bindings
+            .iter()
+            .any(|x| matches!(&x.trigger, Trigger::Sim(a, c) if *a == b || *c == b))
+        {
+            self.buttons.entry(b).or_default().role = Role::WaitSim {
+                until: self.t + Secs::from(timings.sim),
+            };
             return;
         }
         self.settle(b, cfg, timings);
@@ -385,7 +430,7 @@ impl Runtime {
         // starts where the button went down, so its hold time and tap are
         // measured as if it hadn't waited. JSM's does the same: its press time
         // is set as the button goes down, and the sim wait leaves it alone.
-        self.resolve_at(b, since, cfg, timings);
+        self.resolve_at(b, since, cfg, timings, true);
     }
 
     /// Is a chord line `~`-waiting for a chord button that isn't down yet, and
@@ -393,80 +438,169 @@ impl Runtime {
     /// to 40 ms for ZR.) A chord arriving now would be the newest, so it beats
     /// what's held at an equal rank and loses only to a better-ranked one.
     fn chord_could_still_win(&self, b: Btn, cfg: &Compiled, waited: Secs) -> bool {
-        let now = self.best_chord(b, cfg).map(|(i, _)| standing(cfg.bindings[i].rank));
+        let now = self
+            .best_chord(b, cfg)
+            .map(|(i, _)| standing(cfg.bindings[i].rank));
         cfg.bindings.iter().any(|x| {
-            let Trigger::Chord { chord, btn } = x.trigger else { return false };
+            let Trigger::Chord { chords, btn } = &x.trigger else {
+                return false;
+            };
             let Some(w) = x.btn_wait else { return false };
-            btn == b
-                && chord != b
+            *btn == b
+                && chords.iter().any(|c| *c != b && !self.chords.contains(c))
                 && waited < Secs::from(w)
-                && !self.chords.contains(&chord)
                 && now.is_none_or(|s| standing(x.rank) >= s)
         })
     }
 
-    /// The chord binding `b` takes from what's held right now, and its chord:
+    /// The chord binding `b` takes from what's held right now, and its chords:
     /// the best-standing one, and of those the chord pressed last — JSM's rule,
-    /// the top of the stack, when nothing is ranked.
-    fn best_chord(&self, b: Btn, cfg: &Compiled) -> Option<(usize, Btn)> {
-        let mut best: Option<(usize, Btn, u64)> = None;
-        // Oldest first, so a later chord of equal standing takes over.
-        for &chord in &self.chords {
-            if chord == b { continue; }
-            let Some(i) = find(cfg, |t| matches!(t, Trigger::Chord { chord: c, btn }
-                if *c == chord && *btn == b)) else { continue };
-            let s = standing(cfg.bindings[i].rank);
-            if best.is_none_or(|(_, _, bs)| s >= bs) {
-                best = Some((i, chord, s));
+    /// the top of the stack, when nothing is ranked. Every chord of a binding
+    /// has to be held for it to count at all.
+    fn best_chord(&self, b: Btn, cfg: &Compiled) -> Option<(usize, Vec<Btn>)> {
+        let mut best: Option<(usize, Vec<Btn>, u64, usize)> = None;
+        for (i, x) in cfg.bindings.iter().enumerate() {
+            let Trigger::Chord { chords, btn } = &x.trigger else {
+                continue;
+            };
+            if *btn != b || !chords.iter().all(|c| self.chords.contains(c)) {
+                continue;
+            }
+            let s = standing(x.rank);
+            // Where the newest of its chords sits in the stack: the press order
+            // JSM ranks by, and a multi-chord arrived with its last button.
+            let newest = chords
+                .iter()
+                .map(|c| self.chords.iter().position(|h| h == c).unwrap_or(0))
+                .max()
+                .unwrap_or(0);
+            if best
+                .as_ref()
+                .is_none_or(|&(_, _, bs, bn)| s > bs || (s == bs && newest > bn))
+            {
+                best = Some((i, chords.clone(), s, newest));
             }
         }
-        best.map(|(i, chord, _)| (i, chord))
+        best.map(|(i, chords, _, _)| (i, chords))
     }
 
-    /// Pick the binding for a button that is down and not waiting on a partner.
-    fn resolve(&mut self, b: Btn, cfg: &Compiled, timings: &Timings) {
-        self.resolve_at(b, self.t, cfg, timings);
+    /// The diagonal `b` completes as it goes down: every one of its buttons is
+    /// down, and `b` is one of them. Of the diagonals that qualify the longest
+    /// wins, and of those the one whose members came down most recently. JSM
+    /// leaves several diagonals at once to "undetermined behaviour"; a rule that
+    /// always picks the same binding for the same press beats a coin flip, and
+    /// the longest is the one the hand is clearly reaching for.
+    fn best_diag(&self, b: Btn, cfg: &Compiled) -> Option<(usize, Vec<Btn>)> {
+        let mut best: Option<(usize, Vec<Btn>, usize, Secs)> = None;
+        for (i, x) in cfg.bindings.iter().enumerate() {
+            let Trigger::Diag(m) = &x.trigger else {
+                continue;
+            };
+            if !m.contains(&b) {
+                continue;
+            }
+            let others: Vec<Btn> = m.iter().copied().filter(|m| *m != b).collect();
+            // Down is enough: JSM matches a partner by "not NoPress", so a
+            // button bound to nothing is a partner like any other.
+            if others
+                .iter()
+                .any(|m| !self.buttons.get(m).is_some_and(|r| r.down))
+            {
+                continue;
+            }
+            let newest = others
+                .iter()
+                .map(|m| self.buttons[m].since)
+                .fold(Secs::MIN, Secs::max);
+            if best
+                .as_ref()
+                .is_none_or(|&(_, _, bs, bn)| m.len() > bs || (m.len() == bs && newest >= bn))
+            {
+                best = Some((i, others, m.len(), newest));
+            }
+        }
+        best.map(|(i, others, _, _)| (i, others))
     }
 
-    /// [`Self::resolve`], the press starting at `at` rather than now.
-    fn resolve_at(&mut self, b: Btn, at: Secs, cfg: &Compiled, timings: &Timings) {
-        // A diagonal partner already pressing releases its own binding and the
-        // pair takes over — no window, either order.
-        if let Some((i, partner)) = diag_partner(cfg, b) {
-            if self.buttons.get(&partner).is_some_and(|r| matches!(r.role, Role::Active(_))) {
-                self.take_over(partner);
-                self.start(i, b, Some(partner), at, cfg, timings);
+    /// Hand back the binding of a button a press has just released. No diagonal
+    /// is completed here: JSM swaps the released button's state into its partner,
+    /// which lands in its plain press, and a diagonal is activated only by a
+    /// button coming down. A handback that reached for diagonals would let
+    /// overlapping ones pull each other's members away for ever.
+    fn hand_back(&mut self, b: Btn, cfg: &Compiled, timings: &Timings) {
+        self.resolve_at(b, self.t, cfg, timings, false);
+    }
+
+    /// Pick the binding for a button that is down and not waiting on a partner,
+    /// the press starting at `at` rather than now. `fresh` says the button has
+    /// just gone down, and so may complete a diagonal; a handback may not.
+    fn resolve_at(&mut self, b: Btn, at: Secs, cfg: &Compiled, timings: &Timings, fresh: bool) {
+        // A diagonal is complete the moment its last button comes down, and that
+        // press takes the binding: the others release what they were doing and
+        // ride along. No window, and no particular order — JSM's own rule, read
+        // off its state machine, where the second button of the pair activates
+        // the binding whichever of the two it is.
+        if fresh {
+            if let Some((i, members)) = self.best_diag(b, cfg) {
+                let mut freed: Vec<Btn> = Vec::new();
+                for &m in &members {
+                    self.take_over(m);
+                    freed.extend(self.break_group(m));
+                }
+                self.start(i, b, members, at, cfg, timings);
+                // The buttons a broken group hands back take their own bindings
+                // now.
+                for q in freed {
+                    let back = self
+                        .buttons
+                        .get(&q)
+                        .is_some_and(|r| r.down && matches!(r.role, Role::Idle));
+                    if back {
+                        self.hand_back(q, cfg, timings);
+                    }
+                }
                 return;
             }
         }
         // The best held chord wins, then the button's own binding.
-        if let Some((i, chord)) = self.best_chord(b, cfg) {
+        if let Some((i, chords)) = self.best_chord(b, cfg) {
             // `ZR~40,E`: ZR's own binding was waiting to see whether it would be
             // used as a chord, and E has come in time — so it never fires.
-            if let Some(w) = cfg.bindings[i].chord_wait {
-                let pressed = self.buttons.get(&b).map_or(self.t, |r| r.since);
-                if let Some(run) = self.buttons.get_mut(&chord) {
+            let pressed = self.buttons.get(&b).map_or(self.t, |r| r.since);
+            for (k, &c) in chords.iter().enumerate() {
+                let Some(w) = cfg.bindings[i].chord_waits.get(k).copied().flatten() else {
+                    continue;
+                };
+                if let Some(run) = self.buttons.get_mut(&c) {
                     if matches!(run.role, Role::WaitChord) && pressed < run.since + Secs::from(w) {
                         run.role = Role::Spent;
                     }
                 }
             }
-            self.start(i, b, None, at, cfg, timings);
+            self.start(i, b, Vec::new(), at, cfg, timings);
             return;
         }
         if let Some(i) = find(cfg, |t| matches!(t, Trigger::Simple(x) if *x == b)) {
-            self.start(i, b, None, at, cfg, timings);
+            self.start(i, b, Vec::new(), at, cfg, timings);
             return;
         }
         self.buttons.entry(b).or_default().role = Role::Idle;
     }
 
-    fn start(&mut self, binding: usize, owner: Btn, partner: Option<Btn>, at: Secs, cfg: &Compiled, timings: &Timings) {
+    fn start(
+        &mut self,
+        binding: usize,
+        owner: Btn,
+        members: Vec<Btn>,
+        at: Secs,
+        cfg: &Compiled,
+        timings: &Timings,
+    ) {
         let idx = self.presses.len();
         self.presses.push(Press {
             binding,
             owner,
-            partner,
+            members,
             start: at,
             hold_fired: false,
             turbo_next: at + Secs::from(timings.hold),
@@ -474,7 +608,7 @@ impl Runtime {
             ended: false,
         });
         self.buttons.entry(owner).or_default().role = Role::Active(idx);
-        if let Some(p) = partner {
+        for p in self.presses[idx].members.clone() {
             self.buttons.entry(p).or_default().role = Role::Follower(idx);
         }
         self.fire(binding, EventMod::Start, cfg, Some(idx));
@@ -489,14 +623,56 @@ impl Runtime {
         self.buttons.entry(b).or_default().pending_tap = None;
     }
 
+    /// Break the diagonal press `b` is riding on, because a new press is taking
+    /// `b`. Its keys go up, and the buttons left standing idle until their own
+    /// bindings are handed back — JSM's swap of master and slave, for a group of
+    /// any size. Returns the buttons freed.
+    fn break_group(&mut self, b: Btn) -> Vec<Btn> {
+        let Some(Role::Follower(j)) = self.buttons.get(&b).map(|r| r.role) else {
+            return Vec::new();
+        };
+        let Some(p) = self.presses.get(j) else {
+            return Vec::new();
+        };
+        if p.ended {
+            return Vec::new();
+        }
+        let group: Vec<Btn> = std::iter::once(p.owner)
+            .chain(p.members.iter().copied())
+            .filter(|x| *x != b)
+            .collect();
+        self.end_press(j);
+        for q in &group {
+            self.buttons.entry(*q).or_default().role = Role::Idle;
+        }
+        group
+    }
+
     fn release(&mut self, b: Btn, cfg: &Compiled, timings: &Timings) {
         self.chords.retain(|&c| c != b);
         let role = self.buttons.entry(b).or_default().role;
         self.buttons.entry(b).or_default().role = Role::Idle;
         self.buttons.entry(b).or_default().down = false;
-        let (idx, pair_partner) = match role {
-            Role::Active(i) => (i, self.presses.get(i).and_then(|p| p.partner)),
-            Role::Follower(i) => (i, self.presses.get(i).map(|p| p.owner)),
+        let (idx, group) = match role {
+            Role::Active(i) => (
+                i,
+                self.presses
+                    .get(i)
+                    .map(|p| p.members.clone())
+                    .unwrap_or_default(),
+            ),
+            Role::Follower(i) => (
+                i,
+                self.presses
+                    .get(i)
+                    .map(|p| {
+                        std::iter::once(p.owner)
+                            .chain(p.members.iter().copied())
+                            .filter(|m| *m != b)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            ),
             // Released while still waiting, for a simultaneous partner or for a
             // chord: its binding never started, so it starts now — as what it
             // would have been with the chords held now — and is over already.
@@ -507,13 +683,22 @@ impl Runtime {
             // so its key is down for one poll; here it would be down for none.)
             Role::WaitSim { .. } | Role::WaitChord => {
                 let since = self.buttons[&b].since;
-                self.resolve_at(b, since, cfg, timings);
-                let Some(Role::Active(i)) = self.buttons.get(&b).map(|r| r.role) else { return; };
+                self.resolve_at(b, since, cfg, timings, true);
+                let Some(Role::Active(i)) = self.buttons.get(&b).map(|r| r.role) else {
+                    return;
+                };
                 self.buttons.entry(b).or_default().role = Role::Idle;
-                let held = self.presses.get(i).map(|p| p.held.clone()).unwrap_or_default();
+                let held = self
+                    .presses
+                    .get(i)
+                    .map(|p| p.held.clone())
+                    .unwrap_or_default();
                 self.finish_press(i, b, cfg, timings);
                 for pin in held {
-                    self.timed.push(Timed { pin, until: self.t + TAP_HOLD });
+                    self.timed.push(Timed {
+                        pin,
+                        until: self.t + TAP_HOLD,
+                    });
                 }
                 return;
             }
@@ -521,29 +706,43 @@ impl Runtime {
             Role::Spent | Role::Idle => return,
         };
         self.finish_press(idx, b, cfg, timings);
-        // Releasing one half of a pair hands the other half its own binding,
-        // the way JSM's diagonal presses do.
-        if let Some(other) = pair_partner {
-            let still_down = self.buttons.get(&other).is_some_and(|r| r.down);
-            let was_diag = self.presses.get(idx).is_some_and(|p|
-                matches!(cfg.bindings.get(p.binding).map(|b| b.trigger), Some(Trigger::Diag(..))));
-            self.buttons.entry(other).or_default().role = Role::Idle;
-            if still_down && was_diag {
-                self.resolve(other, cfg, timings);
+        // Releasing one button of a diagonal hands the others their own bindings
+        // back, the way JSM's swaps master and slave.
+        let was_diag = self.presses.get(idx).is_some_and(|p| {
+            matches!(
+                cfg.bindings.get(p.binding).map(|b| &b.trigger),
+                Some(Trigger::Diag(_))
+            )
+        });
+        for m in &group {
+            self.buttons.entry(*m).or_default().role = Role::Idle;
+        }
+        if was_diag {
+            for &m in &group {
+                if self.buttons.get(&m).is_some_and(|r| r.down) {
+                    self.hand_back(m, cfg, timings);
+                }
             }
         }
     }
 
     /// Fire a press's release (and tap, when it was short) and drop its holds.
     fn finish_press(&mut self, idx: usize, b: Btn, cfg: &Compiled, timings: &Timings) {
-        let Some(press) = self.presses.get(idx) else { return; };
-        if press.ended { return; }
+        let Some(press) = self.presses.get(idx) else {
+            return;
+        };
+        if press.ended {
+            return;
+        }
         let (binding, held_long, start) = (press.binding, press.hold_fired, press.start);
         self.fire(binding, EventMod::Release, cfg, None);
         // A press can lead to a double press when the button has one — but not
         // the double press itself: after one, the next press starts afresh.
         let leads_to_double = find(cfg, |t| matches!(t, Trigger::Double(x) if *x == b)).is_some()
-            && !matches!(cfg.bindings.get(binding).map(|x| x.trigger), Some(Trigger::Double(_)));
+            && !matches!(
+                cfg.bindings.get(binding).map(|x| &x.trigger),
+                Some(Trigger::Double(_))
+            );
         let window = Secs::from(timings.double);
         if !held_long && self.t - start < Secs::from(timings.hold) {
             // A tap waits out the double-press window, counted from now, so
@@ -564,20 +763,29 @@ impl Runtime {
 
     /// Release everything a press holds and mark it done.
     fn end_press(&mut self, idx: usize) {
-        let Some(press) = self.presses.get_mut(idx) else { return; };
-        if press.ended { return; }
+        let Some(press) = self.presses.get_mut(idx) else {
+            return;
+        };
+        if press.ended {
+            return;
+        }
         press.ended = true;
         let held = std::mem::take(&mut press.held);
         for pin in held {
             if let Some(n) = self.held.get_mut(&pin) {
                 *n = n.saturating_sub(1);
-                if *n == 0 { self.held.remove(&pin); }
+                if *n == 0 {
+                    self.held.remove(&pin);
+                }
             }
         }
     }
 
     fn advance_presses(&mut self, cfg: &Compiled, timings: &Timings) {
-        let live: Vec<usize> = self.presses.iter().enumerate()
+        let live: Vec<usize> = self
+            .presses
+            .iter()
+            .enumerate()
             .filter(|(_, p)| !p.ended)
             .map(|(i, _)| i)
             .collect();
@@ -599,24 +807,37 @@ impl Runtime {
         }
         // Drop finished presses once nothing points at them any more.
         if self.presses.iter().all(|p| p.ended) && !self.presses.is_empty() {
-            let owners: Vec<Btn> = self.buttons.iter()
+            let owners: Vec<Btn> = self
+                .buttons
+                .iter()
                 .filter(|(_, r)| matches!(r.role, Role::Active(_) | Role::Follower(_)))
                 .map(|(b, _)| *b)
                 .collect();
-            if owners.is_empty() { self.presses.clear(); }
+            if owners.is_empty() {
+                self.presses.clear();
+            }
         }
     }
 
     // ── firing one event of a binding ────────────────────────────────────────
 
     fn fire(&mut self, binding: usize, event: EventMod, cfg: &Compiled, press: Option<usize>) {
-        let Some(b) = cfg.bindings.get(binding) else { return; };
+        let Some(b) = cfg.bindings.get(binding) else {
+            return;
+        };
         for step in b.steps.iter().filter(|s| s.event == event) {
             self.act(step.action, &step.out, event, press, b);
         }
     }
 
-    fn act(&mut self, action: ActionMod, out: &Out, event: EventMod, press: Option<usize>, binding: &Binding) {
+    fn act(
+        &mut self,
+        action: ActionMod,
+        out: &Out,
+        event: EventMod,
+        press: Option<usize>,
+        binding: &Binding,
+    ) {
         let _ = binding;
         match out {
             // `Out::Midi` never gets here: compiling settles each one into the
@@ -636,20 +857,37 @@ impl Runtime {
             Out::Layer(tab) => self.out.layer = Some(tab.clone()),
             Out::Reset => self.out.reset = true,
             Out::Rumble { strong, weak } => self.out.rumble = Some((*strong, *weak)),
-            Out::Pulse(pin) => self.timed.push(Timed { pin: pin.clone(), until: self.t + TAP_HOLD }),
-            Out::Pin(pin) | Out::Bend { pin, .. } => self.hold_pin(action, pin, event, press, false),
+            Out::Pulse(pin) => self.timed.push(Timed {
+                pin: pin.clone(),
+                until: self.t + TAP_HOLD,
+            }),
+            Out::Pin(pin) | Out::Bend { pin, .. } => {
+                self.hold_pin(action, pin, event, press, false)
+            }
         }
     }
 
     /// Drive `pin` the way `action` and `event` say. `long_tap` is JSM's rule for
     /// gyro actions and calibration: a tap of one lasts much longer than a key's.
-    fn hold_pin(&mut self, action: ActionMod, pin: &String, event: EventMod, press: Option<usize>, long_tap: bool) {
+    fn hold_pin(
+        &mut self,
+        action: ActionMod,
+        pin: &String,
+        event: EventMod,
+        press: Option<usize>,
+        long_tap: bool,
+    ) {
         match action {
             ActionMod::Toggle => {
-                if !self.toggles.remove(pin) { self.toggles.insert(pin.clone()); }
+                if !self.toggles.remove(pin) {
+                    self.toggles.insert(pin.clone());
+                }
             }
             ActionMod::Instant => {
-                self.timed.push(Timed { pin: pin.clone(), until: self.t + INSTANT_HOLD });
+                self.timed.push(Timed {
+                    pin: pin.clone(),
+                    until: self.t + INSTANT_HOLD,
+                });
             }
             ActionMod::Release => {
                 self.toggles.remove(pin);
@@ -661,13 +899,22 @@ impl Runtime {
                 EventMod::Start | EventMod::Hold => {
                     *self.held.entry(pin.clone()).or_insert(0) += 1;
                     if let Some(i) = press {
-                        if let Some(p) = self.presses.get_mut(i) { p.held.push(pin.clone()); }
+                        if let Some(p) = self.presses.get_mut(i) {
+                            p.held.push(pin.clone());
+                        }
                     }
                 }
                 // A tap is a short press of its own (see `long_tap`).
                 EventMod::Tap | EventMod::Turbo => {
-                    let hold = if long_tap { EXTENDED_TAP_HOLD } else { TAP_HOLD };
-                    self.timed.push(Timed { pin: pin.clone(), until: self.t + hold });
+                    let hold = if long_tap {
+                        EXTENDED_TAP_HOLD
+                    } else {
+                        TAP_HOLD
+                    };
+                    self.timed.push(Timed {
+                        pin: pin.clone(),
+                        until: self.t + hold,
+                    });
                 }
                 EventMod::Release => {}
             },
@@ -675,12 +922,20 @@ impl Runtime {
     }
 
     fn compose(&mut self) {
-        let held = self.held.keys().chain(self.timed.iter().map(|t| &t.pin)).chain(self.toggles.iter());
+        let held = self
+            .held
+            .keys()
+            .chain(self.timed.iter().map(|t| &t.pin))
+            .chain(self.toggles.iter());
         for pin in held {
             // A gyro action's reserved pin comes out as the action, never as a pin.
             match GyroAction::from_pin(pin) {
-                Some(g) => { self.out.gyro.insert(g); }
-                None => { self.out.pins.insert(pin.clone()); }
+                Some(g) => {
+                    self.out.gyro.insert(g);
+                }
+                None => {
+                    self.out.pins.insert(pin.clone());
+                }
             }
         }
     }
@@ -693,12 +948,16 @@ fn find(cfg: &Compiled, pred: impl Fn(&Trigger) -> bool) -> Option<usize> {
 }
 
 /// How long a chord button's own binding waits to see whether it gets used as a
-/// chord: the longest `~` on its side of a chord line (`ZR~40,E`), 0 for none.
+/// chord: the longest `~` on its side of any chord line (`ZR~40,E`, `A~40*B,E`),
+/// 0 for none.
 fn own_wait(cfg: &Compiled, b: Btn) -> Secs {
     cfg.bindings
         .iter()
-        .filter_map(|x| match x.trigger {
-            Trigger::Chord { chord, .. } if chord == b => x.chord_wait,
+        .filter_map(|x| match &x.trigger {
+            Trigger::Chord { chords, .. } => chords
+                .iter()
+                .position(|c| *c == b)
+                .and_then(|k| x.chord_waits.get(k).copied().flatten()),
             _ => None,
         })
         .fold(0.0, |a, w| a.max(Secs::from(w)))
@@ -706,22 +965,8 @@ fn own_wait(cfg: &Compiled, b: Btn) -> Secs {
 
 /// A button that other bindings — or settings — hang off while it is held.
 fn is_chord_button(cfg: &Compiled, b: Btn) -> bool {
-    cfg.bindings.iter().any(|x| matches!(x.trigger, Trigger::Chord { chord, .. } if chord == b))
+    cfg.bindings
+        .iter()
+        .any(|x| matches!(&x.trigger, Trigger::Chord { chords, .. } if chords.contains(&b)))
         || cfg.modeshifts.iter().any(|m| m.chord == b)
-}
-
-fn sim_partner(cfg: &Compiled, b: Btn) -> Option<(usize, Btn)> {
-    cfg.bindings.iter().enumerate().find_map(|(i, x)| match x.trigger {
-        Trigger::Sim(a, c) if a == b => Some((i, c)),
-        Trigger::Sim(a, c) if c == b => Some((i, a)),
-        _ => None,
-    })
-}
-
-fn diag_partner(cfg: &Compiled, b: Btn) -> Option<(usize, Btn)> {
-    cfg.bindings.iter().enumerate().find_map(|(i, x)| match x.trigger {
-        Trigger::Diag(a, c) if a == b => Some((i, c)),
-        Trigger::Diag(a, c) if c == b => Some((i, a)),
-        _ => None,
-    })
 }

@@ -7,6 +7,22 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Added
 
+- **JSM Config: longer chords with `*`, and `*` mixed with `,` on one line.** JoyShockMapper's
+  diagonal (`UP*RIGHT = …`) is a pair, and its chord is one button over its target; here a
+  combo can be any length. `A*B*C = …` is JSM's diagonal rule all the way up: every button
+  held, in any order, the last one's press completing it, and releasing any one handing the
+  others their own bindings back. `A*B,C = …` mixes the operators: the `*` buttons are chords
+  held in any order, and `C`'s press is what completes the chord — order is required only
+  where you put a `,`. Every chord button carries its own `~` (`A~40*B~20,C~40:0`), the
+  target's `~` waits for all of them, and one rank goes at the end. JoyShockMapper's grammar
+  is one operator per line, so these are marked as FlexInput's own and the line explains
+  them; `A,B*C` (an any-order button after a press-it-last one) is refused as the nonsense
+  it is.
+- **A JSM button in two diagonals, or two simultaneous pairs, pairs with whichever partner
+  is held.** The dpad wheel in JoyShockMapper's README (`UP*RIGHT`, `RIGHT*DOWN`, …) and a
+  rail button shared between two stick clicks now work in every press order; of the
+  diagonals a press completes, the longest wins, and of those the freshest — a stated rule
+  for the case JoyShockMapper leaves "undetermined".
 - **Gyro warm-up: the drift a pad's gyro picks up as it warms is learned, and
   compensated live.** A cold MEMS gyro reads a turn it isn't making, and that
   bias slides for the 5–10 minutes it takes a pad to reach hand temperature —
@@ -76,6 +92,19 @@ All notable changes to FlexInput are documented here. This project adheres to
   The checkbox is hidden and the watcher inert behind one flag
   (`AUTO_CAL_ENABLED`), code and saved param kept in case it returns, and a
   pad saved with it on simply stops auto-calibrating.
+
+### Fixed
+
+- **JSM: a diagonal works whichever way round the two buttons are pressed, and its partner
+  no longer has to be bound.** A button that sits in two diagonals — a Joy-Con's SR beside
+  each stick click, one D-pad direction in JoyShockMapper's own dpad wheel (`UP*RIGHT`,
+  `RIGHT*DOWN`, …) — was paired only with the FIRST diagonal it appeared in, so `L3*RSR`
+  fired for `RSR→L3` and did nothing for `L3→RSR`. JoyShockMapper scans all of a button's
+  diagonals and matches a partner by being pressed, not by being bound; the scan now does
+  the same, so a config no longer has to bind both halves of a diagonal for the diagonal to
+  work. The same first-match fault hit simultaneous pairs (`L+R` beside `L+ZL`). Releasing
+  a diagonal member hands the survivors their own bindings back exactly once, as JSM's
+  master/slave swap does, with no diagonal re-forming underneath.
 
 ## [0.18.4] - 2026-12-01
 

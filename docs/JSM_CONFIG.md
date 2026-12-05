@@ -14,6 +14,7 @@ of it, and explains underneath the ones that need explaining.
 - [Where the module sits](#where-the-module-sits)
 - [FlexInput's own additions](#flexinputs-own-additions)
   - [Chord ranks and waits](#chord-ranks-and-waits)
+  - [Longer chords and diagonals](#longer-chords-and-diagonals)
   - [`@` targets](#-targets)
   - [MIDI](#midi)
   - [Flicks bound to a button](#flicks-bound-to-a-button)
@@ -111,6 +112,42 @@ Either way:
 
 Only chord lines take marks. A modeshift takes a rank but no wait, since there's no press to
 hold back. Anywhere else, the line is an error that says where the marks go.
+
+### Longer chords and diagonals
+
+JoyShockMapper's grammar is **one operator per line**: `A,B` a chord, `A+B` a simultaneous
+pair, `A*B` a diagonal, `A,A` a double press. All four work here exactly as they do there —
+including the diagonal's rule that it activates whichever of the two is pressed second,
+releasing the first button's binding, and handing it back to the button still held when
+either lets go. A diagonal's partner only has to be **pressed**: JoyShockMapper's own
+examples bind both halves, but that's a property of the examples, not a rule, and nothing
+here requires it. Pressing two buttons that both sit in a diagonal is the case JoyShockMapper
+marks as undetermined behaviour; here it has a rule: the **longest** diagonal whose buttons
+are all held wins, and of equal length the one whose buttons came down most recently.
+
+FlexInput extends the grammar with more than one operator on a line. The operator binds the
+button **to its left**: `*` means "held, in any order", and `,` means "held before the
+button that completes the chord". So:
+
+```
+UP*RIGHT*DOWN = 2     # all three held, in any order; the last press completes it
+L*ZL,E = 3            # L and ZL held in any order; E's press completes the chord
+N,ZR,E = 3            # same, with the chords also written in order
+```
+
+Every button in the combo has to be a different one, and the order of the operators is fixed:
+a `*` before every `,`, because a button pressed last can't also be an any-order button.
+`A,B*C` is refused, and the line says so.
+
+- A diagonal of any length behaves like the pair: releasing **any** of its buttons ends the
+  binding, and the buttons left standing get their own bindings back.
+- A chord's target is the only button whose press completes it. A chord button arriving last
+  takes its own binding; the chord waits for the target, as JoyShockMapper's does.
+- The marks from [Chord ranks and waits](#chord-ranks-and-waits) go on a longer chord the
+  same way: `~` sits on the button that waits (`L~40*ZL~20,E~30` — L waits 40 ms for E, ZL
+  20 ms, and E waits 30 ms for them), and the one rank goes at the end.
+- Lines with more than one operator, and diagonals of more than a pair, are FlexInput's own:
+  JoyShockMapper won't load them, and the line says so.
 
 ### `@` targets
 
@@ -250,6 +287,11 @@ tab, and a quoted file name finds the tab of that name.
 - **A press let go during a wait lasts a tap's length.** That covers the simultaneous-press
   window and a chord wait. JoyShockMapper lets the key go on its next poll; here it stays down
   for 40 ms, so a quick press always reaches the game.
+- **Overlapping diagonals are decided, not left undefined.** JoyShockMapper documents that
+  activating several diagonals at once is undetermined behaviour. Here the longest diagonal
+  whose buttons are all held completes, and of equal length the one whose buttons went down
+  most recently, so a shared button (a rail SR beside each stick click, one D-pad direction in
+  a dpad wheel) pairs the same way every time.
 
 ## What the module doesn't run
 

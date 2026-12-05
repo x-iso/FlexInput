@@ -63,18 +63,62 @@ impl LineInfo {
 }
 
 /// How a binding is triggered.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Eq, Debug)]
 pub enum Trigger {
     /// `S = …`
     Simple(Btn),
-    /// `L,S = …` — S's binding while L is held (JSM's chorded press).
-    Chord { chord: Btn, btn: Btn },
+    /// `L,S = …` — S's binding while L is held (JSM's chorded press). FlexInput
+    /// extends it: every button before the last `,` is a chord that must be
+    /// held (`A*B,C` — A and B held in any order, C pressed last).
+    Chord { chords: Vec<Btn>, btn: Btn },
     /// `S,S = …` — pressed twice inside the double-press window.
     Double(Btn),
     /// `L+R = …` — both pressed inside the simultaneous-press window.
     Sim(Btn, Btn),
-    /// `UP*RIGHT = …` — both held, in either order, no window.
-    Diag(Btn, Btn),
+    /// `UP*RIGHT = …` — all held, in either order, no window. JSM's is a pair;
+    /// FlexInput takes any number (`A*B*C`).
+    Diag(Vec<Btn>),
+}
+
+impl Trigger {
+    /// Every button the trigger names.
+    pub(crate) fn buttons(&self) -> Vec<Btn> {
+        match self {
+            Trigger::Simple(x) | Trigger::Double(x) => vec![*x],
+            Trigger::Chord { chords, btn } => chords.iter().copied().chain([*btn]).collect(),
+            Trigger::Sim(a, b) => vec![*a, *b],
+            Trigger::Diag(m) => m.clone(),
+        }
+    }
+}
+
+/// Two triggers are the same trigger when they name the same buttons in the
+/// same way: `A*B` and `B*A` are one diagonal — one entry in JSM's map — while
+/// `L,W` and `W,L` are two chords. A set has no order, so equality compares
+/// sets, which is also what makes a second `A*B = …` replace the first.
+impl PartialEq for Trigger {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Trigger::Simple(a), Trigger::Simple(b)) => a == b,
+            (Trigger::Double(a), Trigger::Double(b)) => a == b,
+            (Trigger::Sim(a, b), Trigger::Sim(c, d)) => (a == c && b == d) || (a == d && b == c),
+            (Trigger::Diag(a), Trigger::Diag(b)) => same_set(a, b),
+            (
+                Trigger::Chord { chords, btn },
+                Trigger::Chord {
+                    chords: c2,
+                    btn: b2,
+                },
+            ) => btn == b2 && same_set(chords, c2),
+            _ => false,
+        }
+    }
+}
+
+/// Equal as sets. Both sides are built from LHS tokens the parser has checked
+/// for duplicates, so `a ⊆ b` and equal lengths is all it takes.
+fn same_set(a: &[Btn], b: &[Btn]) -> bool {
+    a.len() == b.len() && a.iter().all(|x| b.contains(x))
 }
 
 /// Modifiers on the key itself (JSM's action modifiers).
@@ -115,12 +159,13 @@ pub struct Binding {
     /// last. `None` ranks below every number, so a config with no ranks is
     /// JSM's own rule throughout — the chord pressed last wins. See [`standing`].
     pub rank: Option<u32>,
-    /// FlexInput's own (`ZR~40,E`): the chord button's OWN binding waits this
-    /// long (seconds) to see whether the other button comes; if it does, the
-    /// chord button's own binding is skipped for that press.
-    pub chord_wait: Option<f32>,
+    /// FlexInput's own (`ZR~40,E`, `ZR~40*A~20,E`): each chord button's OWN
+    /// binding waits this long (seconds) to see whether the target comes; if it
+    /// does, the chord button's own binding is skipped for that press. Aligned
+    /// with `Chord::chords`, and empty for every other trigger.
+    pub chord_waits: Vec<Option<f32>>,
     /// FlexInput's own (`ZR,E~40`): the chorded button waits this long (seconds)
-    /// for the chord button before taking a binding, so a chord button landing
+    /// for the chord buttons before taking a binding, so a chord button landing
     /// just after it still makes the chord.
     pub btn_wait: Option<f32>,
 }
@@ -194,7 +239,9 @@ pub fn resolve_with(cfg: &Compiled, sticky: &[(String, String)], chords: &[Btn])
         stick_mode_chorded: [false; 2],
     };
     for (name, value) in sticky {
-        let Some(support) = setting_support(name) else { continue };
+        let Some(support) = setting_support(name) else {
+            continue;
+        };
         apply_setting(
             name,
             value,
@@ -221,7 +268,12 @@ pub fn resolve_with(cfg: &Compiled, sticky: &[(String, String)], chords: &[Btn])
     // A stable sort, so one chord's lines keep the order they were written in.
     let mut order: Vec<(usize, &Modeshift)> = Vec::new();
     for (pos, &chord) in chords.iter().enumerate() {
-        order.extend(cfg.modeshifts.iter().filter(|m| m.chord == chord).map(|m| (pos, m)));
+        order.extend(
+            cfg.modeshifts
+                .iter()
+                .filter(|m| m.chord == chord)
+                .map(|m| (pos, m)),
+        );
     }
     order.sort_by_key(|&(pos, ms)| (standing(ms.rank), pos));
     for (_, ms) in order {
@@ -242,8 +294,12 @@ pub fn resolve_with(cfg: &Compiled, sticky: &[(String, String)], chords: &[Btn])
             },
         );
         if let Support::Analog(AnalogId::StickMode(side)) = ms.support {
-            if side != Side::Right { r.stick_mode_chorded[0] = true; }
-            if side != Side::Left { r.stick_mode_chorded[1] = true; }
+            if side != Side::Right {
+                r.stick_mode_chorded[0] = true;
+            }
+            if side != Side::Left {
+                r.stick_mode_chorded[1] = true;
+            }
         }
     }
     r
@@ -535,12 +591,14 @@ fn settle_midi(out: &mut Compiled) {
     // does, `@Throttle>30`, asked to press there).
     out.analog_fed.clear();
     for b in &out.bindings {
-        let continuous = match b.trigger {
+        let continuous = match &b.trigger {
             Trigger::Simple(Btn::Midi(m)) => m.kind.is_continuous(),
             Trigger::Simple(Btn::Macro { at: None, .. }) => true,
             _ => false,
         };
-        let Trigger::Simple(btn) = b.trigger else { continue };
+        let Trigger::Simple(btn) = &b.trigger else {
+            continue;
+        };
         if continuous
             && b.steps.iter().all(|s| match &s.out {
                 Out::Pin(p) => takes_a_value(p),
@@ -548,7 +606,7 @@ fn settle_midi(out: &mut Compiled) {
                 _ => false,
             })
         {
-            out.analog_fed.insert(btn);
+            out.analog_fed.insert(*btn);
         }
     }
 }
@@ -603,7 +661,7 @@ fn note_overridden_settings(out: &mut Compiled, text: &str) {
         };
         let name = lhs.trim();
         // A chord applies only while it is held, so it replaces nothing.
-        if name.contains(',') || name.contains('+') {
+        if name.contains([',', '+', '*']) {
             continue;
         }
         let upper = name.to_ascii_uppercase();
@@ -635,7 +693,10 @@ fn note_overridden_settings(out: &mut Compiled, text: &str) {
                         line + 1
                     )
                 } else {
-                    format!("{w} is set again on line {}, which is the one that counts", line + 1)
+                    format!(
+                        "{w} is set again on line {}, which is the one that counts",
+                        line + 1
+                    )
                 },
             ));
         }
@@ -667,11 +728,7 @@ fn note_overridden_settings(out: &mut Compiled, text: &str) {
 fn annotate_analog(out: &mut Compiled) {
     let mut notes: Vec<(usize, String)> = Vec::new();
     for b in &out.bindings {
-        let buttons = match b.trigger {
-            Trigger::Simple(x) | Trigger::Double(x) => vec![x],
-            Trigger::Chord { chord, btn } => vec![chord, btn],
-            Trigger::Sim(x, y) | Trigger::Diag(x, y) => vec![x, y],
-        };
+        let buttons = b.trigger.buttons();
         for btn in buttons {
             let note =
                 match btn.source() {
@@ -745,14 +802,10 @@ fn compile_line(raw: &str, n: usize, out: &mut Compiled, tabs: Tabs, ports: Port
     };
 
     // `button,SETTING = value` — a modeshift.
-    if let Some((op, second)) = &combo {
-        if let Some(support) = setting_support(second) {
-            if *op != ',' {
-                return LineInfo::of(LineStatus::Error(
-                    "only a chord (`button,SETTING`) can change a setting".into(),
-                ));
-            }
-            if marks.first_wait.is_some() || marks.second_wait.is_some() {
+    if let Some((ops, rest)) = &combo {
+        if ops.len() == 1 && ops[0] == ',' && setting_support(&rest[0]).is_some() {
+            let support = setting_support(&rest[0]).expect("just asked");
+            if marks.waits.iter().any(Option::is_some) {
                 return LineInfo::of(LineStatus::Error(
                     "a modeshift has no press to wait for — `~` goes on a chorded binding \
                      (`ZR~40,E = …`); a rank (`:0`) works here"
@@ -768,7 +821,16 @@ fn compile_line(raw: &str, n: usize, out: &mut Compiled, tabs: Tabs, ports: Port
                 Ok(r) => r,
                 Err(e) => return LineInfo::of(LineStatus::Error(e)),
             };
-            return modeshift_line(chord, second, &rhs, support, out, marks.rank);
+            return modeshift_line(chord, &rest[0], &rhs, support, out, marks.rank);
+        }
+        // A setting named anywhere else in a combo: not a modeshift — JSM's is one
+        // chord button and a setting — and a binding can't be aimed at a setting.
+        if rest.iter().any(|t| setting_support(t).is_some()) {
+            return LineInfo::of(LineStatus::Error(
+                "only a chord (`button,SETTING`) can change a setting, and a modeshift is one \
+                 chord button, not a combo"
+                    .into(),
+            ));
         }
     }
 
@@ -824,13 +886,15 @@ pub(crate) fn command_does_nothing(name: &str) -> Option<&'static str> {
         // Anything else is a name JSM would print or refuse; say so plainly.
         // A setting this module knows but doesn't run (a later phase's, or one
         // that is deliberately someone else's job) is still a setting.
-        cmd if cmd.split_once('=').is_some_and(|(n, _)| setting_support(n.trim()).is_some()) => {
+        cmd if cmd
+            .split_once('=')
+            .is_some_and(|(n, _)| setting_support(n.trim()).is_some()) =>
+        {
             "that setting isn't live here, so setting it from a button does nothing either"
         }
         _ => "it is not a command this module runs",
     })
 }
-
 
 /// A quoted command that sets a setting (`"GYRO_SENS = 2"`, `"RIGHT_STICK_MODE =
 /// AIM"`): JSM runs any console command from a button, and a setting line is one.
@@ -856,7 +920,12 @@ fn bound_setting(cmd: &str) -> Option<Result<(String, String), String>> {
         }
     }
     let line = format!("{name} = {value}");
-    match compile_with(&line, &[]).lines.into_iter().next().map(|l| l.status) {
+    match compile_with(&line, &[])
+        .lines
+        .into_iter()
+        .next()
+        .map(|l| l.status)
+    {
         Some(LineStatus::Ok) => Some(Ok((name, value))),
         Some(LineStatus::Error(why)) => Some(Err(format!("in `\"{line}\"`: {why}"))),
         _ => None,
@@ -955,7 +1024,6 @@ fn include_tab(tab: &str, out: &mut Compiled, tabs: Tabs, ports: Ports) -> LineI
     ));
     info
 }
-
 
 fn command_line(name: &str, out: &mut Compiled, tabs: Tabs, ports: Ports) -> LineInfo {
     let name = name.trim();
@@ -1175,7 +1243,17 @@ pub(crate) struct Knobs<'a> {
 }
 
 pub(crate) fn apply_setting(name: &str, rhs: &str, support: Support, k: Knobs<'_>) -> LineInfo {
-    let Knobs { timings, settings, aim, pad, motion, touch, fb, cc, midi } = k;
+    let Knobs {
+        timings,
+        settings,
+        aim,
+        pad,
+        motion,
+        touch,
+        fb,
+        cc,
+        midi,
+    } = k;
     match support {
         Support::Midi(which) => match super::midi::apply(name, rhs, which, midi) {
             Ok(()) => LineInfo::of(LineStatus::Ok),
@@ -1184,9 +1262,7 @@ pub(crate) fn apply_setting(name: &str, rhs: &str, support: Support, k: Knobs<'_
         Support::Analog(which) => analog_setting(name, rhs, which, settings),
         Support::Aim(which) => aim_setting(name, rhs, which, aim),
         Support::Pad(which) => pad_setting(name, rhs, which, pad),
-        Support::Motion(which) => {
-            motion_setting(name, rhs, which, motion, settings, touch)
-        }
+        Support::Motion(which) => motion_setting(name, rhs, which, motion, settings, touch),
         Support::Fb(which) => fb_setting(name, rhs, which, fb),
         Support::Cc(which) => cc_setting(name, rhs, which, cc, motion),
         Support::Timing(which) => {
@@ -1219,7 +1295,7 @@ pub(crate) fn apply_setting(name: &str, rhs: &str, support: Support, k: Knobs<'_
 #[allow(clippy::too_many_arguments)]
 fn binding_line(
     first: &str,
-    combo: Option<(char, String)>,
+    combo: Option<(Vec<char>, Vec<String>)>,
     marks: Marks,
     rhs: &str,
     line: usize,
@@ -1240,29 +1316,57 @@ fn binding_line(
     };
     let trigger = match &combo {
         None => Trigger::Simple(btn),
-        Some((op, second)) => {
-            let other = match button_named(second, ports) {
-                Ok(b) => b,
+        Some((ops, rest)) => {
+            let others = match rest
+                .iter()
+                .map(|t| button_named(t, ports))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(v) => v,
                 Err(e) => return LineInfo::of(LineStatus::Error(e)),
             };
-            match op {
-                ',' if other == btn => Trigger::Double(btn),
-                ',' => Trigger::Chord {
-                    chord: btn,
-                    btn: other,
-                },
-                '+' => Trigger::Sim(btn, other),
-                '*' => Trigger::Diag(btn, other),
-                _ => return LineInfo::of(LineStatus::Error(format!("`{op}` isn't a combo"))),
+            let all: Vec<Btn> = std::iter::once(btn).chain(others.iter().copied()).collect();
+            if ops.len() == 1 && ops[0] == '+' {
+                Trigger::Sim(btn, others[0])
+            } else if ops.len() == 1 && ops[0] == ',' && others[0] == btn {
+                Trigger::Double(btn)
+            } else if ops.iter().all(|o| *o == '*') {
+                // All any-order: a diagonal, a pair in JSM and any length in ours.
+                Trigger::Diag(all)
+            } else if ops.last() == Some(&',') {
+                // Every button before the last `,` is a chord that must be held;
+                // the last one's press is what completes the binding.
+                Trigger::Chord {
+                    chords: all[..ops.len()].to_vec(),
+                    btn: all[ops.len()],
+                }
+            } else {
+                // split_combo's shape rules leave no other combination.
+                return LineInfo::of(LineStatus::Error(
+                    "these combo operators don't fit together".into(),
+                ));
             }
         }
     };
+    // One button twice in one combo is the double press, and only on its own —
+    // `A,A,B` and `A*A` mean nothing.
+    let mut seen: Vec<Btn> = Vec::new();
+    for x in trigger.buttons() {
+        if seen.contains(&x) {
+            return LineInfo::of(LineStatus::Error(format!(
+                "every button of a combo has to be a different one — `{}` is named twice; \
+                 `X,X` is the double press",
+                x.name()
+            )));
+        }
+        seen.push(x);
+    }
     // Ranks and waits order chords against each other; nothing else stacks.
     if marks.any() {
-        match trigger {
+        match &trigger {
             Trigger::Chord { .. } => {}
             Trigger::Simple(_) => return LineInfo::of(LineStatus::Error(NOT_A_CHORD_MARK.into())),
-            Trigger::Double(_) | Trigger::Sim(..) | Trigger::Diag(..) => {
+            Trigger::Double(_) | Trigger::Sim(..) | Trigger::Diag(_) => {
                 return LineInfo::of(LineStatus::Error(
                     "a rank (`:0`) or a wait (`~40`) only goes on a chord (`ZR,E`), not on a \
                      double, simultaneous or diagonal press"
@@ -1271,6 +1375,15 @@ fn binding_line(
             }
         }
     }
+    // The chord buttons' own waits and the target's wait, split out of the
+    // marks and lined up with the trigger.
+    let (chord_waits, btn_wait) = match &trigger {
+        Trigger::Chord { chords, .. } => (
+            marks.waits[..chords.len()].to_vec(),
+            marks.waits[chords.len()],
+        ),
+        _ => (Vec::new(), None),
+    };
 
     let (steps, notes) = match parse_mapping(rhs, tabs, ports) {
         Ok(v) => v,
@@ -1278,7 +1391,7 @@ fn binding_line(
     };
     // The whole bend wheel goes both ways, and only a bend reads both ways. A
     // button, a trigger or a knob pushes ONE way, so its line says which.
-    let bend_source = matches!(trigger, Trigger::Simple(Btn::Midi(m)) if m.is_whole_bend());
+    let bend_source = matches!(&trigger, Trigger::Simple(Btn::Midi(m)) if m.is_whole_bend());
     if !bend_source {
         if let Some(m) = steps.iter().find_map(|s| match s.out {
             Out::Midi(m) if m.is_whole_bend() => Some(m),
@@ -1287,16 +1400,26 @@ fn binding_line(
             return LineInfo::of(LineStatus::Error(format!(
                 "`{}` goes both ways and this pushes one — say which: `{}` or `{}`",
                 m.spell(),
-                super::midi::MidiName { num: super::midi::BEND_UP, ..m }.spell(),
-                super::midi::MidiName { num: super::midi::BEND_DOWN, ..m }.spell(),
+                super::midi::MidiName {
+                    num: super::midi::BEND_UP,
+                    ..m
+                }
+                .spell(),
+                super::midi::MidiName {
+                    num: super::midi::BEND_DOWN,
+                    ..m
+                }
+                .spell(),
             )));
         }
     }
 
     out.mentioned.insert(btn);
-    if let Some((_, second)) = &combo {
-        if let Ok(other) = button_named(second, ports) {
-            out.mentioned.insert(other);
+    if let Some((_, rest)) = &combo {
+        for t in rest {
+            if let Ok(other) = button_named(t, ports) {
+                out.mentioned.insert(other);
+            }
         }
     }
 
@@ -1316,26 +1439,21 @@ fn binding_line(
     // Recalibrating mid-game is the device card's job here, so a binding that
     // asks for it still runs — it just doesn't recalibrate.
     let mut notes = notes;
-    if let (true, Trigger::Chord { chord, btn }) = (marks.any(), trigger) {
-        notes.push(marks_note(chord, btn, marks));
+    if let (true, Trigger::Chord { chords, btn }) = (marks.any(), &trigger) {
+        notes.push(marks_note(chords, *btn, &marks));
+    }
+    // More buttons than JSM's grammar fits on a line: the line says it is our
+    // own shape, and what the operators mean.
+    let n = trigger.buttons().len();
+    if n > 2 {
+        notes.push(format!(
+            "{FLEXINPUT_OWN}: {n} buttons in one combo. Every `*` button is held in any order, \
+             and the last button's press completes the chord."
+        ));
     }
     // A button JSM (or its fork) names that nothing on our bus reports. The binding
     // compiles — the name is real — but it can never fire, and the line says why.
-    for btn in [
-        match trigger {
-            Trigger::Simple(b) | Trigger::Double(b) => Some(b),
-            Trigger::Chord { chord, .. } => Some(chord),
-            Trigger::Sim(a, _) | Trigger::Diag(a, _) => Some(a),
-        },
-        match trigger {
-            Trigger::Chord { btn, .. } => Some(btn),
-            Trigger::Sim(_, b) | Trigger::Diag(_, b) => Some(b),
-            _ => None,
-        },
-    ]
-    .into_iter()
-    .flatten()
-    {
+    for btn in trigger.buttons() {
         if let BtnSource::Absent(why) = btn.source() {
             let note = format!("`{}` never fires here — {why}", btn.name());
             if !notes.contains(&note) {
@@ -1376,9 +1494,10 @@ fn binding_line(
     // module, and it goes to EVERY pad wired there — `X_` and `PS_` are two names
     // for one pin, as they are in JSM. The module can't see the patch, so the line
     // says both.
-    if steps.iter().any(|s| matches!(&s.out, Out::Pin(p) | Out::Pulse(p)
-        if super::names::is_pad_pin(p)))
-    {
+    if steps.iter().any(|s| {
+        matches!(&s.out, Out::Pin(p) | Out::Pulse(p)
+        if super::names::is_pad_pin(p))
+    }) {
         notes.push(PAD_NOTE.into());
     }
     // Same for MIDI: it goes nowhere until a MIDI Out is wired downstream.
@@ -1422,8 +1541,8 @@ fn binding_line(
             steps: steps.clone(),
             line,
             rank: marks.rank,
-            chord_wait: marks.first_wait,
-            btn_wait: marks.second_wait,
+            chord_waits,
+            btn_wait,
         });
         LineStatus::Ok
     };
@@ -1447,18 +1566,17 @@ pub fn note_inputs_this_pad_lacks(cfg: &mut Compiled, available: &HashSet<String
     }
     let mut notes: Vec<(usize, String)> = Vec::new();
     for b in &cfg.bindings {
-        let buttons = match b.trigger {
-            Trigger::Simple(x) | Trigger::Double(x) => vec![x],
-            Trigger::Chord { chord, btn } => vec![chord, btn],
-            Trigger::Sim(x, y) | Trigger::Diag(x, y) => vec![x, y],
-        };
+        let buttons = b.trigger.buttons();
         for btn in buttons {
             // A MIDI input needs a MIDI port. A port publishes only what is
             // away from rest, so an idle one reports nothing and can't be told
             // apart from "not known yet" — but a device reporting pins, none of
             // them MIDI, is a pad.
             if let Btn::Midi(_) = btn {
-                if !available.iter().any(|p| flexinput_core::midi::is_midi_pin(p)) {
+                if !available
+                    .iter()
+                    .any(|p| flexinput_core::midi::is_midi_pin(p))
+                {
                     notes.push((
                         b.line,
                         format!(
@@ -1470,7 +1588,9 @@ pub fn note_inputs_this_pad_lacks(cfg: &mut Compiled, available: &HashSet<String
                 }
                 continue;
             }
-            let Some(needed) = pins_a_button_needs(btn) else { continue };
+            let Some(needed) = pins_a_button_needs(btn) else {
+                continue;
+            };
             if needed.iter().any(|p| available.contains(*p)) {
                 continue;
             }
@@ -1536,31 +1656,40 @@ pub(crate) fn button_reaches(btn: Btn, available: &HashSet<String>) -> bool {
 ///                 E comes — `~` sits on the button that waits
 /// ZR,E~40 = …     E waits up to 40 ms for ZR, so ZR landing just after it
 ///                 still makes the chord
+/// ZR~40,A~20,E~30:0 = …
+///                 the multi-button shape of the same three: every chord
+///                 button carries its own `~`, the last button's `~` is the
+///                 target's wait, and the one rank goes at the end
 /// ```
 ///
 /// Only a chord line may carry one (a modeshift: the rank only); everywhere else
 /// the line says so. A token never holds `~` or `:` (see [`read_token`]), so
 /// neither can be mistaken for part of a name.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Default, PartialEq, Debug)]
 struct Marks {
     /// `:N` after the whole left-hand side.
     rank: Option<u32>,
-    /// `~N` after the first token, in seconds.
-    first_wait: Option<f32>,
-    /// `~N` after the second token, in seconds.
-    second_wait: Option<f32>,
+    /// `~N` after each token of the left-hand side, in seconds, left to right:
+    /// `ZR~40,E~25` is `[Some(0.040), Some(0.025)]`.
+    waits: Vec<Option<f32>>,
 }
 
 impl Marks {
     fn any(&self) -> bool {
-        self.rank.is_some() || self.first_wait.is_some() || self.second_wait.is_some()
+        self.rank.is_some() || self.waits.iter().any(Option::is_some)
     }
 }
 
 /// What a chord line's marks do, in words, for the note on its line.
-fn marks_note(chord: Btn, btn: Btn, marks: Marks) -> String {
-    let (c, b) = (chord.name(), btn.name());
+fn marks_note(chords: &[Btn], btn: Btn, marks: &Marks) -> String {
+    let b = btn.name();
     let ms = |s: f32| (s * 1000.0).round() as u32;
+    let names = |list: &[Btn]| {
+        list.iter()
+            .map(|c| c.name())
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
     let mut what = Vec::new();
     if let Some(r) = marks.rank {
         what.push(format!(
@@ -1568,16 +1697,22 @@ fn marks_note(chord: Btn, btn: Btn, marks: Marks) -> String {
              was pressed last"
         ));
     }
-    if let Some(w) = marks.first_wait {
-        what.push(format!(
-            "{c}'s own binding waits up to {} ms for {b}, and is skipped for that press if {b} comes",
-            ms(w)
-        ));
+    for (k, c) in chords.iter().enumerate() {
+        if let Some(w) = marks.waits.get(k).copied().flatten() {
+            what.push(format!(
+                "{}'s own binding waits up to {} ms for {b}, and is skipped for that press if \
+                 {b} comes",
+                c.name(),
+                ms(w)
+            ));
+        }
     }
-    if let Some(w) = marks.second_wait {
+    if let Some(w) = marks.waits.get(chords.len()).copied().flatten() {
         what.push(format!(
-            "{b} waits up to {} ms for {c}, so {c} pressed just after {b} still makes this chord",
-            ms(w)
+            "{b} waits up to {} ms for {}, so a chord button pressed just after {b} still makes \
+             this chord",
+            ms(w),
+            names(chords)
         ));
     }
     format!("{FLEXINPUT_OWN}: {}", what.join("; "))
@@ -1610,7 +1745,9 @@ fn read_wait(chars: &[char], i: &mut usize) -> Result<Option<f32>, Option<String
         j += 1;
     }
     if chars.get(j).is_some_and(|c| c.eq_ignore_ascii_case(&'m'))
-        && chars.get(j + 1).is_some_and(|c| c.eq_ignore_ascii_case(&'s'))
+        && chars
+            .get(j + 1)
+            .is_some_and(|c| c.eq_ignore_ascii_case(&'s'))
     {
         j += 2;
     }
@@ -1648,12 +1785,29 @@ fn read_rank(chars: &[char], i: &mut usize) -> Result<u32, Option<String>> {
 ///
 /// `Err(None)` is a line that doesn't look like anything; `Err(Some(why))` one
 /// whose shape is right but whose mark is wrong, and says how.
-fn split_combo(lhs: &str) -> Result<(String, Option<(char, String)>, Marks), Option<String>> {
+/// Split a left-hand side into its first token, the combo operators and the
+/// tokens they join, and FlexInput's [`Marks`]. JSM's grammar is exactly one
+/// operator per line (`A,B` chorded, `A+B` simultaneous, `A*B` diagonal, `A,A`
+/// double); more than one is FlexInput's own, and `+` / `-` are button names
+/// themselves, so a token is an optional sign followed by word characters
+/// (JSM's `[+-]?\w*`).
+///
+/// The shape is checked here, so what the caller builds its trigger from is an
+/// operator list that already means something: `+` pairs a simultaneous press
+/// and joins nothing else, and every `*` (held, any order) comes before every
+/// `,` (pressed last), so `A*B,C` is two chords and a target and `A,B*C` is
+/// nonsense.
+///
+/// `Err(None)` is a line that doesn't look like anything; `Err(Some(why))` one
+/// whose shape is right but whose marks are wrong, and says how.
+fn split_combo(
+    lhs: &str,
+) -> Result<(String, Option<(Vec<char>, Vec<String>)>, Marks), Option<String>> {
     let chars: Vec<char> = lhs.chars().collect();
     let mut i = 0;
     let mut marks = Marks::default();
     let first = read_token(&chars, &mut i).ok_or(None)?;
-    marks.first_wait = read_wait(&chars, &mut i)?;
+    marks.waits.push(read_wait(&chars, &mut i)?);
     skip_ws(&chars, &mut i);
     match chars.get(i) {
         None => return Ok((first, None, marks)),
@@ -1661,27 +1815,77 @@ fn split_combo(lhs: &str) -> Result<(String, Option<(char, String)>, Marks), Opt
         Some(':') => {
             marks.rank = Some(read_rank(&chars, &mut i)?);
             skip_ws(&chars, &mut i);
-            return if i < chars.len() { Err(None) } else { Ok((first, None, marks)) };
+            return if i < chars.len() {
+                Err(None)
+            } else {
+                Ok((first, None, marks))
+            };
         }
         Some(_) => {}
     }
-    let op = chars[i];
-    if !matches!(op, ',' | '+' | '*') {
-        return Err(None);
-    }
-    i += 1;
-    let second = read_token(&chars, &mut i).ok_or(None)?;
-    // The second button's wait and the line's rank, in either order, once each.
+    // A chain: `A*B,C` is A, `*` B, `,` C. Each token carries its own `~`, and
+    // the rank sits at the end of the whole thing (the last token's `~` may be
+    // written after it, as JSM's own reader allowed).
+    let mut ops: Vec<char> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
     loop {
+        let op = chars[i];
+        if !matches!(op, ',' | '+' | '*') {
+            return Err(Some(format!(
+                "`{op}` isn't a combo — `,` chords, `+` is a simultaneous pair, `*` is a diagonal"
+            )));
+        }
+        ops.push(op);
+        i += 1;
+        let t = read_token(&chars, &mut i).ok_or(None)?;
+        rest.push(t);
+        marks.waits.push(read_wait(&chars, &mut i)?);
         skip_ws(&chars, &mut i);
         match chars.get(i) {
             None => break,
-            Some('~') if marks.second_wait.is_none() => marks.second_wait = read_wait(&chars, &mut i)?,
-            Some(':') if marks.rank.is_none() => marks.rank = Some(read_rank(&chars, &mut i)?),
+            Some(',' | '+' | '*') => {}
+            Some(':') => {
+                if marks.rank.is_some() {
+                    return Err(Some("a line carries one rank — `A,B,C:0`".into()));
+                }
+                marks.rank = Some(read_rank(&chars, &mut i)?);
+                skip_ws(&chars, &mut i);
+                if let Some(w) = read_wait(&chars, &mut i)? {
+                    let last = marks.waits.len() - 1;
+                    if marks.waits[last].is_some() {
+                        return Err(Some("one `~` after each button".into()));
+                    }
+                    marks.waits[last] = Some(w);
+                }
+                skip_ws(&chars, &mut i);
+                if i < chars.len() {
+                    return Err(Some(
+                        "the rank goes at the end of the left-hand side, after the last button"
+                            .into(),
+                    ));
+                }
+                break;
+            }
             Some(_) => return Err(None),
         }
     }
-    Ok((first, Some((op, second)), marks))
+    if ops.contains(&'+') && ops.len() > 1 {
+        return Err(Some(
+            "a simultaneous press (`L+R`) is a pair — `*` and `,` can't join it".into(),
+        ));
+    }
+    if ops
+        .iter()
+        .position(|o| *o == ',')
+        .is_some_and(|c| ops[c + 1..].contains(&'*'))
+    {
+        return Err(Some(
+            "an any-order button (`*`) comes before every press-it-last button (`,`): `A*B,C`, \
+             not `A,B*C`"
+                .into(),
+        ));
+    }
+    Ok((first, Some((ops, rest)), marks))
 }
 
 fn read_token(chars: &[char], i: &mut usize) -> Option<String> {
@@ -1746,13 +1950,19 @@ fn read_token(chars: &[char], i: &mut usize) -> Option<String> {
 /// movement" where the port only feeds a value. The `>` is the last one with
 /// digits after it, so a quoted name can still hold one of its own.
 fn split_threshold(name: &str) -> Result<(&str, Option<u8>), String> {
-    let Some((port, pct)) = name.rsplit_once('>') else { return Ok((name, None)) };
+    let Some((port, pct)) = name.rsplit_once('>') else {
+        return Ok((name, None));
+    };
     if pct.is_empty() {
-        return Err(format!("`@{port}>` needs a percent after the `>` — `@{port}>30` presses from 30%"));
+        return Err(format!(
+            "`@{port}>` needs a percent after the `>` — `@{port}>30` presses from 30%"
+        ));
     }
     match pct.parse::<u32>() {
         Ok(v) if v <= 100 => Ok((port, Some(v as u8))),
-        _ => Err(format!("`@{port}>{pct}`: the threshold is a percent, 0 to 100")),
+        _ => Err(format!(
+            "`@{port}>{pct}`: the threshold is a percent, 0 to 100"
+        )),
     }
 }
 
@@ -1775,7 +1985,8 @@ fn settle_button_value<'a>(
     ports: Ports,
 ) -> Result<std::borrow::Cow<'a, str>, String> {
     use std::borrow::Cow;
-    if !matches!(support, Support::Aim(AimId::GyroButton(_))) || !rhs.trim_start().starts_with('@') {
+    if !matches!(support, Support::Aim(AimId::GyroButton(_))) || !rhs.trim_start().starts_with('@')
+    {
         return Ok(Cow::Borrowed(rhs));
     }
     let chars: Vec<char> = rhs.chars().collect();
@@ -1801,11 +2012,17 @@ fn button_named(name: &str, ports: Ports) -> Result<Btn, String> {
     if let Some(port) = name.strip_prefix('@') {
         let (port, at) = split_threshold(port)?;
         let Some(pin) = port_pin(port, ports) else {
-            return Err(format!("`@{port}` isn't a Macro Output port in this patch yet — {MADE_ON_LEAVE}"));
+            return Err(format!(
+                "`@{port}` isn't a Macro Output port in this patch yet — {MADE_ON_LEAVE}"
+            ));
         };
-        return super::names::macro_btn_id(&pin).map(|id| Btn::Macro { id, at }).ok_or_else(|| {
-            format!("`@{port}` is a Virtual Menu entry — something to press, not a button to read")
-        });
+        return super::names::macro_btn_id(&pin)
+            .map(|id| Btn::Macro { id, at })
+            .ok_or_else(|| {
+                format!(
+                    "`@{port}` is a Virtual Menu entry — something to press, not a button to read"
+                )
+            });
     }
     Btn::from_name(name).ok_or_else(|| {
         Btn::midi_problem(name).unwrap_or_else(|| format!("`{name}` isn't a button"))
@@ -1984,10 +2201,12 @@ pub(crate) fn parse_mapping(
                 // say so at the point you can still see the line.
                 match port_pin(&key, ports) {
                     Some(pin) => Out::Pin(pin),
-                    None => return Err(format!(
+                    None => {
+                        return Err(format!(
                         "`@{key}` isn't a Macro Output port or Virtual Menu entry in this patch \
                          yet — {MADE_ON_LEAVE}"
-                    )),
+                    ))
+                    }
                 }
             }
         } else if command {
@@ -2319,9 +2538,11 @@ fn stick_mode(v: &str) -> Parsed<(StickMode, Option<RingMode>)> {
         // and it says so rather than accepting the line and doing nothing. Saying
         // the same thing here is the honest answer: no later phase will make this
         // work on a thumbstick, so it must not read as pending.
-        "LEFT_STEER_X" | "RIGHT_STEER_X" => return Parsed::Refused(
-            "only MOTION_STICK_MODE can steer; a thumbstick wants LEFT_WIND_X or ANGLE_TO_X",
-        ),
+        "LEFT_STEER_X" | "RIGHT_STEER_X" => {
+            return Parsed::Refused(
+                "only MOTION_STICK_MODE can steer; a thumbstick wants LEFT_WIND_X or ANGLE_TO_X",
+            )
+        }
         _ => return Parsed::Unknown,
     })
 }
@@ -2527,13 +2748,15 @@ fn aim_setting(name: &str, rhs: &str, which: AimId, s: &mut super::aim::Settings
                 }
             } else {
                 match value.as_str() {
-                "NONE" => GyroSource::Never,
-                "LEFT_STICK" => GyroSource::LeftStick,
-                "RIGHT_STICK" => GyroSource::RightStick,
-                _ => match Btn::from_name(&value) {
-                    Some(b) => GyroSource::Button(b),
-                    None => return wants("a button, LEFT_STICK, RIGHT_STICK, NONE or an @port"),
-                },
+                    "NONE" => GyroSource::Never,
+                    "LEFT_STICK" => GyroSource::LeftStick,
+                    "RIGHT_STICK" => GyroSource::RightStick,
+                    _ => match Btn::from_name(&value) {
+                        Some(b) => GyroSource::Button(b),
+                        None => {
+                            return wants("a button, LEFT_STICK, RIGHT_STICK, NONE or an @port")
+                        }
+                    },
                 }
             };
             // `GYRO_ON = X` means off until X is held; `GYRO_OFF = X` the reverse.
@@ -2605,8 +2828,7 @@ pub(crate) enum PadId {
 /// Apply one virtual-pad setting.
 fn pad_setting(name: &str, rhs: &str, which: PadId, p: &mut super::pad::Settings) -> LineInfo {
     use super::pad::Dest;
-    let wants =
-        |what: &str| LineInfo::of(LineStatus::Error(format!("`{name}` wants {what}")));
+    let wants = |what: &str| LineInfo::of(LineStatus::Error(format!("`{name}` wants {what}")));
     let num = || {
         rhs.split_whitespace()
             .next()
@@ -2775,10 +2997,18 @@ fn pad_setting(name: &str, rhs: &str, which: PadId, p: &mut super::pad::Settings
                 },
                 PadId::RotationSmoothTime => match num().filter(|v| *v >= 0.0) {
                     Some(v) => p.rotation_smooth = v,
-                    None => return wants("a time in seconds, zero or more (zero means no stabilising)"),
+                    None => {
+                        return wants("a time in seconds, zero or more (zero means no stabilising)")
+                    }
                 },
                 PadId::RotationTakeover => {
-                    match rhs.split_whitespace().next().unwrap_or("").to_ascii_uppercase().as_str() {
+                    match rhs
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_uppercase()
+                        .as_str()
+                    {
                         "ON" => p.rotation_takeover = true,
                         "OFF" => p.rotation_takeover = false,
                         _ => return wants("ON or OFF"),
@@ -2786,7 +3016,11 @@ fn pad_setting(name: &str, rhs: &str, which: PadId, p: &mut super::pad::Settings
                 }
                 PadId::RotationTakeoverSpeed | PadId::RotationOuter => {
                     let speed = which == PadId::RotationTakeoverSpeed;
-                    let v = if speed { num().filter(|v| *v >= 0.0) } else { in_range(0.0, 1.0) };
+                    let v = if speed {
+                        num().filter(|v| *v >= 0.0)
+                    } else {
+                        in_range(0.0, 1.0)
+                    };
                     let Some(v) = v else {
                         return wants(if speed {
                             "a speed in degrees per second, zero or more"
@@ -2802,12 +3036,19 @@ fn pad_setting(name: &str, rhs: &str, which: PadId, p: &mut super::pad::Settings
                     // Against the switch as parsed so far, like the notes below.
                     if !p.rotation_takeover {
                         info.notes.push(
-                            "only does anything with `GYRO_STICK_ROTATION_TAKEOVER = ON`".to_string(),
+                            "only does anything with `GYRO_STICK_ROTATION_TAKEOVER = ON`"
+                                .to_string(),
                         );
                     }
                 }
                 PadId::RotationMode => {
-                    match rhs.split_whitespace().next().unwrap_or("").to_ascii_uppercase().as_str() {
+                    match rhs
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_uppercase()
+                        .as_str()
+                    {
                         "ABSOLUTE" => p.rotation_relative = false,
                         "RELATIVE" => p.rotation_relative = true,
                         _ => return wants("ABSOLUTE or RELATIVE"),
@@ -2819,7 +3060,8 @@ fn pad_setting(name: &str, rhs: &str, which: PadId, p: &mut super::pad::Settings
                         // Against the mode as parsed so far, like the note below.
                         if !p.rotation_relative {
                             info.notes.push(
-                                "only does anything with `GYRO_STICK_ROTATION_MODE = RELATIVE`".to_string(),
+                                "only does anything with `GYRO_STICK_ROTATION_MODE = RELATIVE`"
+                                    .to_string(),
                             );
                         }
                     }
@@ -2839,7 +3081,6 @@ fn pad_setting(name: &str, rhs: &str, which: PadId, p: &mut super::pad::Settings
         }
     }
 }
-
 
 // ── gravity and the touchpad ──────────────────────────────────────────────────
 
@@ -2885,8 +3126,16 @@ fn motion_setting(
     use super::motion::Space;
     use crate::eval::{TRACKBALL_FRICTION_MAX, TRACKBALL_FRICTION_MIN};
     let wants = |what: &str| LineInfo::of(LineStatus::Error(format!("`{name}` wants {what}")));
-    let value = rhs.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-    let num = || rhs.split_whitespace().next().and_then(|v| v.parse::<f32>().ok());
+    let value = rhs
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    let num = || {
+        rhs.split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<f32>().ok())
+    };
     let ok = LineInfo::of(LineStatus::Ok);
 
     match which {
@@ -2924,7 +3173,8 @@ fn motion_setting(
                 // Said against the space as parsed so far, like `ROLL_CONTRIBUTION`:
                 // a `GYRO_SPACE` line further down the file isn't known yet.
                 if m.space != Space::Local {
-                    info.notes.push("only does anything with `GYRO_SPACE = LOCAL`".to_string());
+                    info.notes
+                        .push("only does anything with `GYRO_SPACE = LOCAL`".to_string());
                 }
                 info
             }
@@ -2970,7 +3220,11 @@ fn motion_setting(
             }
         }
         MotionId::MotionRing | MotionId::TouchRing => {
-            let cfg = if which == MotionId::TouchRing { &mut a.touch } else { &mut a.motion };
+            let cfg = if which == MotionId::TouchRing {
+                &mut a.touch
+            } else {
+                &mut a.motion
+            };
             match value.as_str() {
                 "INNER" => {
                     cfg.ring = RingMode::Inner;
@@ -3006,7 +3260,11 @@ fn motion_setting(
             _ => wants("a fraction of the stick's reach, 0 to 1"),
         },
         MotionId::MotionAxis | MotionId::TouchAxis => {
-            let cfg = if which == MotionId::TouchAxis { &mut a.touch } else { &mut a.motion };
+            let cfg = if which == MotionId::TouchAxis {
+                &mut a.touch
+            } else {
+                &mut a.motion
+            };
             let mut it = rhs.split_whitespace();
             let Some(x) = it.next().and_then(axis_sign) else {
                 return wants("STANDARD or INVERTED for each axis");
@@ -3030,7 +3288,11 @@ fn motion_setting(
                 "PS_TOUCHPAD" => Mode::PsTouchpad,
                 "MIDI" => Mode::Midi,
                 "TRACKBALL" => Mode::Trackball,
-                _ => return wants("GRID_AND_STICK, MOUSE, PS_TOUCHPAD, MIDI or TRACKBALL [friction]"),
+                _ => {
+                    return wants(
+                        "GRID_AND_STICK, MOUSE, PS_TOUCHPAD, MIDI or TRACKBALL [friction]",
+                    )
+                }
             };
             // `TRACKBALL 4`: the friction the ball a flick lets go slows by, riding
             // with the mode word so a pad's ball and its friction are one line. Left
@@ -3054,10 +3316,15 @@ fn motion_setting(
                 }
                 friction = Some(f);
             }
-            let sides = match side { Some(s) => [s, s], None => [0, 1] };
+            let sides = match side {
+                Some(s) => [s, s],
+                None => [0, 1],
+            };
             for s in sides {
                 t.modes[s] = mode;
-                if let Some(f) = friction { t.friction[s] = f; }
+                if let Some(f) = friction {
+                    t.friction[s] = f;
+                }
             }
             let mut info = LineInfo::of(LineStatus::Ok);
             if mode == Mode::PsTouchpad {
@@ -3080,22 +3347,34 @@ fn motion_setting(
         MotionId::PadHaptics(kind, side) => {
             use super::touch::{HapticsKind, PadHaptics};
             let prm = super::touch::pad_haptics_params(kind);
-            let what = match kind { HapticsKind::Press => "PRESS", HapticsKind::Track => "TRACK" };
+            let what = match kind {
+                HapticsKind::Press => "PRESS",
+                HapticsKind::Track => "TRACK",
+            };
             let words: Vec<&str> = rhs.split_whitespace().collect();
             // One number is all a line has to start with; the rest take the setting's
             // template values, so a line reads as the Tune panel will fill it in.
             if words.is_empty() {
-                return wants(&format!("{} numbers after `TOUCHPAD_HAPTICS_{what}`", prm.len()));
+                return wants(&format!(
+                    "{} numbers after `TOUCHPAD_HAPTICS_{what}`",
+                    prm.len()
+                ));
             }
             let mut v = [0.0f32; 4];
             for (i, p) in prm.iter().enumerate() {
                 match words.get(i) {
-                    None => { v[i] = p.default; continue; }
+                    None => {
+                        v[i] = p.default;
+                        continue;
+                    }
                     Some(w) => {
                         let Some(n) = w.parse::<f32>().ok() else {
                             return wants(&format!(
                                 "a {} of {} to {} as number {} of `TOUCHPAD_HAPTICS_{what}`",
-                                p.name, p.lo, p.hi, i + 1
+                                p.name,
+                                p.lo,
+                                p.hi,
+                                i + 1
                             ));
                         };
                         if n < p.lo || n > p.hi {
@@ -3114,7 +3393,10 @@ fn motion_setting(
                 soft: v[2] / 100.0,
                 curve: v[3] / 100.0,
             };
-            let sides = match side { Some(s) => [s, s], None => [0, 1] };
+            let sides = match side {
+                Some(s) => [s, s],
+                None => [0, 1],
+            };
             for s in sides {
                 match kind {
                     HapticsKind::Press => t.press_haptics[s] = h,
@@ -3123,14 +3405,19 @@ fn motion_setting(
             }
             let mut info = LineInfo::of(LineStatus::Ok);
             if h.on() {
-                info.notes.push(match kind {
-                    HapticsKind::Press =>
-                        "a tick per step of the press, in both directions: pressing in \
-                         and easing off",
-                    HapticsKind::Track =>
-                        "a tick every so often as the finger travels, from where it \
-                         landed to a pad width away",
-                }.to_string());
+                info.notes.push(
+                    match kind {
+                        HapticsKind::Press => {
+                            "a tick per step of the press, in both directions: pressing in \
+                         and easing off"
+                        }
+                        HapticsKind::Track => {
+                            "a tick every so often as the finger travels, from where it \
+                         landed to a pad width away"
+                        }
+                    }
+                    .to_string(),
+                );
             }
             info
         }
@@ -3188,7 +3475,6 @@ fn motion_setting(
 const GRAVITY_NOTE: &str = "needs the pad's accelerometer: which way is down is worked out by \
                             watching where the pad is pulled, so it takes a moment to settle \
                             after the pad connects";
-
 
 // ── feedback: rumble, the light bar, the adaptive triggers ────────────────────
 
@@ -3258,10 +3544,17 @@ fn fb_setting(name: &str, rhs: &str, which: FbId, f: &mut super::feedback::Setti
                 );
             };
             let a = |name: &str| {
-                if name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
+                if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                    "an"
+                } else {
+                    "a"
+                }
             };
             let mut v = Vec::with_capacity(params.len());
-            for (prm, word) in params.iter().zip(words.map(Some).chain(std::iter::repeat(None))) {
+            for (prm, word) in params
+                .iter()
+                .zip(words.map(Some).chain(std::iter::repeat(None)))
+            {
                 let (lo, hi, name) = (prm.lo as u32, prm.hi as u32, prm.name);
                 match word.map(|w| w.parse::<u32>()) {
                     Some(Ok(n)) if (lo..=hi).contains(&n) => v.push(n as u8),
@@ -3280,7 +3573,8 @@ fn fb_setting(name: &str, rhs: &str, which: FbId, f: &mut super::feedback::Setti
                     return wants(&format!("{} {l} past the {e} after `{first}`", a(l)));
                 }
             }
-            let effect = super::feedback::effect_of(&first, &v).expect("an effect with params is one");
+            let effect =
+                super::feedback::effect_of(&first, &v).expect("an effect with params is one");
             f.trigger[right as usize] = effect;
             let mut info = LineInfo::of(LineStatus::Ok);
             if effect != Effect::Auto {
@@ -3343,7 +3637,6 @@ const TRIGGER_NOTE: &str = "only a DualSense has adaptive triggers; on any other
                             nothing, and the pad has to be wired to this module for it to reach \
                             one";
 
-
 // ── the custom-curve fork ─────────────────────────────────────────────────────
 
 /// Which of the `JSM_custom_curve` fork's settings a line sets.
@@ -3375,8 +3668,16 @@ fn cc_setting(
 ) -> LineInfo {
     use super::cc::Curve;
     let wants = |what: &str| LineInfo::of(LineStatus::Error(format!("`{name}` wants {what}")));
-    let value = rhs.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-    let num = || rhs.split_whitespace().next().and_then(|v| v.parse::<f32>().ok());
+    let value = rhs
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    let num = || {
+        rhs.split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<f32>().ok())
+    };
     let ok = LineInfo::of(LineStatus::Ok);
     // Almost all of these are "a number, at least this big".
     let at_least = |lo: f32, what: &str| match num() {
@@ -3409,35 +3710,64 @@ fn cc_setting(
             info
         }
         CcId::NaturalVhalf => match at_least(0.0, "a speed in degrees per second") {
-            Ok(v) => { c.natural_vhalf = v; ok }
+            Ok(v) => {
+                c.natural_vhalf = v;
+                ok
+            }
             Err(e) => e,
         },
         CcId::PowerVref => match at_least(0.0, "a reference speed in degrees per second") {
-            Ok(v) => { c.power_vref = v; ok }
+            Ok(v) => {
+                c.power_vref = v;
+                ok
+            }
             Err(e) => e,
         },
         CcId::PowerExponent => match at_least(0.0, "an exponent of zero or more") {
-            Ok(v) => { c.power_exponent = v; ok }
+            Ok(v) => {
+                c.power_exponent = v;
+                ok
+            }
             Err(e) => e,
         },
         CcId::SigmoidMid => match at_least(0.0, "a speed in degrees per second") {
-            Ok(v) => { c.sigmoid_mid = v; ok }
+            Ok(v) => {
+                c.sigmoid_mid = v;
+                ok
+            }
             Err(e) => e,
         },
-        CcId::SigmoidWidth => match at_least(0.0, "a width in degrees per second (larger is gentler)") {
-            Ok(v) => { c.sigmoid_width = v; ok }
-            Err(e) => e,
-        },
-        CcId::JumpTau => match at_least(0.0, "a time constant of zero or more (zero is an instant step)") {
-            Ok(v) => { c.jump_tau = v; ok }
+        CcId::SigmoidWidth => {
+            match at_least(0.0, "a width in degrees per second (larger is gentler)") {
+                Ok(v) => {
+                    c.sigmoid_width = v;
+                    ok
+                }
+                Err(e) => e,
+            }
+        }
+        CcId::JumpTau => match at_least(
+            0.0,
+            "a time constant of zero or more (zero is an instant step)",
+        ) {
+            Ok(v) => {
+                c.jump_tau = v;
+                ok
+            }
             Err(e) => e,
         },
         CcId::OneEuroMinCutoff => match at_least(0.0, "a cutoff frequency in Hz") {
-            Ok(v) => { c.one_euro_min_cutoff = v; ok }
+            Ok(v) => {
+                c.one_euro_min_cutoff = v;
+                ok
+            }
             Err(e) => e,
         },
         CcId::OneEuroSpeedCoeff => match at_least(0.0, "a coefficient of zero or more") {
-            Ok(v) => { c.one_euro_speed_coeff = v; ok }
+            Ok(v) => {
+                c.one_euro_speed_coeff = v;
+                ok
+            }
             Err(e) => e,
         },
         CcId::BrakeStrength => match num() {
@@ -3450,7 +3780,10 @@ fn cc_setting(
             _ => wants("a strength from 0 to 1"),
         },
         CcId::BrakeThreshold => match at_least(0.0, "a deceleration in degrees per second") {
-            Ok(v) => { c.brake_threshold = v; ok }
+            Ok(v) => {
+                c.brake_threshold = v;
+                ok
+            }
             Err(e) => e,
         },
         CcId::AngleSnap => match num() {
@@ -3463,7 +3796,10 @@ fn cc_setting(
             _ => wants("an angle in degrees, 0 to 45"),
         },
         CcId::AngleSnapEase => match on_off(&value) {
-            Some(on) => { c.angle_snap_ease = on; ok }
+            Some(on) => {
+                c.angle_snap_ease = on;
+                ok
+            }
             None => wants("ON or OFF"),
         },
         CcId::DecaySmoothing => match on_off(&value) {
@@ -3517,7 +3853,8 @@ const FLEXINPUT_NOTE: &str = "FlexInput's own setting, not JoyShockMapper's — 
 
 /// Said on a line that comes from the custom-curve fork rather than from JSM itself,
 /// so nobody is surprised that a stock JSM build doesn't know it.
-const FORK_NOTE: &str = "from the JSM_custom_curve fork, not stock JoyShockMapper — a config using \
+const FORK_NOTE: &str =
+    "from the JSM_custom_curve fork, not stock JoyShockMapper — a config using \
                          it won't load in an unmodified JSM";
 
 // ── the settings table ───────────────────────────────────────────────────────
@@ -3569,8 +3906,8 @@ pub(crate) enum Support {
 /// Every setting JSM knows, and what this module does with it today. Keep the
 /// names in step with `SettingID` in JSM's `include/JoyShockMapper.h`.
 pub(crate) fn setting_support(name: &str) -> Option<Support> {
-    use Support::*;
     use super::touch::HapticsKind;
+    use Support::*;
     Some(match name.to_ascii_uppercase().as_str() {
         // Live now.
         "HOLD_PRESS_TIME" => Timing(TimingId::Hold),
@@ -3758,7 +4095,9 @@ pub(crate) fn setting_support(name: &str) -> Option<Support> {
         // DualSense's raw 0-255 travel, and uses them to place an effect zone. Our
         // pins are zones along the trigger already, so the physical travel never
         // needs declaring — and calibration is the device card's job here.
-        "LEFT_TRIGGER_OFFSET" | "LEFT_TRIGGER_RANGE" | "RIGHT_TRIGGER_OFFSET"
+        "LEFT_TRIGGER_OFFSET"
+        | "LEFT_TRIGGER_RANGE"
+        | "RIGHT_TRIGGER_OFFSET"
         | "RIGHT_TRIGGER_RANGE" => Ignored(
             "trigger travel is measured by the device card; effect zones here are fractions of \
              it, so there is nothing to declare",

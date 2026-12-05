@@ -13,9 +13,9 @@
 //! parser's own source rather than a second hand-written list.
 
 use super::cursor::{self, Cursor, TokenKind};
-use super::names::{out_from_name, Out};
 use super::help::help_for;
 use super::names::Btn;
+use super::names::{out_from_name, Out};
 use super::parse::{button_reaches, command_does_nothing, setting_support, Support};
 
 /// Where a name may legally appear in a config.
@@ -58,72 +58,195 @@ pub struct Item {
 
 /// Every setting name, in the order the parser lists them.
 pub(crate) const SETTINGS: &[&str] = &[
-    "HOLD_PRESS_TIME", "TURBO_PERIOD", "SIM_PRESS_WINDOW",
-    "DBL_PRESS_WINDOW", "TRIGGER_THRESHOLD", "TRIGGER_SKIP_DELAY",
-    "ZL_MODE", "ZR_MODE", "LEFT_STICK_MODE",
-    "RIGHT_STICK_MODE", "LEFT_RING_MODE", "RIGHT_RING_MODE",
-    "STICK_DEADZONE_INNER", "STICK_DEADZONE_OUTER", "LEFT_STICK_DEADZONE_INNER",
-    "LEFT_STICK_DEADZONE_OUTER", "RIGHT_STICK_DEADZONE_INNER", "RIGHT_STICK_DEADZONE_OUTER",
-    "LEFT_STICK_AXIS", "RIGHT_STICK_AXIS", "SCROLL_SENS",
-    "CONTROLLER_ORIENTATION", "STICK_AXIS_X", "STICK_AXIS_Y",
-    "GYRO_SENS", "MIN_GYRO_SENS", "MAX_GYRO_SENS",
-    "MIN_GYRO_THRESHOLD", "MAX_GYRO_THRESHOLD", "GYRO_SPACE",
-    "GYRO_AXIS_X", "GYRO_AXIS_Y", "MOUSE_X_FROM_GYRO_AXIS",
-    "MOUSE_Y_FROM_GYRO_AXIS", "GYRO_CUTOFF_SPEED", "GYRO_CUTOFF_RECOVERY",
-    "GYRO_SMOOTH_THRESHOLD", "GYRO_SMOOTH_TIME", "TRACKBALL_DECAY",
-    "GYRO_OFF", "GYRO_ON", "REAL_WORLD_CALIBRATION",
-    "IN_GAME_SENS", "STICK_SENS", "STICK_POWER",
-    "STICK_ACCELERATION_RATE", "STICK_ACCELERATION_CAP", "FLICK_TIME",
-    "FLICK_TIME_EXPONENT", "FLICK_SNAP_MODE", "FLICK_SNAP_STRENGTH",
-    "FLICK_DEADZONE_ANGLE", "ROTATE_SMOOTH_OVERRIDE", "MOUSE_RING_RADIUS",
-    "SCREEN_RESOLUTION_X", "SCREEN_RESOLUTION_Y", "STICKLIKE_FACTOR",
-    "MOUSELIKE_FACTOR", "RETURN_DEADZONE_IS_ACTIVE", "RETURN_DEADZONE_ANGLE",
-    "RETURN_DEADZONE_ANGLE_CUTOFF", "EDGE_PUSH_IS_ACTIVE", "FLICK_STICK_OUTPUT",
-    "GYRO_OUTPUT", "VIRTUAL_STICK_CALIBRATION", "LEFT_STICK_UNDEADZONE_INNER",
-    "LEFT_STICK_UNDEADZONE_OUTER", "RIGHT_STICK_UNDEADZONE_INNER", "RIGHT_STICK_UNDEADZONE_OUTER",
-    "LEFT_STICK_UNPOWER", "RIGHT_STICK_UNPOWER", "LEFT_STICK_VIRTUAL_SCALE",
-    "RIGHT_STICK_VIRTUAL_SCALE", "WIND_STICK_RANGE", "WIND_STICK_POWER",
-    "UNWIND_RATE", "ANGLE_TO_AXIS_DEADZONE_INNER", "ANGLE_TO_AXIS_DEADZONE_OUTER",
-    "TOUCHPAD_MODE", "LEFT_TOUCHPAD_MODE", "RIGHT_TOUCHPAD_MODE",
-    "TOUCHPAD_HAPTICS_PRESS", "LEFT_TOUCHPAD_HAPTICS_PRESS", "RIGHT_TOUCHPAD_HAPTICS_PRESS",
-    "TOUCHPAD_HAPTICS_TRACK", "LEFT_TOUCHPAD_HAPTICS_TRACK", "RIGHT_TOUCHPAD_HAPTICS_TRACK",
-    "GRID_SIZE", "TOUCHPAD_SENS",
-    "TOUCHPAD_DUAL_STAGE_MODE", "TOUCH_STICK_MODE", "TOUCH_STICK_RADIUS",
-    "TOUCH_DEADZONE_INNER", "TOUCH_RING_MODE", "TOUCH_STICK_AXIS",
-    "MOTION_STICK_MODE", "MOTION_RING_MODE", "MOTION_DEADZONE_INNER",
-    "MOTION_DEADZONE_OUTER", "MOTION_STICK_AXIS", "LEAN_THRESHOLD",
-    "LOCAL_AXIS_OFFSET", "GYRO_STICK_ROTATION_DEADZONE", "GYRO_STICK_ROTATION_SMOOTH_TIME",
-    "GYRO_STICK_ROTATION_MODE", "GYRO_STICK_ROTATION_RETURN_TIME",
-    "GYRO_STICK_ROTATION_TAKEOVER", "GYRO_STICK_ROTATION_TAKEOVER_SPEED", "GYRO_STICK_ROTATION_OUTER",
-    "ACCEL_CURVE", "ACCEL_NATURAL_VHALF", "ACCEL_POWER_VREF",
-    "ACCEL_POWER_EXPONENT", "ACCEL_SIGMOID_MID", "ACCEL_SIGMOID_WIDTH",
-    "ACCEL_JUMP_TAU", "GYRO_SMOOTHING_DECAY", "ONE_EURO_MIN_CUTOFF",
-    "ONE_EURO_SPEED_COEFF", "GYRO_ANGLE_SNAP", "GYRO_ANGLE_SNAP_EASE",
-    "DECEL_BRAKE_STRENGTH", "DECEL_BRAKE_THRESHOLD", "ROLL_CONTRIBUTION",
-    "IGNORE_GYRO_DEVICES", "TELEMETRY_ENABLED", "TELEMETRY_PORT",
-    "MIDI_CHANNEL", "MIDI_IN_CHANNEL", "MIDI_VELOCITY",
-    "MIDI_IN_THRESHOLD", "GYRO_MIDI_SCALE", "ACCEL_MIDI_SCALE",
-    "LEFT_MIDI_X", "LEFT_MIDI_Y", "RIGHT_MIDI_X", "RIGHT_MIDI_Y",
-    "MOTION_MIDI_X", "MOTION_MIDI_Y", "TOUCH_MIDI_X", "TOUCH_MIDI_Y",
-    "GYRO_MIDI_X", "GYRO_MIDI_Y", "GYRO_MIDI_Z",
-    "ACCEL_MIDI_X", "ACCEL_MIDI_Y", "ACCEL_MIDI_Z",
-    "RUMBLE", "LIGHT_BAR", "ADAPTIVE_TRIGGER",
-    "LEFT_TRIGGER_EFFECT", "RIGHT_TRIGGER_EFFECT", "LEFT_TRIGGER_OFFSET",
-    "LEFT_TRIGGER_RANGE", "RIGHT_TRIGGER_OFFSET", "RIGHT_TRIGGER_RANGE",
-    "AUTOLOAD", "AUTOCONNECT", "AUTO_CALIBRATE_GYRO",
-    "JSM_DIRECTORY", "TICK_TIME", "HIDE_MINIMIZED",
-    "VIRTUAL_CONTROLLER", "COUNTER_OS_MOUSE_SPEED", "IGNORE_OS_MOUSE_SPEED",
-    "JOYCON_GYRO_MASK", "JOYCON_MOTION_MASK",
+    "HOLD_PRESS_TIME",
+    "TURBO_PERIOD",
+    "SIM_PRESS_WINDOW",
+    "DBL_PRESS_WINDOW",
+    "TRIGGER_THRESHOLD",
+    "TRIGGER_SKIP_DELAY",
+    "ZL_MODE",
+    "ZR_MODE",
+    "LEFT_STICK_MODE",
+    "RIGHT_STICK_MODE",
+    "LEFT_RING_MODE",
+    "RIGHT_RING_MODE",
+    "STICK_DEADZONE_INNER",
+    "STICK_DEADZONE_OUTER",
+    "LEFT_STICK_DEADZONE_INNER",
+    "LEFT_STICK_DEADZONE_OUTER",
+    "RIGHT_STICK_DEADZONE_INNER",
+    "RIGHT_STICK_DEADZONE_OUTER",
+    "LEFT_STICK_AXIS",
+    "RIGHT_STICK_AXIS",
+    "SCROLL_SENS",
+    "CONTROLLER_ORIENTATION",
+    "STICK_AXIS_X",
+    "STICK_AXIS_Y",
+    "GYRO_SENS",
+    "MIN_GYRO_SENS",
+    "MAX_GYRO_SENS",
+    "MIN_GYRO_THRESHOLD",
+    "MAX_GYRO_THRESHOLD",
+    "GYRO_SPACE",
+    "GYRO_AXIS_X",
+    "GYRO_AXIS_Y",
+    "MOUSE_X_FROM_GYRO_AXIS",
+    "MOUSE_Y_FROM_GYRO_AXIS",
+    "GYRO_CUTOFF_SPEED",
+    "GYRO_CUTOFF_RECOVERY",
+    "GYRO_SMOOTH_THRESHOLD",
+    "GYRO_SMOOTH_TIME",
+    "TRACKBALL_DECAY",
+    "GYRO_OFF",
+    "GYRO_ON",
+    "REAL_WORLD_CALIBRATION",
+    "IN_GAME_SENS",
+    "STICK_SENS",
+    "STICK_POWER",
+    "STICK_ACCELERATION_RATE",
+    "STICK_ACCELERATION_CAP",
+    "FLICK_TIME",
+    "FLICK_TIME_EXPONENT",
+    "FLICK_SNAP_MODE",
+    "FLICK_SNAP_STRENGTH",
+    "FLICK_DEADZONE_ANGLE",
+    "ROTATE_SMOOTH_OVERRIDE",
+    "MOUSE_RING_RADIUS",
+    "SCREEN_RESOLUTION_X",
+    "SCREEN_RESOLUTION_Y",
+    "STICKLIKE_FACTOR",
+    "MOUSELIKE_FACTOR",
+    "RETURN_DEADZONE_IS_ACTIVE",
+    "RETURN_DEADZONE_ANGLE",
+    "RETURN_DEADZONE_ANGLE_CUTOFF",
+    "EDGE_PUSH_IS_ACTIVE",
+    "FLICK_STICK_OUTPUT",
+    "GYRO_OUTPUT",
+    "VIRTUAL_STICK_CALIBRATION",
+    "LEFT_STICK_UNDEADZONE_INNER",
+    "LEFT_STICK_UNDEADZONE_OUTER",
+    "RIGHT_STICK_UNDEADZONE_INNER",
+    "RIGHT_STICK_UNDEADZONE_OUTER",
+    "LEFT_STICK_UNPOWER",
+    "RIGHT_STICK_UNPOWER",
+    "LEFT_STICK_VIRTUAL_SCALE",
+    "RIGHT_STICK_VIRTUAL_SCALE",
+    "WIND_STICK_RANGE",
+    "WIND_STICK_POWER",
+    "UNWIND_RATE",
+    "ANGLE_TO_AXIS_DEADZONE_INNER",
+    "ANGLE_TO_AXIS_DEADZONE_OUTER",
+    "TOUCHPAD_MODE",
+    "LEFT_TOUCHPAD_MODE",
+    "RIGHT_TOUCHPAD_MODE",
+    "TOUCHPAD_HAPTICS_PRESS",
+    "LEFT_TOUCHPAD_HAPTICS_PRESS",
+    "RIGHT_TOUCHPAD_HAPTICS_PRESS",
+    "TOUCHPAD_HAPTICS_TRACK",
+    "LEFT_TOUCHPAD_HAPTICS_TRACK",
+    "RIGHT_TOUCHPAD_HAPTICS_TRACK",
+    "GRID_SIZE",
+    "TOUCHPAD_SENS",
+    "TOUCHPAD_DUAL_STAGE_MODE",
+    "TOUCH_STICK_MODE",
+    "TOUCH_STICK_RADIUS",
+    "TOUCH_DEADZONE_INNER",
+    "TOUCH_RING_MODE",
+    "TOUCH_STICK_AXIS",
+    "MOTION_STICK_MODE",
+    "MOTION_RING_MODE",
+    "MOTION_DEADZONE_INNER",
+    "MOTION_DEADZONE_OUTER",
+    "MOTION_STICK_AXIS",
+    "LEAN_THRESHOLD",
+    "LOCAL_AXIS_OFFSET",
+    "GYRO_STICK_ROTATION_DEADZONE",
+    "GYRO_STICK_ROTATION_SMOOTH_TIME",
+    "GYRO_STICK_ROTATION_MODE",
+    "GYRO_STICK_ROTATION_RETURN_TIME",
+    "GYRO_STICK_ROTATION_TAKEOVER",
+    "GYRO_STICK_ROTATION_TAKEOVER_SPEED",
+    "GYRO_STICK_ROTATION_OUTER",
+    "ACCEL_CURVE",
+    "ACCEL_NATURAL_VHALF",
+    "ACCEL_POWER_VREF",
+    "ACCEL_POWER_EXPONENT",
+    "ACCEL_SIGMOID_MID",
+    "ACCEL_SIGMOID_WIDTH",
+    "ACCEL_JUMP_TAU",
+    "GYRO_SMOOTHING_DECAY",
+    "ONE_EURO_MIN_CUTOFF",
+    "ONE_EURO_SPEED_COEFF",
+    "GYRO_ANGLE_SNAP",
+    "GYRO_ANGLE_SNAP_EASE",
+    "DECEL_BRAKE_STRENGTH",
+    "DECEL_BRAKE_THRESHOLD",
+    "ROLL_CONTRIBUTION",
+    "IGNORE_GYRO_DEVICES",
+    "TELEMETRY_ENABLED",
+    "TELEMETRY_PORT",
+    "MIDI_CHANNEL",
+    "MIDI_IN_CHANNEL",
+    "MIDI_VELOCITY",
+    "MIDI_IN_THRESHOLD",
+    "GYRO_MIDI_SCALE",
+    "ACCEL_MIDI_SCALE",
+    "LEFT_MIDI_X",
+    "LEFT_MIDI_Y",
+    "RIGHT_MIDI_X",
+    "RIGHT_MIDI_Y",
+    "MOTION_MIDI_X",
+    "MOTION_MIDI_Y",
+    "TOUCH_MIDI_X",
+    "TOUCH_MIDI_Y",
+    "GYRO_MIDI_X",
+    "GYRO_MIDI_Y",
+    "GYRO_MIDI_Z",
+    "ACCEL_MIDI_X",
+    "ACCEL_MIDI_Y",
+    "ACCEL_MIDI_Z",
+    "RUMBLE",
+    "LIGHT_BAR",
+    "ADAPTIVE_TRIGGER",
+    "LEFT_TRIGGER_EFFECT",
+    "RIGHT_TRIGGER_EFFECT",
+    "LEFT_TRIGGER_OFFSET",
+    "LEFT_TRIGGER_RANGE",
+    "RIGHT_TRIGGER_OFFSET",
+    "RIGHT_TRIGGER_RANGE",
+    "AUTOLOAD",
+    "AUTOCONNECT",
+    "AUTO_CALIBRATE_GYRO",
+    "JSM_DIRECTORY",
+    "TICK_TIME",
+    "HIDE_MINIMIZED",
+    "VIRTUAL_CONTROLLER",
+    "COUNTER_OS_MOUSE_SPEED",
+    "IGNORE_OS_MOUSE_SPEED",
+    "JOYCON_GYRO_MASK",
+    "JOYCON_MOTION_MASK",
 ];
 
 /// Every command that stands on its own line.
 pub(crate) const COMMANDS: &[&str] = &[
-    "RESET_MAPPINGS", "ONE_EURO_FILTER", "SET_MOTION_STICK_NEUTRAL",
-    "CALIBRATE_TRIGGERS", "RESTART_GYRO_CALIBRATION", "FINISH_GYRO_CALIBRATION",
-    "CALCULATE_REAL_WORLD_CALIBRATION", "RECONNECT_CONTROLLERS", "WHITELIST_ADD",
-    "WHITELIST_REMOVE", "WHITELIST_SHOW", "CLEAR",
-    "MERGE", "SPLIT", "SLEEP",
-    "HELP", "README", "QUIT",
+    "RESET_MAPPINGS",
+    "ONE_EURO_FILTER",
+    "SET_MOTION_STICK_NEUTRAL",
+    "CALIBRATE_TRIGGERS",
+    "RESTART_GYRO_CALIBRATION",
+    "FINISH_GYRO_CALIBRATION",
+    "CALCULATE_REAL_WORLD_CALIBRATION",
+    "RECONNECT_CONTROLLERS",
+    "WHITELIST_ADD",
+    "WHITELIST_REMOVE",
+    "WHITELIST_SHOW",
+    "CLEAR",
+    "MERGE",
+    "SPLIT",
+    "SLEEP",
+    "HELP",
+    "README",
+    "QUIT",
 ];
 
 /// Every binding name JSM takes on the right of an `=`, apart from the families
@@ -133,40 +256,121 @@ pub(crate) const COMMANDS: &[&str] = &[
 /// requires every name the binding parser matches to be offered here.
 pub(crate) const BINDINGS: &[&str] = &[
     // Named keys.
-    "ENTER", "ESC", "SPACE", "BACKSPACE", "TAB", "CAPS_LOCK",
-    "PAGEUP", "PAGEDOWN", "HOME", "END", "INSERT", "DELETE", "SCREENSHOT",
-    "UP", "DOWN", "LEFT", "RIGHT",
-    "SHIFT", "CONTROL", "ALT", "LSHIFT", "RSHIFT", "LCONTROL", "RCONTROL",
-    "LALT", "RALT", "LWINDOWS", "RWINDOWS",
-    "SCROLL_LOCK", "NUM_LOCK", "PAUSE", "CONTEXT",
-    "ADD", "SUBTRACT", "DIVIDE", "MULTIPLY", "DECIMAL",
-    "VOLUME_UP", "VOLUME_DOWN", "MUTE",
-    "NEXT_TRACK", "PREV_TRACK", "STOP_TRACK", "PLAY_PAUSE",
+    "ENTER",
+    "ESC",
+    "SPACE",
+    "BACKSPACE",
+    "TAB",
+    "CAPS_LOCK",
+    "PAGEUP",
+    "PAGEDOWN",
+    "HOME",
+    "END",
+    "INSERT",
+    "DELETE",
+    "SCREENSHOT",
+    "UP",
+    "DOWN",
+    "LEFT",
+    "RIGHT",
+    "SHIFT",
+    "CONTROL",
+    "ALT",
+    "LSHIFT",
+    "RSHIFT",
+    "LCONTROL",
+    "RCONTROL",
+    "LALT",
+    "RALT",
+    "LWINDOWS",
+    "RWINDOWS",
+    "SCROLL_LOCK",
+    "NUM_LOCK",
+    "PAUSE",
+    "CONTEXT",
+    "ADD",
+    "SUBTRACT",
+    "DIVIDE",
+    "MULTIPLY",
+    "DECIMAL",
+    "VOLUME_UP",
+    "VOLUME_DOWN",
+    "MUTE",
+    "NEXT_TRACK",
+    "PREV_TRACK",
+    "STOP_TRACK",
+    "PLAY_PAUSE",
     // Mouse.
-    "LMOUSE", "RMOUSE", "MMOUSE", "BMOUSE", "FMOUSE", "SCROLLUP", "SCROLLDOWN",
+    "LMOUSE",
+    "RMOUSE",
+    "MMOUSE",
+    "BMOUSE",
+    "FMOUSE",
+    "SCROLLUP",
+    "SCROLLDOWN",
     // Gyro control and calibration, which overlap whatever else the button does.
-    "GYRO_ON", "GYRO_OFF", "GYRO_INVERT", "GYRO_INV_X", "GYRO_INV_Y",
-    "GYRO_TRACKBALL", "GYRO_TRACK_X", "GYRO_TRACK_Y", "CALIBRATE",
+    "GYRO_ON",
+    "GYRO_OFF",
+    "GYRO_INVERT",
+    "GYRO_INV_X",
+    "GYRO_INV_Y",
+    "GYRO_TRACKBALL",
+    "GYRO_TRACK_X",
+    "GYRO_TRACK_Y",
+    "CALIBRATE",
     // Rumble.
-    "SMALL_RUMBLE", "BIG_RUMBLE",
+    "SMALL_RUMBLE",
+    "BIG_RUMBLE",
     // A turn by a set angle: FlexInput's own, and any angle will do — these are
     // where to start from.
-    "FLICK_L45", "FLICK_R45", "FLICK_L90", "FLICK_R90", "FLICK_R180", "FLICK_R360",
+    "FLICK_L45",
+    "FLICK_R45",
+    "FLICK_L90",
+    "FLICK_R90",
+    "FLICK_R180",
+    "FLICK_R360",
     // Binding a button to nothing at all, which is how you take one away.
     "NONE",
     // The virtual pad, under both of JSM's spellings.
-    "X_A", "X_B", "X_X", "X_Y", "X_LB", "X_RB", "X_LS", "X_RS",
-    "X_BACK", "X_START", "X_GUIDE",
-    "X_UP", "X_DOWN", "X_LEFT", "X_RIGHT", "X_LT", "X_RT",
-    "PS_CROSS", "PS_CIRCLE", "PS_SQUARE", "PS_TRIANGLE", "PS_L1", "PS_R1",
-    "PS_L3", "PS_R3", "PS_SHARE", "PS_OPTIONS", "PS_HOME", "PS_PAD_CLICK",
-    "PS_UP", "PS_DOWN", "PS_LEFT", "PS_RIGHT", "PS_L2", "PS_R2",
+    "X_A",
+    "X_B",
+    "X_X",
+    "X_Y",
+    "X_LB",
+    "X_RB",
+    "X_LS",
+    "X_RS",
+    "X_BACK",
+    "X_START",
+    "X_GUIDE",
+    "X_UP",
+    "X_DOWN",
+    "X_LEFT",
+    "X_RIGHT",
+    "X_LT",
+    "X_RT",
+    "PS_CROSS",
+    "PS_CIRCLE",
+    "PS_SQUARE",
+    "PS_TRIANGLE",
+    "PS_L1",
+    "PS_R1",
+    "PS_L3",
+    "PS_R3",
+    "PS_SHARE",
+    "PS_OPTIONS",
+    "PS_HOME",
+    "PS_PAD_CLICK",
+    "PS_UP",
+    "PS_DOWN",
+    "PS_LEFT",
+    "PS_RIGHT",
+    "PS_L2",
+    "PS_R2",
 ];
 
 /// The punctuation keys, whose JSM names are the characters themselves.
-pub(crate) const PUNCTUATION: &[&str] = &[
-    ";", "'", ",", ".", "/", "\\", "[", "]", "+", "-", "`",
-];
+pub(crate) const PUNCTUATION: &[&str] = &[";", "'", ",", ".", "/", "\\", "[", "]", "+", "-", "`"];
 
 /// How a FlexInput target's name is written in a config.
 ///
@@ -177,7 +381,9 @@ pub(crate) const PUNCTUATION: &[&str] = &[
 /// what the parser reads.
 pub fn fi_tag(name: &str) -> String {
     let bare = !name.is_empty()
-        && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
         && !name.ends_with('_');
     if bare {
         format!("@{name}")
@@ -255,7 +461,9 @@ pub fn input_names_by_pin() -> std::collections::HashMap<String, String> {
 pub fn names_by_pin() -> std::collections::HashMap<String, String> {
     let mut out: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for item in bindings() {
-        let Some(o) = out_from_name(&item.name) else { continue };
+        let Some(o) = out_from_name(&item.name) else {
+            continue;
+        };
         let pin = match o.out {
             Out::Pin(p) | Out::Pulse(p) => p,
             // A gyro action, a rumble or NONE writes no pin, so no key on a
@@ -322,7 +530,13 @@ pub fn bindings() -> Vec<Item> {
             None => State::Ignored("this module doesn't know this name"),
         };
         let group = binding_group(&name);
-        out.push(Item { help: help_for(&name), name, kind: Kind::Binding, group, state });
+        out.push(Item {
+            help: help_for(&name),
+            name,
+            kind: Kind::Binding,
+            group,
+            state,
+        });
     };
     for c in ('A'..='Z').chain('0'..='9') {
         push(c.to_string());
@@ -373,7 +587,9 @@ fn state_of(s: &Support) -> State {
 pub fn catalogue(pad_pins: &std::collections::HashSet<String>) -> Vec<Item> {
     let mut out = Vec::with_capacity(SETTINGS.len() + COMMANDS.len() + 64);
     for name in SETTINGS {
-        let Some(sup) = setting_support(name) else { continue };
+        let Some(sup) = setting_support(name) else {
+            continue;
+        };
         out.push(Item {
             name: (*name).to_string(),
             kind: Kind::Setting,
@@ -398,12 +614,19 @@ pub fn catalogue(pad_pins: &std::collections::HashSet<String>) -> Vec<Item> {
         let name = b.name();
         let state = match b.source() {
             super::names::BtnSource::Absent(why) => State::Ignored(why),
-            _ if !button_reaches(*b, pad_pins) =>
-                State::Ignored("this controller doesn't report it"),
+            _ if !button_reaches(*b, pad_pins) => {
+                State::Ignored("this controller doesn't report it")
+            }
             _ => State::Live,
         };
         let help = help_for(&name);
-        out.push(Item { name, kind: Kind::Trigger, group: "Buttons", state, help });
+        out.push(Item {
+            name,
+            kind: Kind::Trigger,
+            group: "Buttons",
+            state,
+            help,
+        });
     }
     // Grouped, so a reader sees each heading once. `sort_by_key` is stable, so
     // within a group the parser's own order survives — which is roughly the
@@ -441,18 +664,27 @@ pub fn kinds_at(text: &str, cur: Cursor) -> &'static [Kind] {
 /// Is the name on this line a BUTTON rather than a setting?
 ///
 /// A modeshift puts a chord in front of it (`ZL,S = SPACE` binds S while ZL is
-/// held), so it is the last piece of the name that says what is being bound.
+/// held), and a combo joins buttons with `*` and `+`, so it is the last piece
+/// of the name that says what is being bound.
 fn line_binds_a_button(text: &str, line: usize) -> bool {
     let (ls, le) = cursor::line_span(text, line);
     let l = &text[ls..le];
-    let Some(tok) = cursor::tokenize(l).into_iter().find(|t| t.kind == TokenKind::Name) else {
+    let Some(tok) = cursor::tokenize(l)
+        .into_iter()
+        .find(|t| t.kind == TokenKind::Name)
+    else {
         return false;
     };
     let name = tok.text(l);
-    let last = name.rsplit([',', '+']).next().unwrap_or(name);
+    let last = name.rsplit([',', '+', '*']).next().unwrap_or(name);
     // A chord line's wait and rank (`ZR,E~40:0`, FlexInput's own) aren't part
     // of the name.
-    let last = last.split(['~', ':']).next().unwrap_or(last).trim().to_ascii_uppercase();
+    let last = last
+        .split(['~', ':'])
+        .next()
+        .unwrap_or(last)
+        .trim()
+        .to_ascii_uppercase();
     // `from_name` rather than a walk of `Btn::ALL`: a MIDI name is a button too,
     // and far too many to list. `@Name` is a Macro Output port read as one.
     last.starts_with('@') || Btn::from_name(&last).is_some()
@@ -470,8 +702,9 @@ fn line_binds_a_button(text: &str, line: usize) -> bool {
 /// choosing a setting is somewhere to put its number. The cursor ends up on
 /// that slot, so choosing a setting and setting it is two gestures, not five.
 pub fn insert_pick(text: &str, cur: Cursor, name: &str, kind: Kind) -> (String, Cursor) {
-    let has_equals =
-        cursor::tokens_at(text, cur.line).iter().any(|t| t.kind == TokenKind::Equals);
+    let has_equals = cursor::tokens_at(text, cur.line)
+        .iter()
+        .any(|t| t.kind == TokenKind::Equals);
     // A command is a line on its own; giving it an `=` would make it an error.
     let wants_value = matches!(kind, Kind::Setting | Kind::Trigger);
     if !wants_value || has_equals {
@@ -479,7 +712,10 @@ pub fn insert_pick(text: &str, cur: Cursor, name: &str, kind: Kind) -> (String, 
     }
     (
         cursor::replace(text, cur, &format!("{name} = {}", cursor::SLOT)),
-        Cursor { line: cur.line, token: cur.token + 2 },
+        Cursor {
+            line: cur.line,
+            token: cur.token + 2,
+        },
     )
 }
 
@@ -492,40 +728,111 @@ pub fn insert_pick(text: &str, cur: Cursor, name: &str, kind: Kind) -> (String, 
 /// parser learns has to be added here too.
 pub(crate) const VALUE_WORDS: &[&str] = &[
     // Switches and axes.
-    "ON", "OFF", "STANDARD", "INVERTED", "INNER", "OUTER",
+    "ON",
+    "OFF",
+    "STANDARD",
+    "INVERTED",
+    "INNER",
+    "OUTER",
     // Stick modes.
-    "NO_MOUSE", "AIM", "FLICK", "FLICK_ONLY", "ROTATE_ONLY", "MOUSE_RING", "MOUSE_AREA",
-    "HYBRID_AIM", "SCROLL_WHEEL", "INNER_RING", "OUTER_RING",
-    "LEFT_ANGLE_TO_X", "LEFT_ANGLE_TO_Y", "RIGHT_ANGLE_TO_X", "RIGHT_ANGLE_TO_Y",
-    "LEFT_WIND_X", "RIGHT_WIND_X", "LEFT_STEER_X", "RIGHT_STEER_X",
+    "NO_MOUSE",
+    "AIM",
+    "FLICK",
+    "FLICK_ONLY",
+    "ROTATE_ONLY",
+    "MOUSE_RING",
+    "MOUSE_AREA",
+    "HYBRID_AIM",
+    "SCROLL_WHEEL",
+    "INNER_RING",
+    "OUTER_RING",
+    "LEFT_ANGLE_TO_X",
+    "LEFT_ANGLE_TO_Y",
+    "RIGHT_ANGLE_TO_X",
+    "RIGHT_ANGLE_TO_Y",
+    "LEFT_WIND_X",
+    "RIGHT_WIND_X",
+    "LEFT_STEER_X",
+    "RIGHT_STEER_X",
     // Where the gyro or the flick stick goes — after the stick modes, since
     // LEFT_STICK and RIGHT_STICK are stick modes too, and not the first ones
     // worth offering there. A destination's own list is ordered by the parser.
-    "MOUSE", "LEFT_STICK", "RIGHT_STICK", "PS_MOTION", "NONE",
+    "MOUSE",
+    "LEFT_STICK",
+    "RIGHT_STICK",
+    "PS_MOTION",
+    "NONE",
     // Trigger modes.
-    "NO_FULL", "NO_SKIP", "NO_SKIP_EXCLUSIVE", "MUST_SKIP", "MAY_SKIP", "MUST_SKIP_R",
-    "MAY_SKIP_R", "X_LT", "X_RT", "PS_L2", "PS_R2",
+    "NO_FULL",
+    "NO_SKIP",
+    "NO_SKIP_EXCLUSIVE",
+    "MUST_SKIP",
+    "MAY_SKIP",
+    "MUST_SKIP_R",
+    "MAY_SKIP_R",
+    "X_LT",
+    "X_RT",
+    "PS_L2",
+    "PS_R2",
     // Gyro spaces and axes.
-    "LOCAL", "PLAYER_TURN", "PLAYER_LEAN", "WORLD_TURN", "WORLD_LEAN", "YAW_PLUS_ROLL", "ORIENT",
-    "X", "Y", "Z",
+    "LOCAL",
+    "PLAYER_TURN",
+    "PLAYER_LEAN",
+    "WORLD_TURN",
+    "WORLD_LEAN",
+    "YAW_PLUS_ROLL",
+    "ORIENT",
+    "X",
+    "Y",
+    "Z",
     // Flick snapping.
-    "FOUR", "EIGHT",
+    "FOUR",
+    "EIGHT",
     // How the pad is held.
-    "FORWARD", "LEFT", "RIGHT", "BACKWARD", "JOYCON_SIDEWAYS",
+    "FORWARD",
+    "LEFT",
+    "RIGHT",
+    "BACKWARD",
+    "JOYCON_SIDEWAYS",
     // The touchpad. `TRACKBALL` wants a friction after it, which the cycle fills in.
-    "GRID_AND_STICK", "PS_TOUCHPAD", "TRACKBALL",
+    "GRID_AND_STICK",
+    "PS_TOUCHPAD",
+    "TRACKBALL",
     // The custom-curve fork's acceleration curves.
-    "LINEAR", "NATURAL", "POWER", "QUADRATIC", "SIGMOID", "JUMP",
+    "LINEAR",
+    "NATURAL",
+    "POWER",
+    "QUADRATIC",
+    "SIGMOID",
+    "JUMP",
     // Adaptive trigger effects.
-    "RESISTANCE", "SEMI_AUTOMATIC", "AUTOMATIC", "BOW", "GALLOPING", "MACHINE",
+    "RESISTANCE",
+    "SEMI_AUTOMATIC",
+    "AUTOMATIC",
+    "BOW",
+    "GALLOPING",
+    "MACHINE",
     // Light bar colours.
-    "RED", "GREEN", "BLUE", "YELLOW", "CYAN", "MAGENTA", "PINK", "ORANGE", "PURPLE",
-    "WHITE", "GREY", "BLACK",
+    "RED",
+    "GREEN",
+    "BLUE",
+    "YELLOW",
+    "CYAN",
+    "MAGENTA",
+    "PINK",
+    "ORANGE",
+    "PURPLE",
+    "WHITE",
+    "GREY",
+    "BLACK",
     // FlexInput's own: a stick, the touchpad or the gyro sending MIDI values.
     // Last, so it never stands in front of JSM's own words in a cycle.
     "MIDI",
     // FlexInput's own: the gyro turning a pushed stick.
-    "LEFT_STICK_ROTATION", "RIGHT_STICK_ROTATION", "ABSOLUTE", "RELATIVE",
+    "LEFT_STICK_ROTATION",
+    "RIGHT_STICK_ROTATION",
+    "ABSOLUTE",
+    "RELATIVE",
 ];
 
 /// Spellings the parser accepts so existing configs load, but which cycling
@@ -545,16 +852,25 @@ const VALUE_ALIASES: &[&str] = &["TRUE", "FALSE", "GRAY"];
 /// words; a numeric setting gets nothing here, and the stick scrubs it instead.
 pub fn value_options(text: &str, cur: Cursor) -> Vec<&'static str> {
     use super::parse::LineStatus;
-    let Some((tok, _, _)) = cursor::selection(text, cur) else { return Vec::new() };
+    let Some((tok, _, _)) = cursor::selection(text, cur) else {
+        return Vec::new();
+    };
     if tok.kind != TokenKind::Value || line_binds_a_button(text, cur.line) {
         return Vec::new();
     }
     let (ls, le) = cursor::line_span(text, cur.line);
     let line = &text[ls..le];
-    let here = Cursor { line: 0, token: cur.token };
+    let here = Cursor {
+        line: 0,
+        token: cur.token,
+    };
     let status = |w: &str| {
         let probe = cursor::replace(line, here, w);
-        super::parse::compile_with(&probe, &[]).lines.into_iter().next().map(|l| l.status)
+        super::parse::compile_with(&probe, &[])
+            .lines
+            .into_iter()
+            .next()
+            .map(|l| l.status)
     };
     // What the parser says when the value is wrong is also the order it lists
     // the right ones in, which is the order worth cycling through.
@@ -569,7 +885,9 @@ pub fn value_options(text: &str, cur: Cursor) -> Vec<&'static str> {
     // Only the value's FIRST word can be a mode that wants numbers after it; a
     // mode word tried in a number's place would name itself in the same error
     // ("wants a force after `RESISTANCE`") without being anything that fits.
-    let first_word = cursor::tokenize(line).iter().position(|t| t.kind == TokenKind::Value)
+    let first_word = cursor::tokenize(line)
+        .iter()
+        .position(|t| t.kind == TokenKind::Value)
         == Some(cur.token);
     let mut out: Vec<&'static str> = VALUE_WORDS
         .iter()
@@ -676,12 +994,20 @@ RESET_MAPPINGS
     fn picking_a_setting_leaves_a_line_that_says_what_is_missing() {
         // On a blank line: the `=` and a slot come too, and the cursor ends up
         // on the slot so the stick can fill it straight away.
-        let (out, cur) = insert_pick("A = B
+        let (out, cur) = insert_pick(
+            "A = B
 
-", at(1, 0), "GYRO_SENS", Kind::Setting);
-        assert_eq!(out, "A = B
+",
+            at(1, 0),
+            "GYRO_SENS",
+            Kind::Setting,
+        );
+        assert_eq!(
+            out,
+            "A = B
 GYRO_SENS = ?
-");
+"
+        );
         assert_eq!(cur, at(1, 2));
         assert_eq!(
             cursor::selection(&out, cur).unwrap().0.kind,
@@ -690,27 +1016,58 @@ GYRO_SENS = ?
         );
         // Unfinished, and the config says so rather than looking complete.
         let status = format!("{:?}", jsm_compile(&out, &[]).lines[1].status);
-        assert!(status.contains("Error"), "an empty slot is an error: {status}");
+        assert!(
+            status.contains("Error"),
+            "an empty slot is an error: {status}"
+        );
 
         // A line that already has its `=` just gets the new name; the value it
         // was set to is left alone.
-        let (out, cur) = insert_pick("GYRO_SENS = 2
-", at(0, 0), "MIN_GYRO_SENS", Kind::Setting);
-        assert_eq!(out, "MIN_GYRO_SENS = 2
-");
-        assert_eq!(cur, at(0, 0), "the cursor stays on the name it just changed");
+        let (out, cur) = insert_pick(
+            "GYRO_SENS = 2
+",
+            at(0, 0),
+            "MIN_GYRO_SENS",
+            Kind::Setting,
+        );
+        assert_eq!(
+            out,
+            "MIN_GYRO_SENS = 2
+"
+        );
+        assert_eq!(
+            cur,
+            at(0, 0),
+            "the cursor stays on the name it just changed"
+        );
 
         // A button is the left side of a binding, so it wants the same.
-        let (out, _) = insert_pick("
-", at(0, 0), "ZL", Kind::Trigger);
-        assert_eq!(out, "ZL = ?
-");
+        let (out, _) = insert_pick(
+            "
+",
+            at(0, 0),
+            "ZL",
+            Kind::Trigger,
+        );
+        assert_eq!(
+            out,
+            "ZL = ?
+"
+        );
 
         // A command stands alone — an `=` would turn it into an error.
-        let (out, cur) = insert_pick("
-", at(0, 0), "RESET_MAPPINGS", Kind::Command);
-        assert_eq!(out, "RESET_MAPPINGS
-");
+        let (out, cur) = insert_pick(
+            "
+",
+            at(0, 0),
+            "RESET_MAPPINGS",
+            Kind::Command,
+        );
+        assert_eq!(
+            out,
+            "RESET_MAPPINGS
+"
+        );
         assert_eq!(cur, at(0, 0));
         assert!(
             !format!("{:?}", jsm_compile(&out, &[]).lines[0].status).contains("Error"),
@@ -723,8 +1080,13 @@ GYRO_SENS = ?
     #[test]
     fn every_kind_in_the_catalogue_can_be_picked_onto_a_blank_line() {
         for item in catalogue(&std::collections::HashSet::new()) {
-            let (out, cur) = insert_pick("
-", at(0, 0), &item.name, item.kind);
+            let (out, cur) = insert_pick(
+                "
+",
+                at(0, 0),
+                &item.name,
+                item.kind,
+            );
             assert!(
                 cursor::selection(&out, cur).is_some(),
                 "{} left the cursor on nothing: {out:?}",
@@ -785,11 +1147,18 @@ mod catalogue_tests {
                 if !head.ends_with('"') {
                     break;
                 }
-                let open_q = head[..head.len() - 1].rfind('"').expect("a closing quote has an opener");
+                let open_q = head[..head.len() - 1]
+                    .rfind('"')
+                    .expect("a closing quote has an opener");
                 let lit = &head[open_q + 1..head.len() - 1];
                 if lit.is_empty()
-                    || !lit.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()
-                        || c == '_' || c == '+' || c == '-')
+                    || !lit.chars().all(|c| {
+                        c.is_ascii_uppercase()
+                            || c.is_ascii_digit()
+                            || c == '_'
+                            || c == '+'
+                            || c == '-'
+                    })
                 {
                     break;
                 }
@@ -831,7 +1200,10 @@ mod catalogue_tests {
         let from_source = arm_literals(src, "command_does_nothing");
         let listed: HashSet<String> = COMMANDS.iter().map(|s| s.to_string()).collect();
         let missing: Vec<&String> = from_source.difference(&listed).collect();
-        assert!(missing.is_empty(), "commands the list doesn't offer: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "commands the list doesn't offer: {missing:?}"
+        );
         // A setting's name on its own line prints its value, so it is not a
         // command — the two lists must not overlap or the editor would offer the
         // same name twice meaning different things.
@@ -866,15 +1238,24 @@ mod catalogue_tests {
             .filter(|w| !known.contains(w.as_str()))
             .collect();
         missing.sort();
-        assert!(missing.is_empty(), "words the parser takes that Select can't reach: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "words the parser takes that Select can't reach: {missing:?}"
+        );
         for w in VALUE_WORDS {
-            assert!(from_source.contains(*w), "`{w}` is offered but no setting takes it");
+            assert!(
+                from_source.contains(*w),
+                "`{w}` is offered but no setting takes it"
+            );
         }
     }
 
     fn cursor_on_value(text: &str) -> Cursor {
         let toks = cursor::tokens_at(text, 0);
-        let i = toks.iter().position(|t| t.kind == TokenKind::Value).expect("a value");
+        let i = toks
+            .iter()
+            .position(|t| t.kind == TokenKind::Value)
+            .expect("a value");
         Cursor { line: 0, token: i }
     }
 
@@ -886,11 +1267,22 @@ mod catalogue_tests {
         let cur = cursor_on_value(text);
         assert_eq!(
             value_options(text, cur),
-            ["LOCAL", "PLAYER_TURN", "PLAYER_LEAN", "WORLD_TURN", "WORLD_LEAN", "YAW_PLUS_ROLL", "ORIENT"]
+            [
+                "LOCAL",
+                "PLAYER_TURN",
+                "PLAYER_LEAN",
+                "WORLD_TURN",
+                "WORLD_LEAN",
+                "YAW_PLUS_ROLL",
+                "ORIENT"
+            ]
         );
         let one = cycle_value(text, cur, 1).unwrap();
         assert_eq!(one, "GYRO_SPACE = LOCAL");
-        assert_eq!(cycle_value(&one, cur, 1).unwrap(), "GYRO_SPACE = PLAYER_TURN");
+        assert_eq!(
+            cycle_value(&one, cur, 1).unwrap(),
+            "GYRO_SPACE = PLAYER_TURN"
+        );
         // Back from the first wraps to the last; from a slot, back starts there.
         assert_eq!(cycle_value(&one, cur, -1).unwrap(), "GYRO_SPACE = ORIENT");
         assert_eq!(cycle_value(text, cur, -1).unwrap(), "GYRO_SPACE = ORIENT");
@@ -902,11 +1294,26 @@ mod catalogue_tests {
     fn the_touchpad_modes_cycle_in_the_parsers_order() {
         let t = "TOUCHPAD_MODE = ?";
         let cur = cursor_on_value(t);
-        let want = ["GRID_AND_STICK", "MOUSE", "PS_TOUCHPAD", "MIDI", "TRACKBALL"];
+        let want = [
+            "GRID_AND_STICK",
+            "MOUSE",
+            "PS_TOUCHPAD",
+            "MIDI",
+            "TRACKBALL",
+        ];
         assert_eq!(value_options(t, cur), want);
-        assert_eq!(cycle_value(t, cur, 1).unwrap(), "TOUCHPAD_MODE = GRID_AND_STICK");
-        assert_eq!(cycle_value("TOUCHPAD_MODE = MOUSE", cur, 1).unwrap(), "TOUCHPAD_MODE = PS_TOUCHPAD");
-        assert_eq!(cycle_value("TOUCHPAD_MODE = TRACKBALL", cur, 1).unwrap(), "TOUCHPAD_MODE = GRID_AND_STICK");
+        assert_eq!(
+            cycle_value(t, cur, 1).unwrap(),
+            "TOUCHPAD_MODE = GRID_AND_STICK"
+        );
+        assert_eq!(
+            cycle_value("TOUCHPAD_MODE = MOUSE", cur, 1).unwrap(),
+            "TOUCHPAD_MODE = PS_TOUCHPAD"
+        );
+        assert_eq!(
+            cycle_value("TOUCHPAD_MODE = TRACKBALL", cur, 1).unwrap(),
+            "TOUCHPAD_MODE = GRID_AND_STICK"
+        );
         // A pad named on its own cycles the same words.
         let l = "LEFT_TOUCHPAD_MODE = ?";
         assert_eq!(value_options(l, cursor_on_value(l)), want);
@@ -927,7 +1334,10 @@ mod catalogue_tests {
             "MOTION_STICK_AXIS = STANDARD INVERTED # mine"
         );
         // Any case the author wrote is still found in the list.
-        assert_eq!(cycle_value("RUMBLE = on", cursor_on_value("RUMBLE = on"), 1).unwrap(), "RUMBLE = OFF");
+        assert_eq!(
+            cycle_value("RUMBLE = on", cursor_on_value("RUMBLE = on"), 1).unwrap(),
+            "RUMBLE = OFF"
+        );
     }
 
     /// A stick mode list starts with the modes, not with the two words that also
@@ -937,12 +1347,22 @@ mod catalogue_tests {
         let t = "RIGHT_STICK_MODE = ?";
         let opts = value_options(t, cursor_on_value(t));
         assert_eq!(opts.first(), Some(&"NO_MOUSE"), "{opts:?}");
-        assert!(!opts.contains(&"LEFT_STEER_X"), "steering is the motion stick's alone");
+        assert!(
+            !opts.contains(&"LEFT_STEER_X"),
+            "steering is the motion stick's alone"
+        );
         let t = "GYRO_OUTPUT = ?";
         assert_eq!(
             value_options(t, cursor_on_value(t)),
-            ["MOUSE", "LEFT_STICK", "RIGHT_STICK", "PS_MOTION", "MIDI",
-             "LEFT_STICK_ROTATION", "RIGHT_STICK_ROTATION"]
+            [
+                "MOUSE",
+                "LEFT_STICK",
+                "RIGHT_STICK",
+                "PS_MOTION",
+                "MIDI",
+                "LEFT_STICK_ROTATION",
+                "RIGHT_STICK_ROTATION"
+            ]
         );
         // The flick stick can't send MIDI or turn a stick, so its list offers neither.
         let t = "FLICK_STICK_OUTPUT = ?";
@@ -950,7 +1370,10 @@ mod catalogue_tests {
         assert!(!opts.contains(&"MIDI"));
         assert!(!opts.contains(&"RIGHT_STICK_ROTATION"), "{opts:?}");
         let t = "GYRO_STICK_ROTATION_MODE = ?";
-        assert_eq!(value_options(t, cursor_on_value(t)), ["ABSOLUTE", "RELATIVE"]);
+        assert_eq!(
+            value_options(t, cursor_on_value(t)),
+            ["ABSOLUTE", "RELATIVE"]
+        );
     }
 
     /// A word the parser recognises but wants numbers after is still one of the
@@ -959,7 +1382,15 @@ mod catalogue_tests {
     fn an_effect_that_wants_numbers_is_still_offered() {
         let t = "LEFT_TRIGGER_EFFECT = ?";
         let opts = value_options(t, cursor_on_value(t));
-        for w in ["OFF", "RESISTANCE", "SEMI_AUTOMATIC", "AUTOMATIC", "BOW", "GALLOPING", "MACHINE"] {
+        for w in [
+            "OFF",
+            "RESISTANCE",
+            "SEMI_AUTOMATIC",
+            "AUTOMATIC",
+            "BOW",
+            "GALLOPING",
+            "MACHINE",
+        ] {
             assert!(opts.contains(&w), "{w} missing from {opts:?}");
         }
     }
@@ -975,7 +1406,10 @@ mod catalogue_tests {
         // there would make the parser name that word in its complaint.
         let t = "LEFT_TRIGGER_EFFECT = RESISTANCE 3 7";
         assert_eq!(cycle_value(t, Cursor { line: 0, token: 4 }, 1), None);
-        assert_eq!(cycle_value("GYRO_SPACE = LOCAL", Cursor { line: 0, token: 0 }, 1), None);
+        assert_eq!(
+            cycle_value("GYRO_SPACE = LOCAL", Cursor { line: 0, token: 0 }, 1),
+            None
+        );
     }
 
     /// Every name the binding parser takes is offered, and everything offered
@@ -990,11 +1424,15 @@ mod catalogue_tests {
         // misspelling of SUBTRACT, and DEFAULT, a second spelling of NONE.
         // Both are accepted so existing configs load; offering them would put
         // them into new ones.
-        let aliases: HashSet<String> =
-            ["SUBSTRACT", "DEFAULT"].iter().map(|s| s.to_string()).collect();
+        let aliases: HashSet<String> = ["SUBSTRACT", "DEFAULT"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let offered: HashSet<String> = bindings().into_iter().map(|i| i.name).collect();
-        let missing: Vec<&String> =
-            from_source.difference(&offered).filter(|n| !aliases.contains(*n)).collect();
+        let missing: Vec<&String> = from_source
+            .difference(&offered)
+            .filter(|n| !aliases.contains(*n))
+            .collect();
         assert!(
             missing.is_empty(),
             "the parser binds names the list doesn't offer: {missing:?}"
@@ -1023,9 +1461,17 @@ mod catalogue_tests {
         assert_eq!(name("key_7"), Some("7"));
         assert_eq!(name("key_f9"), Some("F9"));
         assert_eq!(name("mouse_left"), Some("LMOUSE"));
-        assert_eq!(name("scroll_up"), Some("SCROLLUP"), "a pulse names its pin too");
+        assert_eq!(
+            name("scroll_up"),
+            Some("SCROLLUP"),
+            "a pulse names its pin too"
+        );
         assert_eq!(name("key_arrowup"), Some("UP"));
-        assert_eq!(name("key_quote"), Some("'"), "punctuation is named by itself");
+        assert_eq!(
+            name("key_quote"),
+            Some("'"),
+            "punctuation is named by itself"
+        );
         // Where several names write one pin, the plain one wins.
         assert_eq!(name("key_shift"), Some("SHIFT"));
         assert_eq!(name("key_ctrl"), Some("CONTROL"));
@@ -1045,7 +1491,10 @@ mod catalogue_tests {
         }
         // A pin no binding writes has no name, which is what greys its key.
         assert!(name("touch_swipe_x").is_none());
-        assert!(name("btn_misc1").is_none(), "a fork button our pad has, JSM does not bind");
+        assert!(
+            name("btn_misc1").is_none(),
+            "a fork button our pad has, JSM does not bind"
+        );
     }
 
     /// A picker showing a gamepad names the whole pad in ONE dialect. `PS_HOME`
@@ -1055,13 +1504,31 @@ mod catalogue_tests {
     fn the_pad_is_named_in_one_dialect() {
         let by_pin = names_by_pin();
         for pin in [
-            "btn_south", "btn_east", "btn_west", "btn_north", "btn_lb", "btn_rb",
-            "btn_ls", "btn_rs", "btn_back", "btn_start", "btn_guide",
-            "dpad_up", "dpad_down", "dpad_left", "dpad_right",
-            "left_trigger", "right_trigger",
+            "btn_south",
+            "btn_east",
+            "btn_west",
+            "btn_north",
+            "btn_lb",
+            "btn_rb",
+            "btn_ls",
+            "btn_rs",
+            "btn_back",
+            "btn_start",
+            "btn_guide",
+            "dpad_up",
+            "dpad_down",
+            "dpad_left",
+            "dpad_right",
+            "left_trigger",
+            "right_trigger",
         ] {
-            let n = by_pin.get(pin).unwrap_or_else(|| panic!("{pin} has no name"));
-            assert!(n.starts_with("X_"), "{pin} is named {n}, which is the other family");
+            let n = by_pin
+                .get(pin)
+                .unwrap_or_else(|| panic!("{pin} has no name"));
+            assert!(
+                n.starts_with("X_"),
+                "{pin} is named {n}, which is the other family"
+            );
         }
     }
 
@@ -1071,13 +1538,21 @@ mod catalogue_tests {
     #[test]
     fn the_vocabulary_lists_the_name_to_prefer_first() {
         let at = |n: &str| {
-            BINDINGS.iter().position(|b| *b == n).unwrap_or_else(|| panic!("{n} is listed"))
+            BINDINGS
+                .iter()
+                .position(|b| *b == n)
+                .unwrap_or_else(|| panic!("{n} is listed"))
         };
         for (prefer, over) in [
-            ("SHIFT", "LSHIFT"), ("CONTROL", "LCONTROL"), ("ALT", "LALT"),
+            ("SHIFT", "LSHIFT"),
+            ("CONTROL", "LCONTROL"),
+            ("ALT", "LALT"),
             ("X_GUIDE", "PS_HOME"),
         ] {
-            assert!(at(prefer) < at(over), "{prefer} must be listed before {over}");
+            assert!(
+                at(prefer) < at(over),
+                "{prefer} must be listed before {over}"
+            );
         }
     }
 
@@ -1137,7 +1612,10 @@ mod catalogue_tests {
     fn the_key_list_says_which_keys_go_nowhere() {
         let all = bindings();
         let state = |n: &str| {
-            all.iter().find(|i| i.name == n).unwrap_or_else(|| panic!("{n} is offered")).state
+            all.iter()
+                .find(|i| i.name == n)
+                .unwrap_or_else(|| panic!("{n} is offered"))
+                .state
         };
         // The numpad and the lock keys have no scancode in our keyboard sink.
         // JSM takes them; we cannot send them.
@@ -1149,11 +1627,32 @@ mod catalogue_tests {
         }
         // And everything that does work is offered plainly, or the greying
         // would mean nothing.
-        for name in ["A", "7", "SPACE", "LMOUSE", "SCROLLUP", "X_A", "PS_CROSS",
-                     "GYRO_ON", "CALIBRATE", "SMALL_RUMBLE", "NONE", "F12",
-                     "PLAY_PAUSE", "MUTE", "VOLUME_UP", "VOLUME_DOWN",
-                     "NEXT_TRACK", "PREV_TRACK", "STOP_TRACK"] {
-            assert_eq!(state(name), State::Live, "`{name}` works and should read that way");
+        for name in [
+            "A",
+            "7",
+            "SPACE",
+            "LMOUSE",
+            "SCROLLUP",
+            "X_A",
+            "PS_CROSS",
+            "GYRO_ON",
+            "CALIBRATE",
+            "SMALL_RUMBLE",
+            "NONE",
+            "F12",
+            "PLAY_PAUSE",
+            "MUTE",
+            "VOLUME_UP",
+            "VOLUME_DOWN",
+            "NEXT_TRACK",
+            "PREV_TRACK",
+            "STOP_TRACK",
+        ] {
+            assert_eq!(
+                state(name),
+                State::Live,
+                "`{name}` works and should read that way"
+            );
         }
     }
 
@@ -1210,8 +1709,16 @@ mod catalogue_tests {
     #[test]
     fn optical_reads_the_joycon2_sensor_contact() {
         assert_eq!(Btn::from_name("optical"), Some(Btn::Optical));
-        assert!(matches!(Btn::Optical.source(), super::super::names::BtnSource::Pin("optical_contact")));
-        assert_eq!(input_names_by_pin().get("optical_contact").map(String::as_str), Some("OPTICAL"));
+        assert!(matches!(
+            Btn::Optical.source(),
+            super::super::names::BtnSource::Pin("optical_contact")
+        ));
+        assert_eq!(
+            input_names_by_pin()
+                .get("optical_contact")
+                .map(String::as_str),
+            Some("OPTICAL")
+        );
     }
 
     #[test]
@@ -1232,11 +1739,17 @@ mod catalogue_tests {
 
         // With a pad connected, a button it hasn't got is marked — but still
         // listed, since a config is often shared with another controller.
-        let pad: HashSet<String> = ["btn_south", "left_stick"].iter().map(|s| s.to_string()).collect();
+        let pad: HashSet<String> = ["btn_south", "left_stick"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let on_pad = catalogue(&pad);
         let f = |n: &str| on_pad.iter().find(|i| i.name == n).expect("still listed");
         assert_eq!(f("S").state, State::Live, "the pad reports it");
-        assert!(matches!(f("N").state, State::Ignored(_)), "this pad hasn't got it");
+        assert!(
+            matches!(f("N").state, State::Ignored(_)),
+            "this pad hasn't got it"
+        );
     }
 }
 
@@ -1266,7 +1779,11 @@ mod grouping_and_help_tests {
             }
         }
         assert!(seen.len() > 4, "there really are several groups: {seen:?}");
-        assert_eq!(seen.first(), Some(&"Gyro & aim"), "what people open the list for");
+        assert_eq!(
+            seen.first(),
+            Some(&"Gyro & aim"),
+            "what people open the list for"
+        );
     }
 
     /// Descriptions come from JoyShockMapper's own help, so they say what the
@@ -1287,7 +1804,10 @@ mod grouping_and_help_tests {
         assert!(!sens.trim().is_empty());
 
         // The fork's own settings are described too, from the fork's source.
-        assert!(find("ACCEL_CURVE").help.is_some(), "the fork's settings are covered");
+        assert!(
+            find("ACCEL_CURVE").help.is_some(),
+            "the fork's settings are covered"
+        );
 
         // Most of the vocabulary is described; the rest carries nothing rather
         // than an invented sentence.
