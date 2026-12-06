@@ -792,7 +792,11 @@ impl FlexInputApp {
                         |ui| {
                             ui.set_width(NAV_W);
                             ui.label(egui::RichText::new("FlexInput").strong());
-                            ui.label(egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            ui.label(egui::RichText::new(format!(
+                                    "v{} · built {}",
+                                    env!("CARGO_PKG_VERSION"),
+                                    env!("FLEXINPUT_BUILD"),
+                                ))
                                 .small().color(crate::settings::tinted_gray(150)));
                             ui.add_space(6.0);
                             // A section clicked a moment ago stays lit while the
@@ -2146,7 +2150,11 @@ impl FlexInputApp {
 
     fn settings_about(&mut self, ui: &mut egui::Ui) {
         form_row(ui, "Version", "", |ui| {
-            ui.label(format!("FlexInput v{}", env!("CARGO_PKG_VERSION")));
+            ui.label(format!(
+                "FlexInput v{} · built {}",
+                env!("CARGO_PKG_VERSION"),
+                env!("FLEXINPUT_BUILD"),
+            ));
         });
         form_row(ui, "Source", "", |ui| {
             ui.hyperlink_to("FlexInput repository", "https://github.com/x-iso/FlexInput");

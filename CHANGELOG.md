@@ -72,6 +72,21 @@ All notable changes to FlexInput are documented here. This project adheres to
   the fallback for pads that report nothing, and the status line shows the
   span (`learned 1.4 °/s over 4:20 · 28→36 °C`).
 
+- **A sub-patch's layers have a place on Easy mode's top panel.** Its chips sit
+  right after the Devices tab - the same ones the sub-patch's header shows on the
+  canvas - so switching a layer, arming one to edit, renaming, recolouring,
+  picking an icon and adding one (`+ Layer` while there are none) all happen in
+  Easy mode, without the sub-patch editor. The chips take their natural width in
+  the row's left slack, beside the preset bar at its usual centered, full-width
+  place, and while a new layer's chip fits there the bar doesn't move. When one
+  more wouldn't fit beside the bar at that width, the bar slides right, flush
+  against the layout-edit and sub-patch-editor buttons, and the layers take the
+  ground it gives up - the bar keeping no less than a third of the window, two
+  layers' worth. The slide, the bar's squeeze, the label's giving way and a new
+  pill's appearance all ease over a beat; the tab bar's and the sub-patch
+  header's chips slide a new pill open the same way. Layers past the section's
+  edge fade into the panel's fill, and its scroll bar reaches them.
+
 ### Changed
 
 - **The Calibration window's header buttons are icons now.** Save, Load,
@@ -92,6 +107,12 @@ All notable changes to FlexInput are documented here. This project adheres to
   The checkbox is hidden and the watcher inert behind one flag
   (`AUTO_CAL_ENABLED`), code and saved param kept in case it returns, and a
   pad saved with it on simply stops auto-calibrating.
+
+- **The window's minimum width is measured, not a constant.** At the fixed
+  800 pt floor the centered FlexInput title sat on top of the left cluster's
+  monitor picker. The floor now comes from what the title bar measured this
+  frame: the title group clears the left cluster on its left and the panic
+  strip on its right, at any UI scale.
 
 ### Fixed
 
@@ -114,6 +135,12 @@ All notable changes to FlexInput are documented here. This project adheres to
   work. The same first-match fault hit simultaneous pairs (`L+R` beside `L+ZL`). Releasing
   a diagonal member hands the survivors their own bindings back exactly once, as JSM's
   master/slave swap does, with no diagonal re-forming underneath.
+
+- **The preset bar's name, and the dropdown's rows, truncate when the room runs
+  out.** The bar drew its title centered in its slot with no width limit, so a
+  long name ran over the chevron, the star and the buttons beyond it, and the
+  dropdown's rows ran under the star. Each now elides at its slot with a ... and
+  gives the whole title on hover.
 
 ## [0.18.4] - 2026-12-01
 

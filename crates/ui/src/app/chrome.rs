@@ -608,7 +608,7 @@ pub(crate) fn show_title_bar(
     // title bar (where File/Auto used to live), followed by the
     // undo/redo buttons and the pin toggle. Matches the new mockup.
     let left_rect = egui::Rect::from_min_size(bar.min, egui::vec2(left_w, h));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+    let left_out = ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.add_space(8.0);
 
@@ -699,7 +699,12 @@ pub(crate) fn show_title_bar(
             // Which monitor the overlays cover, with more than one.
             crate::monitors::render_picker(ui, h);
         });
+        ui.min_rect()
     });
+    // Where the left cluster ends: the centered title has to clear it, and this is
+    // the window's floor. The picker is last in the cluster, so the anchor is the
+    // cluster's own right edge.
+    let left_cluster_right = left_out.inner.right();
 
     // ── Right: window control buttons (painter-drawn icons) ───────────────
     let ctrl_rect = egui::Rect::from_min_size(
@@ -763,6 +768,8 @@ pub(crate) fn show_title_bar(
     });
 
     // ── Panic-mode strip (anchored to the left of the window controls) ─────
+    // Measured distance from the right edge: the centered title has to clear it too.
+    let panic_from_right;
     {
         // Reserve a generous slice immediately left of the window-controls.
         // The strip lays out right-to-left so the rightmost edge is always
@@ -772,7 +779,7 @@ pub(crate) fn show_title_bar(
             egui::pos2(ctrl_rect.left() - PANIC_STRIP_W, bar.top()),
             egui::vec2(PANIC_STRIP_W, h),
         );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(panic_rect), |ui| {
+        let panic_out = ui.scope_builder(egui::UiBuilder::new().max_rect(panic_rect), |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
 
@@ -833,7 +840,9 @@ pub(crate) fn show_title_bar(
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new("Panic mode:").size(crate::settings::ui_size(12.0)).weak());
             });
+            ui.min_rect()
         });
+        panic_from_right = bar.right() - panic_out.inner.left();
     }
 
     // ── Center: FlexInput title (matches Figma `title` group) ─────────────
@@ -936,6 +945,7 @@ pub(crate) fn show_title_bar(
     // most users will never plug in, so a permanent button would be a
     // permanent question ("what is this for?") for everyone it does not serve.
     // Present hardware, present button.
+    let mut title_right_extra = 0.0_f32;
     if bluetooth_present {
         let side = pill_rect.height() * 0.82;
         let bt_rect = egui::Rect::from_center_size(
@@ -989,6 +999,28 @@ pub(crate) fn show_title_bar(
             p.line_segment(seg, stroke);
         }
         bt.on_hover_text("Bluetooth dongle — paired controllers, keys and transport");
+        title_right_extra = bt_rect.right() - pill_rect.right();
+    }
+
+    // ── The window's floor, measured from this frame's bar ───────────────────
+    // The title group sits at the bar's center; the left cluster (ending at the
+    // monitor picker) and the panic strip ride its sides. So the window can't go
+    // narrower than what the title needs on both sides at once - measured at this
+    // frame's UI scale, not a guessed constant, so the title never imposes on a
+    // neighbour. The 800 pt floor of the window builder stays the lower bound.
+    const TITLE_GAP: f32 = 12.0;
+    let floor_from_left = 2.0 * (left_cluster_right + TITLE_GAP + group_w * 0.5);
+    let floor_from_right = 2.0 * (group_w * 0.5 + title_right_extra + TITLE_GAP + panic_from_right);
+    let min_w = floor_from_left.max(floor_from_right).max(800.0).ceil();
+    // winit freezes the min size in the points of the moment it's set: move the
+    // window to a monitor of another DPI and the same physical floor is a
+    // smaller claim in points, letting the bar squeeze past it. So the pair
+    // (floor, pixels-per-point) is watched, and any DPI change re-sends it.
+    let ppp = ctx.pixels_per_point();
+    let last = ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::new("tb_min_inner_w"))).unwrap_or((0.0, 0.0));
+    if (min_w - last.0).abs() > 1.0 || (ppp - last.1).abs() > 0.01 {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("tb_min_inner_w"), (min_w, ppp)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(min_w, 500.0)));
     }
 
     // Fire StartDrag on mouse-press (not drag_started) to avoid the
@@ -1013,6 +1045,64 @@ pub(crate) fn show_title_bar(
     if drag.double_clicked() {
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+}
+
+#[cfg(test)]
+mod title_bar_shots {
+    use super::*;
+
+    /// The title bar at three widths: the window's floor should sit where the
+    /// centered title clears the left cluster's monitor picker and the panic
+    /// strip. Pictures plus the published `tb_min_inner_w`, for checking by eye:
+    /// `cargo test -p flexinput-ui --lib shoot_title_bar -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn shoot_title_bar() {
+        for w in [800.0, 1124.0, 1280.0] {
+            let ctx = egui::Context::default();
+            crate::app::fonts::setup_fonts(&ctx);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 34.0));
+            let mut shot = crate::canvas::shot::Shot::default();
+            let mut shapes = Vec::new();
+            let mut min_w = 0.0_f32;
+            for i in 0..6 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(i as f64 / 30.0),
+                    ..Default::default()
+                };
+                let out = ctx.run(raw, |ctx| {
+                    egui::TopBottomPanel::top("tb").exact_height(34.0)
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            // One flag per &mut bool the bar takes; `each_mut` keeps
+                            // the borrows disjoint.
+                            let mut f = [false; 16];
+                            let [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10,
+                                 f11, f12, f13, f14, f15] = f.each_mut();
+                            let mut ps = crate::app::PanicShortcut::default();
+                            let shared = std::sync::Arc::new(std::sync::RwLock::new(ps.clone()));
+                            show_title_bar(
+                                ui, ctx,
+                                f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10,
+                                true, true, &None,
+                                &mut ps, f11, f12, &shared,
+                                f13, f14, true, true, f15,
+                                crate::settings::UiMode::Easy, &mut None,
+                            );
+                        });
+                });
+                shot.absorb(&out.textures_delta);
+                shapes = out.shapes;
+                min_w = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("tb_min_inner_w"))).unwrap_or(0.0);
+            }
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/module_shots")
+                .join(format!("title_bar_{}.png", w as i32));
+            shot.save(&ctx, &shapes, screen, 1.0, &path).expect("the picture saves");
+            println!("width {}: min_inner_w {:.0} -> {}", w as i32, min_w, path.display());
+        }
     }
 }
 

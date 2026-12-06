@@ -414,23 +414,41 @@ fn show_preset_picker(
         let ui = &mut row_ui;
         // The Save and Load buttons and the space before them.
         let trailing_w = 2.0 * MODE_BTN + 4.0 + 10.0;
-        // What the row has past the left panel's tab. The bar takes what's left of it after
-        // its label and the buttons - up to 560, down to 220 while that leaves room, then
-        // narrower still; and when even a 160-point bar wouldn't fit beside the label, the
-        // label gives way. They collided once the UI was scaled up: the bar never went under
-        // 220 and the label was taken to be 56 points whatever its size.
-        let room = (ui.available_width() - min_pad).max(0.0);
-        let label_w = strong_w(ui, "Preset:") + ui.spacing().item_spacing.x;
-        let show_label = room >= label_w + 160.0 + trailing_w + 16.0;
-        let label_w = if show_label { label_w } else { 0.0 };
-        let fit = room - label_w - trailing_w - 16.0;
-        let bar_w = if fit >= 220.0 { fit.min(560.0) } else { fit.max(60.0) };
-        // The cluster in the middle of what's left, never under the tab.
-        let pad = ((room - label_w - bar_w - trailing_w - 16.0) * 0.5).max(0.0) + min_pad;
-        ui.add_space(pad);
 
-        if show_label {
-            ui.label(egui::RichText::new("Preset:").strong());
+        // The shown sub-patch's layers, right after the Devices tab: the same chips the
+        // sub-patch's canvas header shows, so Easy mode switches, arms and edits its own
+        // layers without the sub-patch editor. They take the row's left slack beside the
+        // bar's usual, full-width, centered place; only when one more layer's chip would
+        // not fit there does the bar slide right, flush against the mode buttons - and
+        // that slide, the bar's squeeze and a new pill's appearance all ease.
+        ui.add_space(min_pad);
+        const SEC_GAP: f32 = 10.0;
+        // A default-named layer's chip ("Layer 7") and its spacing: what adding a layer
+        // next would take.
+        const NEW_CHIP_W: f32 = 90.0;
+        let label_w = strong_w(ui, "Preset:") + ui.spacing().item_spacing.x;
+        let nat = measure_layers_width(ui, canvas, outer_id, row_rect.min.y, BAR_ROW_H);
+        let lay = layers_layout(
+            ui.ctx(), ui.ctx().content_rect().width(), ui.available_width().max(0.0),
+            nat, label_w, trailing_w, SEC_GAP, NEW_CHIP_W,
+        );
+        // The label's left edge, as the lead-in's end: the section's rect starts
+        // at the cursor, the label lands `label_x` right of it.
+        let sec_start = ui.cursor().min.x;
+        let sec_w = render_layers_section(
+            ui, canvas, outer_id, lay.sec_w, BAR_ROW_H,
+            sec_start + lay.label_x - 2.0, devices_label_right,
+        );
+        ui.add_space((lay.label_x - sec_w - ui.spacing().item_spacing.x).max(0.0));
+
+        if lay.label_a > 0.01 {
+            // The label rides the slide: it fades out when the row runs out and the
+            // bar takes its buttons' company alone.
+            let mut text = egui::RichText::new("Preset:").strong();
+            if lay.label_a < 0.99 {
+                text = text.color(ui.visuals().text_color().gamma_multiply(lay.label_a));
+            }
+            ui.label(text);
         }
 
         // Edit-in-place state for the bar's name slot. When `editing`
@@ -442,7 +460,7 @@ fn show_preset_picker(
         let editing: bool = ui.ctx().data(|d| d.get_temp(editing_key).unwrap_or(false));
 
         let bar_resp = preset_dropdown_bar(
-            ui, bar_w, &name_display, dirty,
+            ui, lay.bar_w, &name_display, dirty,
             active_is_fav, active_path.is_some(),
             is_open,
             editing,
@@ -612,6 +630,258 @@ fn show_preset_picker(
     }
 }
 
+// -- The sub-patch layers on the top panel -----------------------------------
+
+/// Where the layers and the preset bar end up in the top row.
+struct LayersLayout {
+    /// The chips' width: their natural width, capped at the room left of the bar.
+    sec_w: f32,
+    /// The bar cluster's left, from the row's content start (past the tab's clamp).
+    label_x: f32,
+    /// The bar's width.
+    bar_w: f32,
+    /// The "Preset:" label's opacity: it gives way when the row runs out.
+    label_a: f32,
+}
+
+/// The bar's two places and the slide between them.
+///
+/// The layers get the slack left of the bar's usual, centered, full-width place, up
+/// to the point where one more layer's chip wouldn't fit beside the bar at that
+/// place. While a new layer fits there, the bar doesn't move and keeps its full
+/// width. When one more wouldn't, the bar slides right, flush against the mode
+/// buttons, and the two balance: the bar keeps no less than a third of the WINDOW -
+/// the panel's own third is a smaller claim the moment the Devices panel takes its
+/// ground - and the layers clip to what's left, two or three chips, their rest for
+/// the scroll bar. The slide, the squeeze and the label's fading ease over a beat.
+fn layers_layout(
+    ctx: &egui::Context,
+    window_w: f32,
+    room: f32,
+    nat: f32,
+    label_w: f32,
+    trailing_w: f32,
+    gap: f32,
+    new_chip_w: f32,
+) -> LayersLayout {
+    // Narrower than a chip's stub, the section shows nothing worth clicking.
+    const SEC_MIN: f32 = 24.0;
+
+    // The bar alone: the row's maths as it was before the layers joined - its label
+    // and full width, centered in what's left past the tab's clamp.
+    let show0 = room >= label_w + 160.0 + trailing_w + 16.0;
+    let label0 = if show0 { label_w } else { 0.0 };
+    let fit0 = room - label0 - trailing_w - 16.0;
+    let bar0 = if fit0 >= 220.0 { fit0.min(560.0) } else { fit0.max(60.0) };
+    let pad0 = ((room - label0 - bar0 - trailing_w - 16.0) * 0.5).max(0.0);
+
+    // The layers join in the left slack - and a new one still fits there.
+    let shift = nat + new_chip_w > pad0 - gap;
+
+    // The bar right-aligned: the pill itself keeps a third of the window, and the
+    // layers clip to what's left - a couple of chips, the rest behind the scroll
+    // bar. The window, not the panel: with the Devices panel open the panel is the
+    // window's remainder. Counting the label and Save/Load into the third is what
+    // left the pill three letters wide at the floor.
+    let bar_min = (window_w / 3.0).clamp(60.0, 560.0);
+    let bar1 = (room - nat - gap - label_w - trailing_w - 16.0).clamp(bar_min, 560.0);
+    let cluster1 = label_w + bar1 + trailing_w + 16.0;
+    let show1 = room - cluster1 >= label_w + 24.0;
+    let pad1 = (room - cluster1 - 16.0).max(0.0);
+
+    let p = ctx.animate_bool_with_time_and_easing(
+        egui::Id::new("easy_layers_shift"), shift, 0.22, egui::emath::easing::quadratic_out);
+    let a0 = if show0 { 1.0 } else { 0.0 };
+    let a1 = if show1 { 1.0 } else { 0.0 };
+    let label_x = (pad0 + (pad1 - pad0) * p).max(0.0);
+    let sec_w = nat.min((label_x - gap).max(0.0));
+    LayersLayout {
+        sec_w: if sec_w < SEC_MIN { 0.0 } else { sec_w },
+        label_x,
+        bar_w: bar0 + (bar1 - bar0) * p,
+        label_a: a0 + (a1 - a0) * p,
+    }
+}
+
+/// The chips' natural width, measured off-screen: laid out in one unbroken row, an
+/// empty clip rect so nothing paints (and no response takes a click), x far past the
+/// window's edge so nothing lands where the real chips will be. A second child of
+/// this parent: the same salt, separate widget ids.
+fn measure_layers_width(
+    ui: &mut egui::Ui,
+    canvas: &Canvas,
+    outer_id: Option<NodeId>,
+    row_top: f32,
+    row_h: f32,
+) -> f32 {
+    let Some(oid) = outer_id else { return 0.0 };
+    let scope = crate::layers::LayerScope::SubPatch(vec![oid.0]);
+    let layers: &[crate::layers::Layer] = canvas.snarl.get_node(oid)
+        .and_then(|n| n.subpatch.as_ref())
+        .map(|sp| sp.layers.as_slice())
+        .unwrap_or(&[]);
+    let details = canvas.layer_details(&scope);
+    let active = flexinput_engine::active_layers();
+    let armed: crate::layers::Armed = canvas.armed_layer()
+        .filter(|(s, _)| **s == scope)
+        .map(|(_, id)| id);
+    let mut measure = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_size(
+                egui::pos2(ui.cursor().min.x + 1e5, row_top),
+                egui::vec2(f32::INFINITY, row_h),
+            ))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    measure.set_clip_rect(egui::Rect::NOTHING);
+    crate::layers::chips(&mut measure, ("easy_sp_layers", oid.0), layers, &details, &active, armed);
+    measure.min_rect().width()
+}
+
+/// The chips in the row's left, in a horizontal scroll: the section shows what fits
+/// at `w`, its scroll bar reaches the rest, and the cropped edge fades into the
+/// panel's fill, so the edge reads as "more layers this way" rather than a cut-off
+/// chip. The scroll's clip crops the chips in painting and in what responds to the
+/// pointer, so a cropped chip can't swallow a click meant for the bar. Returns the
+/// width it took.
+fn render_layers_section(
+    ui: &mut egui::Ui,
+    canvas: &mut Canvas,
+    outer_id: Option<NodeId>,
+    w: f32,
+    row_h: f32,
+    fade_to: f32,
+    fade_from: f32,
+) -> f32 {
+    const SEC_MIN: f32 = 24.0;
+    const FADE_W: f32 = 42.0;
+    let Some(oid) = outer_id else { return 0.0 };
+    if w < SEC_MIN {
+        return 0.0;
+    }
+    let scope = crate::layers::LayerScope::SubPatch(vec![oid.0]);
+    let layers: &[crate::layers::Layer] = canvas.snarl.get_node(oid)
+        .and_then(|n| n.subpatch.as_ref())
+        .map(|sp| sp.layers.as_slice())
+        .unwrap_or(&[]);
+    let details = canvas.layer_details(&scope);
+    let active = flexinput_engine::active_layers();
+    let armed: crate::layers::Armed = canvas.armed_layer()
+        .filter(|(s, _)| **s == scope)
+        .map(|(_, id)| id);
+    // Claim exactly `w` in the parent, so the cursor advances `w` and not the chips'
+    // full width: the bar starts clear of the section whatever the chips' length.
+    let (sec_rect, _) = ui.allocate_exact_size(egui::vec2(w, row_h), egui::Sense::hover());
+    let out = {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(sec_rect)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        egui::ScrollArea::horizontal()
+            .id_salt(("easy_sp_layers_scroll", oid.0))
+            .auto_shrink([true, false])
+            .max_width(w)
+            .min_scrolled_width(0.0)
+            .show(&mut child, |ui| {
+                ui.horizontal_centered(|ui| {
+                    crate::layers::chips(
+                        ui, ("easy_sp_layers", oid.0), layers, &details, &active, armed)
+                })
+            })
+    };
+    // The fades follow the scroll: the right edge shows only while chips are
+    // cropped past it, the left only once scrolled in - at either end of the
+    // scroll the crop is on one side alone, and unscrolled with room to spare
+    // there's no crop at all.
+    let (fade_l, fade_r) = fade_edges(
+        out.content_size.x, out.inner_rect.width(), out.state.offset.x);
+    if fade_l || fade_r {
+        let fill = easy_panel_fill(ui);
+        let fw = FADE_W.min(sec_rect.width());
+        if fade_r {
+            // One gradient from the crop to the bar's label, opaque at its end:
+            // the chips dissolve right up to the label, with no solid band of
+            // bare panel - no gap - between the fade and the label, and no
+            // sliver of chip (the `+` above all) peeking through.
+            let x0 = (sec_rect.right() - fw).max(sec_rect.left());
+            let x1 = fade_to.max(sec_rect.right() + 1.0);
+            paint_h_gradient(
+                ui.painter(),
+                egui::pos2(x0, sec_rect.top()),
+                egui::pos2(x1, sec_rect.bottom()),
+                egui::Color32::TRANSPARENT, fill, fill, egui::Color32::TRANSPARENT,
+            );
+        }
+        if fade_l {
+            // Anchored on the Devices tab's published right edge, not the crop's:
+            // the whole band between the tab and the section - clearance, spacing
+            // and clipped chips alike - dissolves into the crop, mirroring the
+            // right side: no bare panel shows on either edge.
+            let x0 = fade_from.max(sec_rect.left() - FADE_W * 2.0);
+            let x1 = (sec_rect.left() + fw).min(sec_rect.right());
+            if x1 > x0 + 1.0 {
+                paint_h_gradient(
+                    ui.painter(),
+                    egui::pos2(x0, sec_rect.top()),
+                    egui::pos2(x1, sec_rect.bottom()),
+                    fill, egui::Color32::TRANSPARENT, egui::Color32::TRANSPARENT, fill,
+                );
+            }
+        }
+    }
+    if let Some(act) = out.inner.inner {
+        canvas.layer_act(scope, act);
+    }
+    w
+}
+
+/// Which edges of the section crop content: right while the scroll can go on,
+/// left once it has. The fades show only where something is actually out of view,
+/// so a section scrolled to the end fades its left side alone - and one that fits
+/// fades neither.
+fn fade_edges(content: f32, viewport: f32, offset: f32) -> (bool, bool) {
+    let max = (content - viewport).max(0.0);
+    (offset > 0.5, offset < max - 0.5)
+}
+
+/// The surface the top row sits on: the central panel's fill, and under see-through
+/// the base colour at the alpha app.rs paints the center area with - so a fade into
+/// it seams in rather than leaving a solid band over the desktop.
+fn easy_panel_fill(ui: &egui::Ui) -> egui::Color32 {
+    let see_through = ui.ctx().data(|d| d.get_temp::<bool>(
+        egui::Id::new(crate::canvas::SEE_THROUGH_DATA_KEY))).unwrap_or(false);
+    if !see_through {
+        return ui.visuals().panel_fill;
+    }
+    let alpha = ui.ctx().data(|d| d.get_temp::<f32>(
+        egui::Id::new(crate::canvas::SEE_THROUGH_ALPHA_KEY))).unwrap_or(1.0).clamp(0.0, 1.0);
+    let base = ui.visuals().extreme_bg_color;
+    egui::Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), (alpha * 255.0) as u8)
+}
+
+/// A two-triangle horizontal gradient quad; the corner colours are tl, tr, br, bl.
+/// Local to the Easy panel, as the tab bar keeps its own copy in app::chrome.
+fn paint_h_gradient(
+    painter: &egui::Painter,
+    tl: egui::Pos2,
+    br: egui::Pos2,
+    c_tl: egui::Color32, c_tr: egui::Color32, c_br: egui::Color32, c_bl: egui::Color32,
+) {
+    use egui::epaint::{Mesh, Vertex};
+    let mut mesh = Mesh::default();
+    let uv = egui::epaint::WHITE_UV;
+    let tr = egui::pos2(br.x, tl.y);
+    let bl = egui::pos2(tl.x, br.y);
+    let i = mesh.vertices.len() as u32;
+    mesh.vertices.push(Vertex { pos: tl, uv, color: c_tl });
+    mesh.vertices.push(Vertex { pos: tr, uv, color: c_tr });
+    mesh.vertices.push(Vertex { pos: br, uv, color: c_br });
+    mesh.vertices.push(Vertex { pos: bl, uv, color: c_bl });
+    mesh.indices.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
+    painter.add(mesh);
+}
+
 /// Result bundle from rendering the dropdown pill bar.
 struct PresetBarResult {
     /// Full pill-bar rect in screen coords, INCLUDING the star slot
@@ -717,6 +987,7 @@ fn preset_dropdown_bar(
     // outputs (computed below) drive the state transition.
     let mut rename_commit: Option<String> = None;
     let mut rename_cancel = false;
+    let mut name_elided = false;
     if editing {
         let buffer_key = egui::Id::new("__preset_bar_inline_edit_buffer");
         // Pull the active edit buffer from ctx data so it survives
@@ -767,13 +1038,29 @@ fn preset_dropdown_bar(
         } else {
             name_display.to_string()
         };
-        ui.painter().text(
-            name_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            &name_text,
-            crate::settings::ui_font(15.0),
-            ui.visuals().strong_text_color(),
+        // The name gets the slot between the chevron and the star and no more: a long
+        // title elides there, the whole title in the bar's hover.
+        let mut job = egui::text::LayoutJob::single_section(
+            name_text,
+            egui::TextFormat {
+                font_id: crate::settings::ui_font(15.0),
+                color: ui.visuals().strong_text_color(),
+                ..Default::default()
+            },
         );
+        job.wrap = egui::text::TextWrapping {
+            max_width: name_rect.width().max(10.0),
+            max_rows: 1,
+            break_anywhere: false,
+            overflow_character: Some('…'),
+        };
+        let galley = ui.painter().layout_job(job);
+        name_elided = galley.elided;
+        let gpos = egui::pos2(
+            name_rect.center().x - galley.size().x / 2.0,
+            name_rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().with_clip_rect(rect).galley(gpos, galley, ui.visuals().strong_text_color());
     }
 
     // Click sensing. Skip entirely while editing so the TextEdit
@@ -801,6 +1088,15 @@ fn preset_dropdown_bar(
         let bc = bar_resp.clicked() && !ndc && !nac;
         (bc, ndc, nac)
     };
+
+    // The elided title, whole, on hovering the bar.
+    if name_elided && !editing {
+        ui.interact(
+            egui::Rect::from_min_max(rect.min, egui::pos2(star_rect.left() - 2.0, rect.bottom())),
+            ui.id().with("easy_preset_bar_name_tip"),
+            egui::Sense::hover(),
+        ).on_hover_text(name_display);
+    }
 
     PresetBarResult {
         bar_rect: rect,
@@ -1127,11 +1423,26 @@ fn preset_row(
     } else {
         p.display_name.clone()
     };
-    ui.painter().text(
-        egui::pos2(text_x, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        &name_text,
-        crate::settings::ui_font(13.0),
+    // A long title elides at the star slot - the row keeps its width and the list
+    // stays readable - with the whole title in the row's hover.
+    let mut job = egui::text::LayoutJob::single_section(
+        name_text,
+        egui::TextFormat {
+            font_id: crate::settings::ui_font(13.0),
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: (star_rect.left() - 2.0 - text_x).max(10.0),
+        max_rows: 1,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    let name_galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        egui::pos2(text_x, rect.center().y - name_galley.size().y / 2.0),
+        name_galley.clone(),
         ui.visuals().text_color(),
     );
 
@@ -1147,6 +1458,9 @@ fn preset_row(
             RowAction::ToggleFavorite => RowAction::ToggleFavorite, // star wins if it was clicked
             _                          => RowAction::Pick,
         };
+    }
+    if name_galley.elided {
+        pick_resp.on_hover_text(p.display_name.as_str());
     }
     // Silence unused warning when the row_id isn't otherwise consumed.
     let _ = row_id;
@@ -3844,5 +4158,386 @@ mod layout_editor_shots {
             shot.save(&ctx, &shapes, screen, 1.0, &path).expect("the picture saves");
             println!("{}", path.display());
         }
+    }
+}
+#[cfg(test)]
+mod subpatch_layers_row_tests {
+    use super::*;
+
+    /// One sub-patch carrying `layers`, the Easy center panel drawn on a window `w`
+    /// wide. Hands back each frame's shapes, to read where the row landed things.
+    struct Row {
+        ctx: egui::Context,
+        canvas: Canvas,
+        easy_state: EasyState,
+        overlay: crate::canvas::OverlayLayout,
+        config: crate::canvas::OverlayLayout,
+        nav: crate::gamepad_nav::GamepadNav,
+        favorites: Vec<std::path::PathBuf>,
+        screen: egui::Rect,
+        t: u32,
+        shot: crate::canvas::shot::Shot,
+    }
+
+    impl Row {
+        fn new(layers: Vec<crate::layers::Layer>, w: f32) -> Self {
+            let desc = flexinput_modules::all_modules()
+                .into_iter()
+                .map(|r| r.descriptor)
+                .find(|d| d.id == "subpatch")
+                .expect("the sub-patch module");
+            let ctx = egui::Context::default();
+            crate::app::fonts::setup_fonts(&ctx);
+            let mut canvas = Canvas::new();
+            let oid = canvas.snarl.insert_node(egui::pos2(0.0, 0.0), NodeData::from(&desc));
+            if let Some(n) = canvas.snarl.get_node_mut(oid) {
+                let mut sp = UiSubPatch::default();
+                sp.display_name = "Shooter".into();
+                sp.layers = layers;
+                n.subpatch = Some(Box::new(sp));
+            }
+            Self {
+                ctx,
+                canvas,
+                easy_state: EasyState::default(),
+                overlay: Default::default(),
+                config: Default::default(),
+                nav: Default::default(),
+                favorites: Vec::new(),
+                screen: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 500.0)),
+                t: 0,
+                shot: Default::default(),
+            }
+        }
+
+        fn frame(&mut self) -> Vec<egui::epaint::ClippedShape> {
+            self.frame_ev(Vec::new())
+        }
+
+        fn frame_ev(&mut self, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+            self.t += 1;
+            let raw = egui::RawInput {
+                screen_rect: Some(self.screen),
+                time: Some(self.t as f64 / 30.0),
+                events,
+                ..Default::default()
+            };
+            let Self { ctx, canvas, easy_state, overlay, config, nav, favorites, shot, .. } = self;
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show(ui, canvas, easy_state, overlay, config, None, Default::default(),
+                        &[], &[], &Default::default(), &Default::default(),
+                        &Default::default(), &Default::default(), favorites, nav);
+                });
+            });
+            shot.absorb(&out.textures_delta);
+            out.shapes
+        }
+
+        /// `n` frames, so the layout's animations settle and the last frame is read.
+        fn settle(&mut self, n: u32) -> Vec<egui::epaint::ClippedShape> {
+            let mut shapes = Vec::new();
+            for _ in 0..n {
+                shapes = self.frame();
+            }
+            shapes
+        }
+    }
+
+    fn layer(id: &str, name: &str) -> crate::layers::Layer {
+        crate::layers::Layer { id: id.into(), name: name.into(), ..Default::default() }
+    }
+
+    /// Every painted text with the rect it's visible in (its own rect cut to its
+    /// clip): shapes fully outside their clip are culled, so a cropped chip's text
+    /// and the section's off-screen measure pass disappear from this list.
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+        fn walk(s: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(t) => {
+                    let vis = t.galley.rect.translate(t.pos.to_vec2()).intersect(clip);
+                    if vis.is_positive() {
+                        out.push((t.galley.text().to_string(), vis));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, &mut out));
+        out
+    }
+
+    /// Every painted fade: a plain 4-vertex mesh, no texture (the Save/Load glyphs
+    /// are 4-vertex image quads, and the presets list a floating Area, below).
+    fn meshes(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
+        fn walk(s: &egui::Shape, clip: egui::Rect, out: &mut Vec<egui::Rect>) {
+            match s {
+                egui::Shape::Mesh(m) if clip.is_positive() && m.vertices.len() == 4
+                    && m.texture_id == egui::TextureId::default() => out.push(m.calc_bounds()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, &mut out));
+        out
+    }
+
+    /// The top strip's band: the preset bar's row, above the separator.
+    const ROW_TOP: f32 = 6.0;
+    const ROW_BOT: f32 = 48.0;
+
+    fn in_row(r: &egui::Rect) -> bool {
+        r.top() >= ROW_TOP && r.bottom() <= ROW_BOT && r.width() > 0.0
+    }
+
+    fn label_rect(shapes: &[egui::epaint::ClippedShape]) -> egui::Rect {
+        texts(shapes).iter().find(|(t, _)| t == "Preset:").expect("the label shows").1
+    }
+
+    /// Every layer's chip shows, in a row that has room: no fade, and every chip
+    /// lands left of the "Preset:" label.
+    #[test]
+    fn every_layer_shows_when_there_is_room() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let names = ["Aim", "Driving", "Menus"];
+        let mut row = Row::new(names.iter().map(|n| layer("l", n)).collect(), 1100.0);
+        let shapes = row.settle(12);
+        let ts = texts(&shapes);
+        for n in names {
+            assert!(ts.iter().any(|(t, r)| t == n && in_row(r)), "the {n} chip shows in the row");
+        }
+        let preset = label_rect(&shapes);
+        for (t, r) in ts.iter().filter(|(t, _)| names.contains(&t.as_str())) {
+            assert!(r.right() < preset.left(), "{t} sits left of the Preset label: {r:?} vs {preset:?}");
+        }
+        assert!(!meshes(&shapes).iter().any(in_row), "no fade with room to spare");
+    }
+
+    /// While a new layer's chip still fits beside the bar at its usual centered,
+    /// full-width place, adding layers doesn't touch the bar: at the same width,
+    /// an empty sub-patch and a two-layer one land the label on the same point.
+    #[test]
+    fn the_bar_doesnt_budge_while_a_new_layer_fits() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let empty = Row::new(Vec::new(), 1400.0).settle(12);
+        let two = Row::new(
+            ["Aim", "Driving"].iter().map(|n| layer("l", n)).collect(), 1400.0,
+        ).settle(12);
+        let (a, b) = (label_rect(&empty), label_rect(&two));
+        assert!((a.left() - b.left()).abs() < 0.5,
+            "the label sits put: {a:?} vs {b:?}");
+        let ts = texts(&two);
+        for n in ["Aim", "Driving"] {
+            assert!(ts.iter().any(|(t, r)| t == n && in_row(r)), "the {n} chip shows");
+        }
+        assert!(!meshes(&two).iter().any(in_row), "and no crop: both chips fit");
+    }
+
+    /// No layers: the row ends where a layer would be added - the `+ Layer` chip
+    /// shows on the panel, not only on the canvas header.
+    #[test]
+    fn the_add_chip_shows_without_layers() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let shapes = Row::new(Vec::new(), 1400.0).settle(12);
+        let ts = texts(&shapes);
+        assert!(ts.iter().any(|(t, r)| t == "+ Layer" && in_row(r)), "the add chip shows in the row");
+        assert!(!meshes(&shapes).iter().any(in_row), "no fade for one chip");
+    }
+
+    /// A bar that's full can't take one more layer beside it: the layers outgrow the
+    /// centered slack, so the bar slides right, flush against the mode buttons.
+    #[test]
+    fn a_crowded_row_slides_the_bar_right() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let four = Row::new(
+            ["Aim", "Driving", "Menus", "Rain"].iter().map(|n| layer("l", n)).collect(), 1400.0,
+        ).settle(12);
+        let empty = Row::new(Vec::new(), 1400.0).settle(12);
+        let (a, b) = (label_rect(&empty), label_rect(&four));
+        assert!(b.left() > a.left() + 20.0,
+            "the bar slid right for the layers: {a:?} -> {b:?}");
+        // Flush against the mode buttons: the Save/Load pair ends near the row's
+        // right edge, with the buttons' space beyond.
+        let ts = texts(&four);
+        for n in ["Aim", "Driving", "Menus", "Rain"] {
+            assert!(ts.iter().any(|(t, r)| t == n && in_row(r)), "the {n} chip shows");
+        }
+        assert!(!meshes(&four).iter().any(in_row), "all four fit in the room won");
+    }
+
+    /// Squeezed, the chips clip: at least one chip's text is cropped out, the crop
+    /// edge fades, and the fade ends left of the "Preset:" label, where it shows.
+    #[test]
+    fn squeezed_layers_clip_and_fade_before_the_label() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let names = ["Aim", "Driving", "Menus"];
+        let mut row = Row::new(names.iter().map(|n| layer("l", n)).collect(), 520.0);
+        let shapes = row.settle(12);
+        let ts = texts(&shapes);
+        let preset = ts.iter().find(|(t, _)| t == "Preset:").map(|(_, r)| *r);
+        let cropped = names.iter()
+            .filter(|n| !ts.iter().any(|(t, r)| t == *n && in_row(r)))
+            .count();
+        assert!(cropped > 0, "a squeezed row crops at least one chip");
+        assert!(meshes(&shapes).iter().any(in_row), "the crop edge fades");
+        if let Some(preset) = preset {
+            for m in meshes(&shapes).iter().filter(|r| in_row(r)) {
+                assert!(m.right() <= preset.left() + 0.5,
+                    "the fade ends at the section's edge, left of the label: {m:?} vs {preset:?}");
+            }
+        }
+    }
+
+    /// Shifted, the preset section (label, bar, Save/Load) keeps a third of the
+    /// window - the bar's pill, the name's room - and the layers clip to a couple
+    /// of chips with the rest behind the scroll bar.
+    #[test]
+    fn the_bar_keeps_its_third() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let six = ["Aim", "Driving", "Menus", "Rain", "Night", "Boost"];
+        let mut row = Row::new(six.iter().map(|n| layer("l", n)).collect(), 470.0);
+        let shapes = row.settle(12);
+        let ts = texts(&shapes);
+        // The section's span: the label's left to the row's right (the bar's
+        // buttons end at the row, the mode buttons own the strip beyond it).
+        let label = ts.iter().find(|(t, _)| t == "Preset:").expect("the label shows").1;
+        let row_right = 470.0 - 8.0; // the central panel's margin
+        let section = row_right - label.left();
+        assert!(section >= 470.0 / 3.0 - 2.0,
+            "the preset section keeps a third of the window: {section:.0} of 470");
+        // And the layers keep room for two chips out of the rest.
+        assert!(ts.iter().any(|(t, r)| t == "Aim" && in_row(r)), "the first chip shows");
+        assert!(ts.iter().any(|(t, r)| t == "Driving" && in_row(r)), "the second chip shows");
+        // The rest of the six are past the section's edge: cropped, faded, scrollable.
+        assert!(meshes(&shapes).iter().any(in_row), "the crop fades");
+    }
+
+    /// Scrolled to the end, the left fade covers the whole band from the tab's
+    /// side to the crop's reveal, and the right fade is gone (nothing past it).
+    #[test]
+    fn the_left_fade_covers_the_band_when_scrolled() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let six = ["Aim", "Driving", "Menus", "Rain", "Night", "Boost"];
+        let mut row = Row::new(six.iter().map(|n| layer("l", n)).collect(), 470.0);
+        row.settle(8);
+        // Hover the strip and shift-wheel across (shift swaps the wheel to x).
+        for _ in 0..8 {
+            row.frame_ev(vec![
+                egui::Event::PointerMoved(egui::pos2(60.0, 24.0)),
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(120.0, 0.0), modifiers: egui::Modifiers::SHIFT },
+            ]);
+        }
+        let shapes = row.settle(2);
+        let in_row = meshes(&shapes).into_iter().filter(|r| in_row(r)).collect::<Vec<_>>();
+        assert_eq!(in_row.len(), 1, "scrolled to the end: the left fade alone");
+        let l = &in_row[0];
+        assert!(l.left() <= 36.0,
+            "the fade starts at the Devices tab's edge, no gap: {l:?}");
+        assert!(l.right() >= 50.0, "the fade reaches into the chips: {l:?}");
+    }
+
+    /// The crop edges follow the scroll: right only while chips are past it, left
+    /// only once scrolled in; at either end, on one side alone; fitting whole,
+    /// on neither.
+    #[test]
+    fn the_fades_follow_the_scroll() {
+        assert_eq!(fade_edges(300.0, 400.0, 0.0), (false, false), "fits whole: no fades");
+        assert_eq!(fade_edges(500.0, 400.0, 0.0), (false, true), "at the start: right only");
+        assert_eq!(fade_edges(500.0, 400.0, 50.0), (true, true), "mid-scroll: both");
+        assert_eq!(fade_edges(500.0, 400.0, 99.6), (true, false), "at the end: left only");
+        assert_eq!(fade_edges(500.0, 400.0, 100.0), (true, false), "past the end: left only");
+    }
+
+    /// The strip scrolled to the end: the left fade, for checking by eye:
+    /// `cargo test -p flexinput-ui --lib shoot_easy_layers_scrolled -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn shoot_easy_layers_scrolled() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let six = ["Aim", "Driving", "Menus", "Rain", "Night", "Boost"];
+        let mut row = Row::new(six.iter().map(|n| layer("l", n)).collect(), 470.0);
+        row.settle(8);
+        for _ in 0..8 {
+            row.frame_ev(vec![
+                egui::Event::PointerMoved(egui::pos2(60.0, 24.0)),
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(120.0, 0.0), modifiers: egui::Modifiers::SHIFT },
+            ]);
+        }
+        let shapes = row.settle(2);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/module_shots/easy_layers_470_scrolled.png");
+        row.shot.save(&row.ctx, &shapes, row.screen, 1.0, &path).expect("the picture saves");
+        println!("{}", path.display());
+    }
+
+    /// Pictures of the row with six layers, at widths where it fits, slides and
+    /// clips, and squeezes to the bar's third, for checking by eye:
+    /// `cargo test -p flexinput-ui --lib shoot_easy_layers -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn shoot_easy_layers() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for w in [1400.0, 900.0, 620.0, 470.0] {
+            let mut row = Row::new(
+                ["Aim", "Driving", "Menus", "Rain", "Night", "Boost"].iter()
+                    .map(|n| layer("l", n)).collect(),
+                w,
+            );
+            let shapes = row.settle(12);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/module_shots")
+                .join(format!("easy_layers_{}.png", w as i32));
+            row.shot.save(&row.ctx, &shapes, row.screen, 1.0, &path).expect("the picture saves");
+            println!("{}", path.display());
+        }
+    }
+
+    /// The user's scenario: Easy mode with the Devices panel expanded at the
+    /// window's floor, five layers on the shown sub-patch - the panel geometry
+    /// mirrored from app.rs's Easy layout (fixed 280 pt panel + 6 pt gap inside
+    /// the 8 pt central margin). One picture, `easy_panel_open_1124.png`:
+    /// `cargo test -p flexinput-ui --lib shoot_easy_panel_open -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn shoot_easy_panel_open() {
+        let _index = super::super::presets::INDEX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let names = ["Layer 1", "Layer 2", "Layer 3", "Layer 4", "Layer 5"];
+        let mut row = Row::new(names.iter().map(|n| layer("l", n)).collect(), 1124.0);
+        row.settle(12);
+        // Mirror app.rs's Easy geometry: central margin 8, panel 280, gap 6.
+        let total = egui::Rect::from_min_size(egui::pos2(8.0, 8.0), egui::vec2(1108.0, 604.0));
+        let center_rect = egui::Rect::from_min_size(
+            egui::pos2(total.min.x + 280.0 + 6.0, total.min.y),
+            egui::vec2(total.width() - 280.0 - 6.0, total.height()),
+        );
+        let ctx = egui::Context::default();
+        crate::app::fonts::setup_fonts(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1124.0, 620.0))),
+            time: Some(1.0),
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut ch = ui.new_child(egui::UiBuilder::new().max_rect(center_rect));
+                show(&mut ch, &mut row.canvas, &mut row.easy_state, &mut row.overlay,
+                    &mut row.config, None, Default::default(), &[], &[],
+                    &Default::default(), &Default::default(), &Default::default(),
+                    &Default::default(), &mut row.favorites, &mut row.nav);
+            });
+        });
+        let mut shot = crate::canvas::shot::Shot::default();
+        shot.absorb(&out.textures_delta);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/module_shots/easy_panel_open_1124.png");
+        shot.save(&ctx, &out.shapes,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1124.0, 620.0)),
+            1.0, &path).expect("the picture saves");
+        println!("{}", path.display());
     }
 }

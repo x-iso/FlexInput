@@ -1261,6 +1261,12 @@ pub fn chips(
 ) -> Option<LayerAct> {
     let mut act = None;
     let font = egui::FontId::proportional(crate::settings::ui_size(12.0));
+    // Chips appear as an animated count: a layer added now slides its pill open at
+    // the end of the row and pushes the `+` along - in the Easy top panel, the tab
+    // bar and a sub-patch's canvas header alike, since all of them lay chips out
+    // here.
+    let shown = ui.ctx().animate_value_with_time(
+        egui::Id::new(("layers_chips_count", salt)), layers.len() as f32, 0.18);
     for (i, layer) in layers.iter().enumerate() {
         let color = layer_color(layer, i);
         let on = active.iter().any(|a| a == &layer.id);
@@ -1271,7 +1277,16 @@ pub fn chips(
         let pad = egui::vec2(8.0, 3.0);
         let icon_w = if crate::macro_icons::is_icon_key(&layer.icon) { font.size + 4.0 } else { 0.0 };
         let size = galley.size() + pad * 2.0 + egui::vec2(icon_w, 0.0);
+        // Chip `i` shows `(shown - i)` of its width: nothing until the animation
+        // reaches it, all of it once past. The clip crops the pill's picture to
+        // what's revealed, so it opens left to right.
+        let frac = (shown - i as f32).clamp(0.0, 1.0);
+        let size = if frac < 1.0 { egui::vec2(size.x * frac, size.y) } else { size };
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        let clip = ui.clip_rect();
+        if frac < 1.0 {
+            ui.set_clip_rect(clip.intersect(rect));
+        }
         let radius = egui::CornerRadius::same((size.y / 2.0) as u8);
         if on {
             ui.painter().rect_filled(rect, radius, color);
@@ -1286,6 +1301,9 @@ pub fn chips(
             crate::macro_icons::paint_icon(ui.ctx(), ui.painter(), &layer.icon, r.translate(egui::vec2(0.0, (galley.size().y - font.size) * 0.5)), text_color);
         }
         ui.painter().galley(rect.min + pad + egui::vec2(icon_w, 0.0), galley, text_color);
+        if frac < 1.0 {
+            ui.set_clip_rect(clip);
+        }
         if resp.hovered() {
             let pass = ui.ctx().cumulative_pass_nr();
             ui.ctx().data_mut(|d| d.insert_temp(preview_id(), (pass, layer.id.clone())));
