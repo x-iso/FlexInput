@@ -499,6 +499,34 @@ pub(crate) fn paint_tab_gradient_quad(
 
 // ── Custom title bar ──────────────────────────────────────────────────────────
 
+// The reach of the frame's resize, in points: a thin band along each
+// edge, widened into a square at the corners (Win32's `HTTOPLEFT` family,
+// ~12 px). The title bar defers to these zones - see `top_band` in
+// `show_title_bar`: a press inside them must not enter the caption-move
+// loop, which is modal and would swallow the queued `BeginResize`.
+pub(crate) const RESIZE_EDGE_BAND: f32 = 6.0;
+pub(crate) const RESIZE_CORNER_BAND: f32 = 12.0;
+
+/// The resize direction for a pointer inside the frame's edge/corner
+/// bands, corners winning over edges. Single source of truth: the resize
+/// sender and the bar's drag suppression must claim the same zones.
+pub(crate) fn resize_direction_at(
+    screen: egui::Rect,
+    pos: egui::Pos2,
+) -> Option<egui::ResizeDirection> {
+    use egui::ResizeDirection::*;
+    let (c, e) = (RESIZE_CORNER_BAND, RESIZE_EDGE_BAND);
+    if pos.x < screen.left() + c && pos.y < screen.top() + c { return Some(NorthWest); }
+    if pos.x > screen.right() - c && pos.y < screen.top() + c { return Some(NorthEast); }
+    if pos.x < screen.left() + c && pos.y > screen.bottom() - c { return Some(SouthWest); }
+    if pos.x > screen.right() - c && pos.y > screen.bottom() - c { return Some(SouthEast); }
+    if pos.x < screen.left() + e { return Some(West); }
+    if pos.x > screen.right() - e { return Some(East); }
+    if pos.y < screen.top() + e { return Some(North); }
+    if pos.y > screen.bottom() - e { return Some(South); }
+    None
+}
+
 pub(crate) fn handle_window_resize(ctx: &egui::Context) {
     // Skip edge-resize hit-testing when OS-maximized.
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -508,23 +536,7 @@ pub(crate) fn handle_window_resize(ctx: &egui::Context) {
     let (pointer_pos, primary_pressed) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed()));
     let Some(pos) = pointer_pos else { return };
 
-    const BORDER: f32 = 6.0;
-    let on_l = pos.x < screen.left()   + BORDER;
-    let on_r = pos.x > screen.right()  - BORDER;
-    let on_t = pos.y < screen.top()    + BORDER;
-    let on_b = pos.y > screen.bottom() - BORDER;
-
-    let dir = match (on_l, on_r, on_t, on_b) {
-        (true,  false, true,  false) => Some(egui::ResizeDirection::NorthWest),
-        (false, true,  true,  false) => Some(egui::ResizeDirection::NorthEast),
-        (true,  false, false, true ) => Some(egui::ResizeDirection::SouthWest),
-        (false, true,  false, true ) => Some(egui::ResizeDirection::SouthEast),
-        (true,  false, false, false) => Some(egui::ResizeDirection::West),
-        (false, true,  false, false) => Some(egui::ResizeDirection::East),
-        (false, false, true,  false) => Some(egui::ResizeDirection::North),
-        (false, false, false, true ) => Some(egui::ResizeDirection::South),
-        _ => None,
-    };
+    let dir = resize_direction_at(screen, pos);
 
     if let Some(dir) = dir {
         let cursor = match dir {
@@ -1034,16 +1046,37 @@ pub(crate) fn show_title_bar(
     // button and the drag to the bar), and a Wayland/X11 move hands the
     // pointer to the compositor at once, so the release never comes back and
     // no title-bar button could be clicked. There, wait for real travel.
+    // The top edge and top corners belong to the resize bands, not the
+    // caption. Win32's caption loop is modal and blocks the viewport-command
+    // queue, so a StartDrag fired on a band press swallows the BeginResize
+    // `handle_window_resize` queues this frame: the window moves instead of
+    // resizing. Yield band presses to the frame. Native corners don't
+    // maximize on double-click; the top edge does - suppress on corners only.
+    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let (top_band, corner_band) = if maximized {
+        (false, false) // maximized: resize is skipped, bar keeps full drag
+    } else {
+        let scr = ctx.viewport_rect();
+        ctx.input(|i| i.pointer.hover_pos())
+            .map(|p| match resize_direction_at(scr, p) {
+                Some(egui::ResizeDirection::North) => (true, false),
+                Some(egui::ResizeDirection::NorthWest)
+                | Some(egui::ResizeDirection::NorthEast) => (true, true),
+                _ => (false, false),
+            })
+            .unwrap_or((false, false))
+    };
     #[cfg(windows)]
-    let start_drag = drag.is_pointer_button_down_on()
+    let start_drag = !top_band
+        && drag.is_pointer_button_down_on()
         && ctx.input(|i| i.pointer.primary_pressed());
     #[cfg(not(windows))]
-    let start_drag = drag.drag_started_by(egui::PointerButton::Primary);
+    let start_drag = !top_band
+        && drag.drag_started_by(egui::PointerButton::Primary);
     if start_drag {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
-    if drag.double_clicked() {
-        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    if !corner_band && drag.double_clicked() {
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
     }
 }
@@ -1051,6 +1084,102 @@ pub(crate) fn show_title_bar(
 #[cfg(test)]
 mod title_bar_shots {
     use super::*;
+
+    /// Band geometry: corner squares (12 pt) beat edge strips (6 pt);
+    /// past the corners, an edge press at y 9 is outside the 6 pt strip.
+    #[test]
+    fn the_corner_bands_are_wider_than_the_edges() {
+        use egui::ResizeDirection::*;
+        let s = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        assert_eq!(resize_direction_at(s, egui::pos2(9.0, 9.0)), Some(NorthWest));
+        assert_eq!(resize_direction_at(s, egui::pos2(791.0, 9.0)), Some(NorthEast));
+        assert_eq!(resize_direction_at(s, egui::pos2(9.0, 591.0)), Some(SouthWest));
+        assert_eq!(resize_direction_at(s, egui::pos2(791.0, 591.0)), Some(SouthEast));
+        assert_eq!(resize_direction_at(s, egui::pos2(9.0, 20.0)), None,
+            "out of the corner square, 20 pt deep: past the 6 pt edge band");
+        assert_eq!(resize_direction_at(s, egui::pos2(400.0, 4.0)), Some(North));
+        assert_eq!(resize_direction_at(s, egui::pos2(3.0, 300.0)), Some(West));
+        assert_eq!(resize_direction_at(s, egui::pos2(797.0, 300.0)), Some(East));
+        assert_eq!(resize_direction_at(s, egui::pos2(400.0, 20.0)), None);
+    }
+
+    /// The top corners and top edge resize: the press queues BeginResize
+    /// and stays out of the caption's StartDrag; the bar's middle moves.
+    /// (cfg(windows): the bar fires StartDrag on press only there; the
+    /// band suppression is the same on all platforms.)
+    #[cfg(windows)]
+    #[test]
+    fn the_top_bands_resize_and_the_bar_moves() {
+        use egui::{ResizeDirection::*, ViewportCommand::*};
+        let press = |pos: egui::Pos2| -> Vec<egui::ViewportCommand> {
+            let ctx = egui::Context::default();
+            crate::app::fonts::setup_fonts(&ctx);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+            let draw = |ctx: &egui::Context| {
+                egui::TopBottomPanel::top("tb")
+                    .exact_height(32.0)
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        // One flag per &mut bool the bar takes; `each_mut` keeps
+                        // the borrows disjoint.
+                        let mut f = [false; 16];
+                        let [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10,
+                             f11, f12, f13, f14, f15] = f.each_mut();
+                        let mut ps = crate::app::PanicShortcut::default();
+                        let shared = std::sync::Arc::new(std::sync::RwLock::new(ps.clone()));
+                        show_title_bar(
+                            ui, ctx,
+                            f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10,
+                            true, true, &None,
+                            &mut ps, f11, f12, &shared,
+                            f13, f14, true, true, f15,
+                            crate::settings::UiMode::Easy, &mut None,
+                        );
+                    });
+                handle_window_resize(ctx);
+            };
+            let frame = |events: Vec<egui::Event>| egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            // Hover frame: the bar's drag response enters `id_at` (egui
+            // computes `hovered` from last frame's rects), then press.
+            ctx.run(frame(vec![egui::Event::PointerMoved(pos)]), draw);
+            let out = ctx.run(
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::default(),
+                    },
+                ]),
+                draw,
+            );
+            out.viewport_output
+                .values()
+                .flat_map(|o| o.commands.iter().cloned())
+                .collect()
+        };
+        let has_resize = |cs: &[egui::ViewportCommand], d: egui::ResizeDirection| {
+            cs.iter().any(|c| matches!(c, BeginResize(g) if *g == d))
+        };
+        let tl = press(egui::pos2(4.0, 4.0));
+        assert!(has_resize(&tl, NorthWest), "the top-left corner resizes: {tl:?}");
+        assert!(!tl.contains(&StartDrag), "the top-left corner does not move: {tl:?}");
+        let tr = press(egui::pos2(1276.0, 4.0));
+        assert!(has_resize(&tr, NorthEast), "the top-right corner resizes: {tr:?}");
+        assert!(!tr.contains(&StartDrag), "the top-right corner does not move: {tr:?}");
+        let top = press(egui::pos2(640.0, 3.0));
+        assert!(has_resize(&top, North), "the top edge resizes: {top:?}");
+        assert!(!top.contains(&StartDrag), "the top edge does not move: {top:?}");
+        let mid = press(egui::pos2(450.0, 16.0));
+        assert!(mid.contains(&StartDrag), "the bar's middle moves the window: {mid:?}");
+        assert!(mid.iter().all(|c| !matches!(c, BeginResize(_))),
+            "the bar's middle does not resize: {mid:?}");
+    }
 
     /// The title bar at three widths: the window's floor should sit where the
     /// centered title clears the left cluster's monitor picker and the panic

@@ -114,17 +114,20 @@ All notable changes to FlexInput are documented here. This project adheres to
   frame: the title group clears the left cluster on its left and the panic
   strip on its right, at any UI scale.
 
+- **Updated default presets** Some elements in existing presets were updated to new style and one redundant preset was removed.
+
 ### Fixed
 
-- **Deleting a warm-up profile left its offsets stuck on the pad.** The live
-  compensation REPLACES the pad's static `gyro_offset`, and the model runs
-  in the engine keyed by device — deleting the capture removed it from app
-  data while the engine went on applying the missing profile: the pad stayed
-  biased, a plain `start` calibration had no effect against the override,
-  and nothing in the Calibration window said why. Deletion now drops every
-  live model that resolves to that capture (by pick or by model default),
-  and picking a different profile moves a live pad's model to it at its
-  current warm state — the switch lands now, not at the next connect.
+- **The window's upper corners resize, as the lower ones always did.**
+  The frame's resize bands ran along all four edges, and the corners got a
+  wider square band, native's hit-test; the title bar claimed those presses
+  first - Win32's caption-move loop is modal, and it swallows the resize
+  command queued behind it - so a drag at a top corner moved the window.
+  The bar now yields the top edge and its corners to the frame: press one
+  and the OS's diagonal-resize loop takes over, the resize cursor shows
+  there, and a double-click at a corner no longer maximizes (the top edge
+  still does, native's rule).
+
 - **JSM: a diagonal works whichever way round the two buttons are pressed, and its partner
   no longer has to be bound.** A button that sits in two diagonals — a Joy-Con's SR beside
   each stick click, one D-pad direction in JoyShockMapper's own dpad wheel (`UP*RIGHT`,

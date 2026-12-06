@@ -3024,31 +3024,63 @@ mod subpatch_bus_tests {
         assert_eq!(legend(knob_scope).name, "Multiply");
     }
 
-    /// The presets' gyro curves take the 3DOF through a gate (a Multiply, and in
-    /// one a filter branch of Selector and Split). They read in °/s, and the
-    /// engine runs them on the ranges they already had.
+    /// Every stock preset's gyro curves take the 3DOF through their gates (a
+    /// Multiply, and in some a filter branch of Selector and Split): they read
+    /// in °/s, and the engine runs them on the ranges the preset stores. Swept
+    /// over the factory folder, so presets ship and retire and the sweep
+    /// follows; a preset without a gyro curve (the JSM setup) is not this
+    /// test's business.
     #[test]
     fn the_presets_gyro_curves_keep_their_source_and_their_response() {
         use crate::canvas::viewer::{refresh_motion_units, MotionUnit};
-        for name in ["General purpose preset", "General purpose preset with RWS"] {
-            let path = format!("{}/../../app/assets/sub-patches/{name}.fxsp", env!("CARGO_MANIFEST_DIR"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../app/assets/sub-patches");
+        let mut swept = 0;
+        for entry in std::fs::read_dir(&dir).expect("the preset folder is there").flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("fxsp") { continue; }
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_string();
             let json = std::fs::read_to_string(&path).expect("the preset is there");
             let file: crate::app::subpatch::SubPatchFile = serde_json::from_str(&json).expect("it parses");
             let mut snarl = *file.sub_patch.snarl;
             refresh_motion_units(&mut snarl);
-            let curve = snarl.nodes_ids_data()
-                .find(|(_, n)| n.value.display_name == "Gyro Response Curve")
+            let curves: Vec<egui_snarl::NodeId> = snarl.nodes_ids_data()
+                .filter(|(_, n)| n.value.display_name == "Gyro Response Curve")
                 .map(|(id, _)| id)
-                .expect("the preset has its gyro curve");
-            let n = snarl.get_node(curve).unwrap();
-            assert_eq!(MotionUnit::of(n), Some(MotionUnit::Gyro), "{name}");
-            for (key, stored_default) in [("in_max", 1.0), ("out_max", 1.0)] {
-                let stored = n.params.get(key).and_then(|v| v.as_f64()).unwrap_or(stored_default);
-                assert_eq!(stored, 1.0, "{name}: {key} is what the whole sensor runs on anyway");
+                .collect();
+            for id in curves {
+                swept += 1;
+                let n = snarl.get_node(id).unwrap();
+                assert_eq!(MotionUnit::of(n), Some(MotionUnit::Gyro), "{name}");
+                for (key, stored_default) in [("in_max", 1.0), ("out_max", 1.0)] {
+                    let stored = n.params.get(key).and_then(|v| v.as_f64()).unwrap_or(stored_default);
+                    assert_eq!(stored, 1.0, "{name}: {key} is what the whole sensor runs on anyway");
+                }
             }
-            // Through a Split to the sticks; with RWS Aim, into its Rotation.
-            assert_eq!(n.extra.curve_out_deflects, name == "General purpose preset", "{name}");
         }
+        assert!(swept >= 1, "the factory folder ships at least one gyro curve");
+    }
+
+    /// Where a gyro curve's output lands is wiring-specific, and wiring moves
+    /// when presets ship, so this case runs on a fixture: the stock preset
+    /// copied in, pinned. The gyro curve goes through a Multiply gate into RWS
+    /// Aim's 3DOF input - aim, not a stick's share - so the Out axis is angular
+    /// velocity: no deflection.
+    #[test]
+    fn the_gyro_curve_feeding_rws_reads_as_aim_not_deflection() {
+        use crate::canvas::viewer::{refresh_motion_units, MotionUnit};
+        let path = format!("{}/tests/fixtures/gyro_curve_into_rws.fxsp", env!("CARGO_MANIFEST_DIR"));
+        let json = std::fs::read_to_string(&path).expect("the fixture is there");
+        let file: crate::app::subpatch::SubPatchFile = serde_json::from_str(&json).expect("it parses");
+        let mut snarl = *file.sub_patch.snarl;
+        refresh_motion_units(&mut snarl);
+        let (id, _) = snarl.nodes_ids_data()
+            .find(|(_, n)| n.value.display_name == "Gyro Response Curve")
+            .expect("the fixture has its gyro curve");
+        let n = snarl.get_node(id).unwrap();
+        assert_eq!(MotionUnit::of(n), Some(MotionUnit::Gyro));
+        assert!(!n.extra.curve_out_deflects,
+            "RWS Aim's input is the sensor's own, so the Out axis is not a stick's share");
     }
 
     /// A gyro curve's Out axis reads as a share of the range it drives, when what

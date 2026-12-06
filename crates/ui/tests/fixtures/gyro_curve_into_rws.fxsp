@@ -1,7 +1,7 @@
 {
   "version": 1,
   "sub_patch": {
-    "display_name": "General purpose preset with RWS",
+    "display_name": "Default preset with Two-way LS curve",
     "pins_in": [
       {
         "name": "Secondary input",
@@ -40,53 +40,53 @@
               }
             ],
             "params": {
-              "grid_y": 4,
-              "show_scaled_grid": true,
-              "in_max": 1.0,
+              "grid_x": 10,
+              "gyro_view_in_max": 190.0,
+              "gyro_view_out_max": 190.0,
               "biases": [
-                0.0,
-                0.0,
-                0.0,
-                0.0,
+                -0.015774022787809372,
+                -0.0009800693951547146,
+                0.0015710251173004508,
                 0.0
               ],
-              "scale_t": -0.7604460716247559,
-              "grid_x": 4,
+              "show_grid_labels": true,
               "out_max": 1.0,
+              "range_unlinked": false,
+              "snap": false,
+              "trail_ms": 2740,
+              "scale_t": -0.800000011920929,
+              "gyro_view_out_min": -500.0,
               "points": [
                 [
                   0.0,
                   0.0
                 ],
                 [
-                  0.14521510899066925,
-                  0.0
+                  0.16091501712799072,
+                  0.09325126558542252
                 ],
                 [
-                  0.24543890357017517,
-                  0.2032152563333511
+                  0.3188754618167877,
+                  0.2910342514514923
                 ],
                 [
-                  0.3765170574188232,
-                  0.3765170574188232
-                ],
-                [
-                  0.5647755861282349,
-                  0.5647755861282349
+                  0.5259828567504883,
+                  0.5259828567504883
                 ],
                 [
                   1.0,
                   1.0
                 ]
               ],
-              "trail_ms": 300,
-              "show_grid_labels": true,
-              "snap": false
+              "grid_y": 10,
+              "show_scaled_grid": false,
+              "in_max": 1.0,
+              "gyro_view_in_min": -500.0
             }
           },
           "pos": {
-            "x": -2645.27,
-            "y": 342.57245
+            "x": -2107.0,
+            "y": 1113.0
           },
           "open": true
         },
@@ -117,8 +117,8 @@
             "params": {}
           },
           "pos": {
-            "x": -2069.6826,
-            "y": 596.2766
+            "x": -3731.0,
+            "y": 637.0
           },
           "open": true
         },
@@ -147,15 +147,15 @@
               }
             ],
             "params": {
+              "ui_phase": "capturing",
               "mappings": [],
               "draft_input": [],
-              "_pressed_prev": [],
-              "ui_phase": "capturing"
+              "_pressed_prev": []
             }
           },
           "pos": {
-            "x": -3309.2852,
-            "y": 210.97444
+            "x": -3283.0,
+            "y": 1225.0
           },
           "open": true
         },
@@ -177,11 +177,13 @@
               }
             ],
             "outputs": [],
-            "params": {}
+            "params": {
+              "model": ""
+            }
           },
           "pos": {
-            "x": -1621.1445,
-            "y": 1010.243
+            "x": -2107.0,
+            "y": 2009.0
           },
           "open": true
         },
@@ -212,58 +214,8 @@
             "params": {}
           },
           "pos": {
-            "x": -2068.5503,
-            "y": 742.121
-          },
-          "open": true
-        },
-        "5": {
-          "value": {
-            "module_id": "module.vec_response_curve",
-            "display_name": "Left stick Response Curve",
-            "category": "Processing",
-            "inputs": [
-              {
-                "name": "In",
-                "signal_type": "Vec2",
-                "optional": false
-              }
-            ],
-            "outputs": [
-              {
-                "name": "Out",
-                "signal_type": "Vec2",
-                "optional": false
-              }
-            ],
-            "params": {
-              "out_max": 1.0,
-              "in_max": 1.0,
-              "show_grid_labels": true,
-              "show_scaled_grid": true,
-              "grid_y": 4,
-              "points": [
-                [
-                  0.0,
-                  0.0
-                ],
-                [
-                  1.0,
-                  1.0
-                ]
-              ],
-              "scale_t": 0.0,
-              "trail_ms": 300,
-              "snap": false,
-              "biases": [
-                0.0
-              ],
-              "grid_x": 4
-            }
-          },
-          "pos": {
-            "x": -2862.7493,
-            "y": 820.9699
+            "x": -3731.0,
+            "y": 805.0
           },
           "open": true
         },
@@ -287,38 +239,33 @@
               }
             ],
             "params": {
-              "snap": false,
+              "biases": [
+                0.0
+              ],
+              "out_max": 1.0,
+              "show_scaled_grid": true,
+              "scale_t": -0.5737927556037903,
+              "grid_y": 4,
+              "in_max": 1.0,
               "points": [
                 [
                   0.0,
                   0.0
                 ],
                 [
-                  0.32719630002975464,
-                  0.2618732750415802
-                ],
-                [
                   1.0,
                   1.0
                 ]
               ],
-              "grid_x": 4,
-              "show_scaled_grid": true,
-              "grid_y": 4,
-              "out_max": 1.0,
-              "show_grid_labels": true,
               "trail_ms": 300,
-              "in_max": 1.0,
-              "scale_t": -0.5137927532196045,
-              "biases": [
-                -0.03879748284816742,
-                0.0
-              ]
+              "show_grid_labels": true,
+              "grid_x": 4,
+              "snap": false
             }
           },
           "pos": {
-            "x": -2458.2366,
-            "y": 833.613
+            "x": -2723.0,
+            "y": 1225.0
           },
           "open": true
         },
@@ -349,8 +296,8 @@
             "params": {}
           },
           "pos": {
-            "x": -1728.4165,
-            "y": 523.8438
+            "x": -931.0,
+            "y": 609.0
           },
           "open": true
         },
@@ -439,27 +386,47 @@
               }
             ],
             "params": {
-              "orient_auto_recenter": true,
-              "inv_pitch": false,
-              "axis": "player",
               "orient_recenter_thresh": 0.004999999888241291,
-              "lean_threshold": 0.30000001192092896,
-              "inv_accel_y": false,
+              "edge_decay_s": 0.5,
               "inv_yaw": false,
-              "recenter_strength": 0.0,
-              "orient_scale": 1.0,
-              "steering_exclude_y": false,
-              "inv_roll": false,
+              "edge_max_dps": 200.0,
               "reset_ease_in": 0.25,
+              "edge_x_only": true,
+              "_lean_left_pressed_prev": [],
+              "inv_roll": false,
+              "_lean_right_draft": [],
               "inv_accel_z": false,
-              "orient_drift": 0.0,
+              "hold_roll": 0.0,
+              "recenter_strength": 0.0,
+              "family": "pointer",
+              "_lean_left_phase": "idle",
+              "inv_pitch": false,
+              "axis": "world",
               "inv_accel_x": false,
-              "family": "pointer"
+              "orient_source": "auto",
+              "edge_mode": "off",
+              "edge_blend_deg": 40.0,
+              "edge_momentum": 0.5,
+              "edge_gyro_keep": 1.0,
+              "lean_threshold": 0.30000001192092896,
+              "orient_drift": 1.0,
+              "hold_pitch": 0.0,
+              "orient_auto_recenter": true,
+              "roll_contribution": 0.0,
+              "hold_yaw": 0.0,
+              "_lean_right_pressed_prev": [],
+              "edge_ramp_deg": 80.0,
+              "_lean_right_phase": "idle",
+              "orient_scale": 1.0,
+              "inv_accel_y": false,
+              "_lean_left_draft": [],
+              "steering_exclude_y": false,
+              "edge_zone_deg": 25.0
             }
           },
           "pos": {
-            "x": -3411.9126,
-            "y": 925.9109
+            "x": -2723.0,
+            "y": 1645.0
           },
           "open": true
         },
@@ -481,118 +448,40 @@
             }
           },
           "pos": {
-            "x": -2250.1794,
-            "y": 748.70386
+            "x": -4067.0,
+            "y": 1057.0
           },
           "open": true
         },
-        "11": {
+        "10": {
           "value": {
-            "module_id": "processing.gyro_3dof",
-            "display_name": "3DOF to 2D",
-            "category": "Processing",
+            "module_id": "math.multiply",
+            "display_name": "Multiply",
+            "category": "Math",
             "inputs": [
               {
-                "name": "Device",
-                "signal_type": "AutoMap",
+                "name": "a",
+                "signal_type": "Any",
                 "optional": false
               },
               {
-                "name": "Reset",
-                "signal_type": "Bool",
-                "optional": true
-              },
-              {
-                "name": "Gyro X",
-                "signal_type": "Float",
-                "optional": true
-              },
-              {
-                "name": "Gyro Y",
-                "signal_type": "Float",
-                "optional": true
-              },
-              {
-                "name": "Gyro Z",
-                "signal_type": "Float",
-                "optional": true
-              },
-              {
-                "name": "Accel X",
-                "signal_type": "Float",
-                "optional": true
-              },
-              {
-                "name": "Accel Y",
-                "signal_type": "Float",
-                "optional": true
-              },
-              {
-                "name": "Accel Z",
-                "signal_type": "Float",
-                "optional": true
+                "name": "b",
+                "signal_type": "Any",
+                "optional": false
               }
             ],
             "outputs": [
               {
-                "name": "Out",
-                "signal_type": "Vec2",
-                "optional": false
-              },
-              {
-                "name": "X",
-                "signal_type": "Float",
-                "optional": false
-              },
-              {
-                "name": "Y",
-                "signal_type": "Float",
-                "optional": false
-              },
-              {
-                "name": "Lean",
-                "signal_type": "Float",
-                "optional": false
-              },
-              {
-                "name": "Lean!",
-                "signal_type": "Bool",
-                "optional": false
-              },
-              {
-                "name": "Map",
-                "signal_type": "AutoMap",
+                "name": "out",
+                "signal_type": "Any",
                 "optional": false
               }
             ],
-            "params": {
-              "inv_pitch": false,
-              "lean_left": [],
-              "lean_threshold": 0.20000000298023224,
-              "steering_exclude_y": false,
-              "_lean_right_draft": [],
-              "_lean_right_phase": "idle",
-              "recenter_strength": 0.0,
-              "reset_ease_in": 0.10000000149011612,
-              "spike_suppress": true,
-              "spike_sensitivity": 100.0,
-              "inv_yaw": false,
-              "inv_accel_z": false,
-              "inv_roll": false,
-              "axis": "player",
-              "_lean_left_pressed_prev": [],
-              "_lean_left_draft": [],
-              "lean_right": [],
-              "_lean_left_phase": "idle",
-              "inv_accel_x": false,
-              "inv_accel_y": false,
-              "family": "pointer",
-              "_lean_right_pressed_prev": []
-            }
+            "params": {}
           },
           "pos": {
-            "x": -3157.9534,
-            "y": 433.6839
+            "x": -679.0,
+            "y": 609.0
           },
           "open": true
         },
@@ -627,8 +516,8 @@
             "params": {}
           },
           "pos": {
-            "x": -1703.3629,
-            "y": 277.85474
+            "x": -679.0,
+            "y": 777.0
           },
           "open": true
         },
@@ -677,6 +566,11 @@
                 "name": "Mouse: XY (move)",
                 "signal_type": "Vec2",
                 "optional": false
+              },
+              {
+                "name": "Mouse: X (move)",
+                "signal_type": "Float",
+                "optional": false
               }
             ],
             "outputs": [
@@ -694,13 +588,14 @@
                 "mouse_right",
                 "btn_lt_dig",
                 "btn_rt_dig",
-                "mouse_move"
+                "mouse_move",
+                "mouse_move_x"
               ]
             }
           },
           "pos": {
-            "x": -1498.8464,
-            "y": 752.80865
+            "x": -371.0,
+            "y": 413.0
           },
           "open": true
         },
@@ -741,6 +636,16 @@
                 "name": "LT (dig)",
                 "signal_type": "Bool",
                 "optional": false
+              },
+              {
+                "name": "South",
+                "signal_type": "Bool",
+                "optional": false
+              },
+              {
+                "name": "Accel X",
+                "signal_type": "Float",
+                "optional": false
               }
             ],
             "params": {
@@ -749,13 +654,15 @@
                 "right_stick",
                 "left_stick",
                 "btn_rt_dig",
-                "btn_lt_dig"
+                "btn_lt_dig",
+                "btn_south",
+                "accel_x"
               ]
             }
           },
           "pos": {
-            "x": -3185.553,
-            "y": 741.8407
+            "x": -3283.0,
+            "y": 1533.0
           },
           "open": true
         },
@@ -773,13 +680,13 @@
               }
             ],
             "params": {
-              "pin_index": 0,
-              "signal_type": "AutoMap"
+              "signal_type": "AutoMap",
+              "pin_index": 0
             }
           },
           "pos": {
-            "x": -3692.1514,
-            "y": 502.44333
+            "x": -4067.0,
+            "y": 1365.0
           },
           "open": true
         },
@@ -797,13 +704,45 @@
             ],
             "outputs": [],
             "params": {
-              "signal_type": "AutoMap",
-              "pin_index": 0
+              "pin_index": 0,
+              "signal_type": "AutoMap"
             }
           },
           "pos": {
-            "x": -774.2143,
-            "y": 610.3493
+            "x": 329.0,
+            "y": 357.0
+          },
+          "open": true
+        },
+        "17": {
+          "value": {
+            "module_id": "logic.or",
+            "display_name": "OR",
+            "category": "Logic",
+            "inputs": [
+              {
+                "name": "a",
+                "signal_type": "Bool",
+                "optional": false
+              },
+              {
+                "name": "b",
+                "signal_type": "Bool",
+                "optional": false
+              }
+            ],
+            "outputs": [
+              {
+                "name": "out",
+                "signal_type": "Bool",
+                "optional": false
+              }
+            ],
+            "params": {}
+          },
+          "pos": {
+            "x": -2723.0,
+            "y": 2429.0
           },
           "open": true
         },
@@ -844,8 +783,75 @@
             "params": {}
           },
           "pos": {
-            "x": -2697.8235,
-            "y": 67.87257
+            "x": -2107.0,
+            "y": 805.0
+          },
+          "open": true
+        },
+        "19": {
+          "value": {
+            "module_id": "generator.envelope",
+            "display_name": "Envelope",
+            "category": "Generator",
+            "inputs": [
+              {
+                "name": "Trigger",
+                "signal_type": "Bool",
+                "optional": true
+              },
+              {
+                "name": "Time",
+                "signal_type": "Float",
+                "optional": true
+              }
+            ],
+            "outputs": [
+              {
+                "name": "Out",
+                "signal_type": "Float",
+                "optional": false
+              }
+            ],
+            "params": {
+              "points": [
+                [
+                  0.0,
+                  1.0
+                ],
+                [
+                  0.0010000000474974513,
+                  0.0
+                ],
+                [
+                  0.5,
+                  0.25
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ],
+              "biases": [
+                0.0,
+                -0.07973042130470276,
+                0.14687179028987885
+              ],
+              "show_grid_labels": false,
+              "grid_y": 4,
+              "show_grid": true,
+              "timebase": "ms",
+              "loop": false,
+              "hold": false,
+              "grid_x": 4,
+              "bounce": false,
+              "sustain": 0.0,
+              "snap": true,
+              "time_mul": 81.0
+            }
+          },
+          "pos": {
+            "x": -2107.0,
+            "y": 1701.0
           },
           "open": true
         },
@@ -854,7 +860,13 @@
             "module_id": "module.dropdown",
             "display_name": "Gyro activation mode",
             "category": "Utility",
-            "inputs": [],
+            "inputs": [
+              {
+                "name": "shift",
+                "signal_type": "Float",
+                "optional": true
+              }
+            ],
             "outputs": [
               {
                 "name": "value",
@@ -868,18 +880,45 @@
               }
             ],
             "params": {
+              "box_width": 161.375,
               "options": [
                 "Hold to Activate",
                 "Hold to Suppress",
                 "Toggle"
               ],
-              "box_width": 161.375,
               "selected_index": 1
             }
           },
           "pos": {
-            "x": -3114.527,
-            "y": 18.510923
+            "x": -2723.0,
+            "y": -91.0
+          },
+          "open": true
+        },
+        "21": {
+          "value": {
+            "module_id": "logic.not",
+            "display_name": "NOT",
+            "category": "Logic",
+            "inputs": [
+              {
+                "name": "in",
+                "signal_type": "Bool",
+                "optional": false
+              }
+            ],
+            "outputs": [
+              {
+                "name": "out",
+                "signal_type": "Bool",
+                "optional": false
+              }
+            ],
+            "params": {}
+          },
+          "pos": {
+            "x": -3283.0,
+            "y": 1057.0
           },
           "open": true
         },
@@ -907,11 +946,13 @@
                 "optional": false
               }
             ],
-            "params": {}
+            "params": {
+              "combiner_motion_gate": 0.2800000011920929
+            }
           },
           "pos": {
-            "x": -3479.6748,
-            "y": 469.99066
+            "x": -3731.0,
+            "y": 1225.0
           },
           "open": true
         },
@@ -933,8 +974,8 @@
             }
           },
           "pos": {
-            "x": -2267.9536,
-            "y": 608.6482
+            "x": -4067.0,
+            "y": 889.0
           },
           "open": true
         },
@@ -965,8 +1006,8 @@
             "params": {}
           },
           "pos": {
-            "x": -1733.7141,
-            "y": 605.1284
+            "x": -931.0,
+            "y": 441.0
           },
           "open": true
         },
@@ -988,8 +1029,8 @@
             }
           },
           "pos": {
-            "x": -2252.555,
-            "y": 679.0377
+            "x": -4067.0,
+            "y": 497.0
           },
           "open": true
         },
@@ -1020,8 +1061,8 @@
             "params": {}
           },
           "pos": {
-            "x": -2067.3074,
-            "y": 668.83704
+            "x": -3731.0,
+            "y": 469.0
           },
           "open": true
         },
@@ -1039,15 +1080,15 @@
               }
             ],
             "params": {
-              "ui_toggle_seq": 12,
-              "active": true,
+              "caption_on": "on",
               "caption_off": "off",
-              "caption_on": "on"
+              "active": false,
+              "ui_toggle_seq": 19
             }
           },
           "pos": {
-            "x": -2215.224,
-            "y": 1183.3457
+            "x": -3283.0,
+            "y": 889.0
           },
           "open": true
         },
@@ -1073,8 +1114,8 @@
             "params": {}
           },
           "pos": {
-            "x": -2837.0605,
-            "y": 96.83998
+            "x": -2723.0,
+            "y": 889.0
           },
           "open": true
         },
@@ -1105,8 +1146,8 @@
             "params": {}
           },
           "pos": {
-            "x": -2809.8684,
-            "y": 255.63316
+            "x": -1659.0,
+            "y": 833.0
           },
           "open": true
         },
@@ -1130,16 +1171,48 @@
               }
             ],
             "params": {
-              "draft_output": [],
               "mappings": [],
-              "ui_phase": "capturing",
+              "draft_input": [],
               "_pressed_prev": [],
-              "draft_input": []
+              "draft_output": [],
+              "ui_phase": "capturing"
             }
           },
           "pos": {
-            "x": -1477.9545,
-            "y": 104.421585
+            "x": -3283.0,
+            "y": 581.0
+          },
+          "open": true
+        },
+        "31": {
+          "value": {
+            "module_id": "math.multiply",
+            "display_name": "Multiply",
+            "category": "Math",
+            "inputs": [
+              {
+                "name": "a",
+                "signal_type": "Any",
+                "optional": false
+              },
+              {
+                "name": "b",
+                "signal_type": "Any",
+                "optional": false
+              }
+            ],
+            "outputs": [
+              {
+                "name": "out",
+                "signal_type": "Any",
+                "optional": false
+              }
+            ],
+            "params": {}
+          },
+          "pos": {
+            "x": -2107.0,
+            "y": 1533.0
           },
           "open": true
         },
@@ -1168,15 +1241,15 @@
               }
             ],
             "params": {
+              "active": true,
+              "caption_on": "",
               "svg_on_rev": 2,
-              "caption_pos_on": "right",
-              "active": false,
-              "caption_on": ""
+              "caption_pos_on": "right"
             }
           },
           "pos": {
-            "x": -2838.4036,
-            "y": 153.83037
+            "x": -2723.0,
+            "y": 1057.0
           },
           "open": true
         },
@@ -1195,6 +1268,11 @@
                 "name": "Flick",
                 "signal_type": "Vec2",
                 "optional": true
+              },
+              {
+                "name": "Flick On",
+                "signal_type": "Bool",
+                "optional": true
               }
             ],
             "outputs": [
@@ -1207,21 +1285,39 @@
                 "name": "Stick",
                 "signal_type": "Vec2",
                 "optional": false
+              },
+              {
+                "name": "Flick",
+                "signal_type": "Vec2",
+                "optional": false
               }
             ],
             "params": {
-              "rws": 3.0,
+              "flick_speed_ms": 50.0,
+              "cal_ref_shot": true,
+              "cal_finish": false,
+              "flick_output": "both",
+              "field_bg_alpha": 0.09000000357627869,
+              "flick_fwd_dz_deg": 20.0,
+              "cal_measure": "off",
               "scale_unit": "deg",
-              "flick_enabled": false,
-              "field_mode": "both",
+              "gyro_vh_ratio": 1.0,
+              "flick_deadzone": 0.7400000095367432,
+              "scale": 16.229000091552734,
+              "stick_aim_rws": 1.600000023841858,
               "stick_aim_enabled": true,
+              "field_mode": "both",
               "suppress_source": "deadzone",
-              "field_bg_alpha": 0.09000000357627869
+              "flick_smooth_ms": 65.0,
+              "cal_output": "mouse",
+              "flick_stabilise_ms": 0.0,
+              "rws": 2.0,
+              "flick_slow_lock": true
             }
           },
           "pos": {
-            "x": -2211.3513,
-            "y": 240.20154
+            "x": -1435.0,
+            "y": 805.0
           },
           "open": true
         },
@@ -1239,13 +1335,13 @@
               }
             ],
             "params": {
-              "signal_type": "AutoMap",
-              "pin_index": 1
+              "pin_index": 1,
+              "signal_type": "AutoMap"
             }
           },
           "pos": {
-            "x": -3667.5542,
-            "y": 432.42816
+            "x": -4067.0,
+            "y": 1225.0
           },
           "open": true
         },
@@ -1274,15 +1370,15 @@
               }
             ],
             "params": {
+              "ui_phase": "capturing",
               "_pressed_prev": [],
-              "mappings": [],
               "draft_input": [],
-              "ui_phase": "capturing"
+              "mappings": []
             }
           },
           "pos": {
-            "x": -3318.9546,
-            "y": 327.48294
+            "x": -3283.0,
+            "y": 1869.0
           },
           "open": true
         },
@@ -1306,6 +1402,11 @@
                 "name": "in_2",
                 "signal_type": "AutoMap",
                 "optional": false
+              },
+              {
+                "name": "in_3",
+                "signal_type": "AutoMap",
+                "optional": false
               }
             ],
             "outputs": [
@@ -1318,8 +1419,8 @@
             "params": {}
           },
           "pos": {
-            "x": -1103.9851,
-            "y": 610.1816
+            "x": -35.0,
+            "y": 385.0
           },
           "open": true
         },
@@ -1355,8 +1456,40 @@
             "params": {}
           },
           "pos": {
-            "x": -1894.2896,
-            "y": 975.4172
+            "x": -2723.0,
+            "y": 553.0
+          },
+          "open": true
+        },
+        "38": {
+          "value": {
+            "module_id": "math.add",
+            "display_name": "Add",
+            "category": "Math",
+            "inputs": [
+              {
+                "name": "a",
+                "signal_type": "Any",
+                "optional": false
+              },
+              {
+                "name": "b",
+                "signal_type": "Any",
+                "optional": false
+              }
+            ],
+            "outputs": [
+              {
+                "name": "out",
+                "signal_type": "Any",
+                "optional": false
+              }
+            ],
+            "params": {}
+          },
+          "pos": {
+            "x": -679.0,
+            "y": 441.0
           },
           "open": true
         },
@@ -1365,7 +1498,13 @@
             "module_id": "module.dropdown",
             "display_name": "Dropdown",
             "category": "Utility",
-            "inputs": [],
+            "inputs": [
+              {
+                "name": "shift",
+                "signal_type": "Float",
+                "optional": true
+              }
+            ],
             "outputs": [
               {
                 "name": "value",
@@ -1379,18 +1518,18 @@
               }
             ],
             "params": {
-              "selected_index": 1,
               "options": [
                 "Gyro disabled",
                 "Gyro to Mouse",
                 "Gyro to R Stick",
                 "Gyro to L Stick"
-              ]
+              ],
+              "selected_index": 1
             }
           },
           "pos": {
-            "x": -2520.3352,
-            "y": 125.59337
+            "x": -4067.0,
+            "y": 665.0
           },
           "open": true
         },
@@ -1426,8 +1565,8 @@
             "params": {}
           },
           "pos": {
-            "x": -1904.8661,
-            "y": 1113.6034
+            "x": -2723.0,
+            "y": 721.0
           },
           "open": true
         },
@@ -1463,8 +1602,93 @@
             "params": {}
           },
           "pos": {
-            "x": -1730.917,
-            "y": 767.69165
+            "x": -931.0,
+            "y": 777.0
+          },
+          "open": true
+        },
+        "42": {
+          "value": {
+            "module_id": "module.automap_twoway_response_curve",
+            "display_name": "AutoMap Two-way Curve",
+            "category": "AutoMap",
+            "inputs": [
+              {
+                "name": "Device",
+                "signal_type": "AutoMap",
+                "optional": false
+              }
+            ],
+            "outputs": [
+              {
+                "name": "AutoMap",
+                "signal_type": "AutoMap",
+                "optional": false
+              }
+            ],
+            "params": {
+              "in_max": 1.0,
+              "hysteresis_pct": 0.800000011920929,
+              "out_max": 1.0,
+              "show_grid_labels": true,
+              "biases_dn": [
+                0.0,
+                0.0
+              ],
+              "hyst_dir": "down",
+              "grid_x": 4,
+              "grid_y": 4,
+              "points": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  0.2557181715965271,
+                  0.5018766522407532
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ],
+              "out_min": -1.0,
+              "in_min": -1.0,
+              "hyst_start_up": true,
+              "peak_hold_dir": "up",
+              "absolute": true,
+              "active_lane": "up",
+              "biases": [
+                0.0,
+                0.0
+              ],
+              "am_curve_pin": "left_stick",
+              "scale_t": 0.0,
+              "vec_mode": false,
+              "peak_hold_ms": 0.0,
+              "snap": false,
+              "points_dn": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  0.7709856629371643,
+                  0.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ],
+              "trail_ms": 300,
+              "interp_ms": 14.0,
+              "show_scaled_grid": true
+            }
+          },
+          "pos": {
+            "x": -3283.0,
+            "y": 133.0
           },
           "open": true
         }
@@ -1472,282 +1696,12 @@
       "wires": [
         {
           "out_pin": {
-            "node": 6,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 33,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 14,
-            "output": 1
-          },
-          "in_pin": {
-            "node": 6,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 2,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 28,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 33,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 24,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 28,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 18,
-            "input": 2
-          }
-        },
-        {
-          "out_pin": {
-            "node": 27,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 40,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 20,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 18,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 1,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 24,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 24,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 13,
-            "input": 7
-          }
-        },
-        {
-          "out_pin": {
-            "node": 4,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 41,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 11,
-            "output": 5
-          },
-          "in_pin": {
-            "node": 36,
-            "input": 2
-          }
-        },
-        {
-          "out_pin": {
-            "node": 33,
-            "output": 1
-          },
-          "in_pin": {
-            "node": 41,
-            "input": 2
-          }
-        },
-        {
-          "out_pin": {
-            "node": 39,
-            "output": 1
-          },
-          "in_pin": {
-            "node": 4,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 32,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 18,
-            "input": 3
-          }
-        },
-        {
-          "out_pin": {
-            "node": 8,
-            "output": 5
-          },
-          "in_pin": {
-            "node": 3,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
             "node": 22,
             "output": 0
           },
           "in_pin": {
-            "node": 13,
+            "node": 42,
             "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 7,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 13,
-            "input": 2
-          }
-        },
-        {
-          "out_pin": {
-            "node": 27,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 37,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 33,
-            "output": 1
-          },
-          "in_pin": {
-            "node": 7,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 14,
-            "output": 4
-          },
-          "in_pin": {
-            "node": 40,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 2,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 32,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 2,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 18,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 40,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 13,
-            "input": 5
-          }
-        },
-        {
-          "out_pin": {
-            "node": 34,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 3,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 22,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 2,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 34,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 22,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 0,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 12,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 23,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 1,
-            "input": 1
           }
         },
         {
@@ -1762,116 +1716,6 @@
         },
         {
           "out_pin": {
-            "node": 9,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 4,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 11,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 29,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 22,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 35,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 0,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 33,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 39,
-            "output": 1
-          },
-          "in_pin": {
-            "node": 26,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 26,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 7,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 25,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 26,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 18,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 29,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 39,
-            "output": 1
-          },
-          "in_pin": {
-            "node": 1,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 7,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 12,
-            "input": 3
-          }
-        },
-        {
-          "out_pin": {
-            "node": 37,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 13,
-            "input": 6
-          }
-        },
-        {
-          "out_pin": {
             "node": 6,
             "output": 0
           },
@@ -1886,107 +1730,7 @@
             "output": 0
           },
           "in_pin": {
-            "node": 8,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 37,
-            "output": 1
-          },
-          "in_pin": {
-            "node": 13,
-            "input": 3
-          }
-        },
-        {
-          "out_pin": {
             "node": 35,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 11,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 14,
-            "output": 2
-          },
-          "in_pin": {
-            "node": 5,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 5,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 41,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 15,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 22,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 14,
-            "output": 3
-          },
-          "in_pin": {
-            "node": 37,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 22,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 11,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 13,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 36,
-            "input": 0
-          }
-        },
-        {
-          "out_pin": {
-            "node": 41,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 13,
-            "input": 1
-          }
-        },
-        {
-          "out_pin": {
-            "node": 36,
-            "output": 0
-          },
-          "in_pin": {
-            "node": 16,
             "input": 0
           }
         },
@@ -2002,12 +1746,202 @@
         },
         {
           "out_pin": {
-            "node": 41,
+            "node": 2,
             "output": 0
           },
           "in_pin": {
-            "node": 12,
+            "node": 32,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 14,
+            "output": 1
+          },
+          "in_pin": {
+            "node": 6,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 13,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 36,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 2,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 28,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 6,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 31,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 14,
+            "output": 4
+          },
+          "in_pin": {
+            "node": 17,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 17,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 19,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 33,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 24,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 15,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 22,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 22,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 2,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 18,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 33,
             "input": 2
+          }
+        },
+        {
+          "out_pin": {
+            "node": 23,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 1,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 8,
+            "output": 5
+          },
+          "in_pin": {
+            "node": 3,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 40,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 13,
+            "input": 5
+          }
+        },
+        {
+          "out_pin": {
+            "node": 42,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 13,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 22,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 14,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 38,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 13,
+            "input": 2
+          }
+        },
+        {
+          "out_pin": {
+            "node": 24,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 10,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 35,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 8,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 31,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 38,
+            "input": 1
           }
         },
         {
@@ -2022,7 +1956,17 @@
         },
         {
           "out_pin": {
-            "node": 29,
+            "node": 33,
+            "output": 1
+          },
+          "in_pin": {
+            "node": 7,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 8,
             "output": 0
           },
           "in_pin": {
@@ -2032,11 +1976,361 @@
         },
         {
           "out_pin": {
+            "node": 41,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 12,
+            "input": 2
+          }
+        },
+        {
+          "out_pin": {
+            "node": 29,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 33,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 33,
+            "output": 1
+          },
+          "in_pin": {
+            "node": 41,
+            "input": 2
+          }
+        },
+        {
+          "out_pin": {
+            "node": 0,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 29,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 37,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 13,
+            "input": 6
+          }
+        },
+        {
+          "out_pin": {
+            "node": 2,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 18,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 14,
+            "output": 4
+          },
+          "in_pin": {
+            "node": 40,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 14,
+            "output": 3
+          },
+          "in_pin": {
+            "node": 37,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 27,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 40,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 10,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 13,
+            "input": 7
+          }
+        },
+        {
+          "out_pin": {
+            "node": 39,
+            "output": 1
+          },
+          "in_pin": {
+            "node": 26,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 29,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 12,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 32,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 18,
+            "input": 3
+          }
+        },
+        {
+          "out_pin": {
+            "node": 39,
+            "output": 1
+          },
+          "in_pin": {
+            "node": 1,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 7,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 12,
+            "input": 3
+          }
+        },
+        {
+          "out_pin": {
+            "node": 36,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 16,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 4,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 41,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
             "node": 22,
             "output": 0
           },
           "in_pin": {
+            "node": 8,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 7,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 38,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 6,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 33,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 1,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 24,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 21,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 31,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 22,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 3,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 18,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 29,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 25,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 26,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 9,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 4,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 34,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 22,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 37,
+            "output": 1
+          },
+          "in_pin": {
+            "node": 13,
+            "input": 3
+          }
+        },
+        {
+          "out_pin": {
+            "node": 27,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 37,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 19,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 10,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
+            "node": 28,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 18,
+            "input": 2
+          }
+        },
+        {
+          "out_pin": {
+            "node": 26,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 7,
+            "input": 1
+          }
+        },
+        {
+          "out_pin": {
             "node": 14,
+            "output": 3
+          },
+          "in_pin": {
+            "node": 17,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 39,
+            "output": 1
+          },
+          "in_pin": {
+            "node": 4,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 1,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 21,
+            "input": 0
+          }
+        },
+        {
+          "out_pin": {
+            "node": 20,
+            "output": 0
+          },
+          "in_pin": {
+            "node": 18,
             "input": 0
           }
         }
@@ -2080,7 +2374,7 @@
             ],
             "size": [
               296.0,
-              304.0
+              356.0
             ],
             "fill": [
               0,
@@ -2164,7 +2458,7 @@
             ],
             "size": [
               312.0,
-              344.0
+              392.0
             ],
             "fill": [
               60,
@@ -2220,7 +2514,7 @@
             ],
             "size": [
               312.0,
-              344.0
+              392.0
             ],
             "fill": [
               60,
@@ -2263,7 +2557,10 @@
                 80,
                 255
               ]
-            ]
+            ],
+            "show_grid": null,
+            "show_labels": null,
+            "snap": null
           }
         }
       },
@@ -2278,7 +2575,8 @@
           "size": [
             296.0,
             18.0
-          ]
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -2292,7 +2590,8 @@
           "size": [
             208.0,
             18.0
-          ]
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -2320,49 +2619,8 @@
           "size": [
             296.0,
             18.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 5,
-          "element_id": "curve",
-          "pos": [
-            8.0,
-            392.0
           ],
-          "size": [
-            296.0,
-            232.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 5,
-          "element_id": "scale_row",
-          "pos": [
-            8.0,
-            632.0
-          ],
-          "size": [
-            296.0,
-            18.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 5,
-          "element_id": "range_row",
-          "pos": [
-            8.0,
-            656.0
-          ],
-          "size": [
-            184.0,
-            18.0
-          ]
+          "pin_style": 2
         }
       },
       {
@@ -2553,8 +2811,8 @@
           "inner_node_id": 27,
           "element_id": "toggle",
           "pos": [
-            916.0,
-            328.0
+            912.0,
+            324.0
           ],
           "size": [
             32.0,
@@ -2567,10 +2825,10 @@
           "Text": {
             "pos": [
               800.0,
-              328.0
+              324.0
             ],
             "size": [
-              112.0,
+              104.0,
               16.0
             ],
             "text": "Triggers to mouse:",
@@ -2616,7 +2874,7 @@
             ],
             "size": [
               312.0,
-              344.0
+              392.0
             ],
             "fill": [
               60,
@@ -2645,7 +2903,7 @@
           ],
           "size": [
             292.0,
-            296.0
+            348.0
           ]
         }
       },
@@ -2678,34 +2936,6 @@
             "align": "Left",
             "valign": "Bottom"
           }
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 11,
-          "element_id": "pointer_mode",
-          "pos": [
-            328.0,
-            56.0
-          ],
-          "size": [
-            224.0,
-            20.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 5,
-          "element_id": "grid_row",
-          "pos": [
-            8.0,
-            680.0
-          ],
-          "size": [
-            208.0,
-            18.0
-          ]
         }
       },
       {
@@ -2771,34 +3001,6 @@
         }
       },
       {
-        "Module": {
-          "inner_node_id": 11,
-          "element_id": "steering_mode",
-          "pos": [
-            328.0,
-            96.0
-          ],
-          "size": [
-            224.0,
-            20.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 11,
-          "element_id": "steering_opts",
-          "pos": [
-            328.0,
-            116.0
-          ],
-          "size": [
-            224.0,
-            20.0
-          ]
-        }
-      },
-      {
         "Deco": {
           "Text": {
             "pos": [
@@ -2827,48 +3029,6 @@
             "align": "Left",
             "valign": "Bottom"
           }
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 11,
-          "element_id": "lean_left",
-          "pos": [
-            564.0,
-            44.0
-          ],
-          "size": [
-            228.0,
-            144.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 11,
-          "element_id": "lean_right",
-          "pos": [
-            564.0,
-            196.0
-          ],
-          "size": [
-            228.0,
-            144.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 11,
-          "element_id": "lean_threshold",
-          "pos": [
-            684.0,
-            20.0
-          ],
-          "size": [
-            108.0,
-            18.0
-          ]
         }
       },
       {
@@ -2920,8 +3080,8 @@
         "Deco": {
           "Svg": {
             "pos": [
-              24.0,
-              52.0
+              44.0,
+              72.0
             ],
             "size": [
               36.0,
@@ -2998,26 +3158,13 @@
           "element_id": "grid_options_row",
           "pos": [
             220.0,
-            304.0
+            328.0
           ],
           "size": [
             88.0,
-            24.0
-          ]
-        }
-      },
-      {
-        "Module": {
-          "inner_node_id": 5,
-          "element_id": "grid_options_row",
-          "pos": [
-            220.0,
-            656.0
+            18.0
           ],
-          "size": [
-            84.0,
-            20.0
-          ]
+          "pin_style": 2
         }
       },
       {
@@ -3025,13 +3172,14 @@
           "inner_node_id": 6,
           "element_id": "grid_options_row",
           "pos": [
-            540.0,
-            680.0
+            496.0,
+            656.0
           ],
           "size": [
-            84.0,
-            20.0
-          ]
+            128.0,
+            18.0
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -3080,8 +3228,8 @@
         "Deco": {
           "Svg": {
             "pos": [
-              344.0,
-              404.0
+              360.0,
+              420.0
             ],
             "size": [
               36.0,
@@ -3089,37 +3237,6 @@
             ],
             "svg_data": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n  <defs/>\n  <g>\n    <path stroke=\"none\" fill=\"#FFFFFF\" d=\"M44.15 19 Q47.7 22 48 25.95 L48 26.05 Q47.7 30 44.2 32.9 L44 33.05 Q39.05 37 32 37 24.85 37 19.8 32.95 L19.7 32.9 Q16.3 30 16 26.1 L16 26.05 Q16.25 22 19.85 19 L19.95 18.9 Q25 15 32 15 39.15 15 44.2 19 L44.15 19 M43 50 Q43 52.5 39.75 54.25 36.55 56 32 56 27.5 56 24.25 54.25 21 52.5 21 50 L21 47.9 Q17.8 46.55 15 44.3 8 38.7 8 30.65 L8 30.1 8 29.55 8 29 8 28.5 8 28.1 8 27.95 8 27.4 Q8 19.4 15 13.65 22.05 8 32 8 42 8 48.95 13.65 56 19.4 56 27.4 L56 27.95 56 28.1 56 28.5 56 29 56 29.55 56 30.1 56 30.65 Q56 38.7 48.95 44.3 46.2 46.55 43 47.9 L43 50 M33 30 L34 29.9 34 30 35 33 38 33 36.5 28.5 Q38 27.05 38 25 38 22.95 36.5 21.45 35.05 20 33 20 L27 20 27 33 30 33 30 30 33 30 M30 27 L30 23 33 23 Q33.85 23 34.4 23.55 35 24.15 35 25 35 25.85 34.4 26.4 33.85 27 33.05 27 L30 27 M12 27.4 Q12.1 33.45 17.4 37.65 23.45 42.5 32 42.5 40.55 42.5 46.55 37.7 L46.6 37.65 Q51.9 33.4 52 27.4 51.85 21.4 46.55 17.1 40.55 12.3 32 12.3 23.45 12.3 17.4 17.1 L17.45 17.1 Q12.15 21.4 12 27.4\"/>\n  </g>\n</svg>",
             "rev": 2,
-            "tint": [
-              0,
-              0,
-              0,
-              171
-            ],
-            "tint_mode": "override",
-            "stroke": [
-              0,
-              0,
-              0,
-              0
-            ],
-            "stroke_px": 0.0,
-            "icon_key": ""
-          }
-        }
-      },
-      {
-        "Deco": {
-          "Svg": {
-            "pos": [
-              24.0,
-              404.0
-            ],
-            "size": [
-              36.0,
-              36.0
-            ],
-            "svg_data": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n  <defs/>\n  <g>\n    <path stroke=\"none\" fill=\"#FFFFFF\" d=\"M44.15 19 Q47.7 22 48 25.95 L48 26.05 Q47.7 30 44.2 32.9 L44 33.05 Q39.05 37 32 37 24.85 37 19.8 32.95 L19.7 32.9 Q16.3 30 16 26.1 L16 26.05 Q16.25 22 19.85 19 L19.95 18.9 Q25 15 32 15 39.15 15 44.2 19 L44.15 19 M43 50 Q43 52.5 39.75 54.25 36.55 56 32 56 27.5 56 24.25 54.25 21 52.5 21 50 L21 47.9 Q17.8 46.55 15 44.3 8 38.7 8 30.65 L8 30.1 8 29.55 8 29 8 28.5 8 28.1 8 27.95 8 27.4 Q8 19.4 15 13.65 22.05 8 32 8 42 8 48.95 13.65 56 19.4 56 27.4 L56 27.95 56 28.1 56 28.5 56 29 56 29.55 56 30.1 56 30.65 Q56 38.7 48.95 44.3 46.2 46.55 43 47.9 L43 50 M31 30 L31 20 28 20 28 33 37 33 37 30 31 30 M12 27.4 Q12.1 33.45 17.4 37.65 23.45 42.5 32 42.5 40.55 42.5 46.55 37.7 L46.6 37.65 Q51.9 33.4 52 27.4 51.85 21.4 46.55 17.1 40.55 12.3 32 12.3 23.45 12.3 17.4 17.1 L17.45 17.1 Q12.15 21.4 12 27.4\"/>\n  </g>\n</svg>",
-            "rev": 3,
             "tint": [
               0,
               0,
@@ -3147,9 +3264,10 @@
             304.0
           ],
           "size": [
-            196.0,
+            296.0,
             18.0
-          ]
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -3158,12 +3276,13 @@
           "element_id": "flick",
           "pos": [
             328.0,
-            652.0
+            704.0
           ],
           "size": [
             296.0,
-            20.0
-          ]
+            18.0
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -3172,12 +3291,13 @@
           "element_id": "rws",
           "pos": [
             800.0,
-            280.0
+            272.0
           ],
           "size": [
-            104.0,
+            144.0,
             18.0
-          ]
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -3186,12 +3306,13 @@
           "element_id": "vh",
           "pos": [
             800.0,
-            304.0
+            296.0
           ],
           "size": [
-            148.0,
+            144.0,
             18.0
-          ]
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -3205,7 +3326,8 @@
           "size": [
             144.0,
             18.06573
-          ]
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -3217,9 +3339,10 @@
             248.0
           ],
           "size": [
-            112.0,
+            144.0,
             18.0
-          ]
+          ],
+          "pin_style": 2
         }
       },
       {
@@ -3228,12 +3351,281 @@
           "element_id": "suppress",
           "pos": [
             328.0,
-            676.0
+            656.0
           ],
           "size": [
             144.0,
             19.275589
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 8,
+          "element_id": "pointer_mode",
+          "pos": [
+            328.0,
+            56.0
+          ],
+          "size": [
+            224.0,
+            20.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 8,
+          "element_id": "steering_mode",
+          "pos": [
+            328.0,
+            96.0
+          ],
+          "size": [
+            224.0,
+            20.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 8,
+          "element_id": "steering_opts",
+          "pos": [
+            328.0,
+            120.0
+          ],
+          "size": [
+            224.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 8,
+          "element_id": "lean_threshold",
+          "pos": [
+            684.0,
+            20.0
+          ],
+          "size": [
+            108.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 8,
+          "element_id": "lean_left",
+          "pos": [
+            564.0,
+            44.0
+          ],
+          "size": [
+            224.0,
+            144.0
           ]
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 8,
+          "element_id": "lean_right",
+          "pos": [
+            564.0,
+            200.0
+          ],
+          "size": [
+            224.0,
+            140.0
+          ]
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 33,
+          "element_id": "flick_opts",
+          "pos": [
+            328.0,
+            680.0
+          ],
+          "size": [
+            296.0,
+            19.1474
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "lane_toggle",
+          "pos": [
+            8.0,
+            656.0
+          ],
+          "size": [
+            164.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "scale_row",
+          "pos": [
+            8.0,
+            632.0
+          ],
+          "size": [
+            296.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "range_row",
+          "pos": [
+            8.0,
+            680.0
+          ],
+          "size": [
+            240.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "grid_options_row",
+          "pos": [
+            176.0,
+            656.0
+          ],
+          "size": [
+            128.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "hyst_row",
+          "pos": [
+            8.0,
+            704.0
+          ],
+          "size": [
+            240.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "interp_row",
+          "pos": [
+            8.0,
+            728.0
+          ],
+          "size": [
+            296.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 33,
+          "element_id": "flick_speed",
+          "pos": [
+            328.0,
+            728.0
+          ],
+          "size": [
+            232.0,
+            18.0
+          ],
+          "pin_style": 2
+        }
+      },
+      {
+        "Deco": {
+          "Svg": {
+            "pos": [
+              40.0,
+              420.0
+            ],
+            "size": [
+              36.0,
+              40.0
+            ],
+            "svg_data": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n  <defs/>\n  <g>\n    <path stroke=\"none\" fill=\"#FFFFFF\" d=\"M44.15 19 Q47.7 22 48 25.95 L48 26.05 Q47.7 30 44.2 32.9 L44 33.05 Q39.05 37 32 37 24.85 37 19.8 32.95 L19.7 32.9 Q16.3 30 16 26.1 L16 26.05 Q16.25 22 19.85 19 L19.95 18.9 Q25 15 32 15 39.15 15 44.2 19 L44.15 19 M43 50 Q43 52.5 39.75 54.25 36.55 56 32 56 27.5 56 24.25 54.25 21 52.5 21 50 L21 47.9 Q17.8 46.55 15 44.3 8 38.7 8 30.65 L8 30.1 8 29.55 8 29 8 28.5 8 28.1 8 27.95 8 27.4 Q8 19.4 15 13.65 22.05 8 32 8 42 8 48.95 13.65 56 19.4 56 27.4 L56 27.95 56 28.1 56 28.5 56 29 56 29.55 56 30.1 56 30.65 Q56 38.7 48.95 44.3 46.2 46.55 43 47.9 L43 50 M31 30 L31 20 28 20 28 33 37 33 37 30 31 30 M12 27.4 Q12.1 33.45 17.4 37.65 23.45 42.5 32 42.5 40.55 42.5 46.55 37.7 L46.6 37.65 Q51.9 33.4 52 27.4 51.85 21.4 46.55 17.1 40.55 12.3 32 12.3 23.45 12.3 17.4 17.1 L17.45 17.1 Q12.15 21.4 12 27.4\"/>\n  </g>\n</svg>",
+            "rev": 3,
+            "tint": [
+              146,
+              146,
+              146,
+              171
+            ],
+            "tint_mode": "override",
+            "stroke": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "stroke_px": 0.0,
+            "icon_key": ""
+          }
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "curve",
+          "pos": [
+            8.0,
+            392.0
+          ],
+          "size": [
+            296.0,
+            232.0
+          ],
+          "graph_override": {
+            "background": [
+              16,
+              16,
+              16,
+              153
+            ],
+            "outline": null,
+            "outline_px": null,
+            "gridline": null,
+            "channel_colors": [],
+            "show_grid": null,
+            "show_labels": null,
+            "snap": null
+          }
         }
       }
     ],
@@ -3243,12 +3635,12 @@
           "inner_node_id": 3,
           "element_id": "viewer",
           "pos": [
-            499.4286,
-            568.5714
+            576.75525,
+            615.603
           ],
           "size": [
-            430.85712,
-            436.0
+            689.2563,
+            586.5779
           ],
           "iv_style_override": {
             "bg": [
@@ -3276,7 +3668,15 @@
               255
             ],
             "outline_px": 0.0,
-            "c3d_composite": 0.7,
+            "c3d_composite": 0.93,
+            "c3d_materials": {
+              "shell": [
+                23,
+                23,
+                23,
+                255
+              ]
+            },
             "c3d_model": ""
           }
         }
@@ -3287,11 +3687,11 @@
         "Deco": {
           "Rect": {
             "pos": [
-              428.50977,
-              73.88131
+              437.74524,
+              87.27273
             ],
             "size": [
-              384.18118,
+              576.2718,
               147.76262
             ],
             "fill": [
@@ -3306,8 +3706,8 @@
               255,
               220
             ],
-            "stroke_px": 0.0,
-            "corner_radius": 6.0,
+            "stroke_px": 0.5,
+            "corner_radius": 9.5,
             "anchor": {
               "x": "Start",
               "y": "Start",
@@ -3321,12 +3721,12 @@
         "Deco": {
           "Rect": {
             "pos": [
-              1078.6626,
-              461.75818
+              1526.5834,
+              545.45447
             ],
             "size": [
               354.62878,
-              424.81754
+              523.63635
             ],
             "fill": [
               0,
@@ -3340,8 +3740,8 @@
               255,
               220
             ],
-            "stroke_px": 0.0,
-            "corner_radius": 6.0,
+            "stroke_px": 0.5,
+            "corner_radius": 9.5,
             "anchor": {
               "x": "Auto",
               "y": "Auto",
@@ -3354,12 +3754,12 @@
         "Deco": {
           "Rect": {
             "pos": [
-              29.552399,
-              655.6966
+              38.78788,
+              810.50635
             ],
             "size": [
               398.9574,
-              230.87909
+              258.5846
             ],
             "fill": [
               0,
@@ -3373,8 +3773,8 @@
               255,
               220
             ],
-            "stroke_px": 0.0,
-            "corner_radius": 6.0,
+            "stroke_px": 0.5,
+            "corner_radius": 9.5,
             "anchor": {
               "x": "Auto",
               "y": "Auto",
@@ -3387,12 +3787,12 @@
         "Deco": {
           "Rect": {
             "pos": [
-              29.552399,
-              73.88131
+              38.78788,
+              87.27273
             ],
             "size": [
               398.9574,
-              554.1098
+              535.63947
             ],
             "fill": [
               0,
@@ -3406,8 +3806,8 @@
               255,
               220
             ],
-            "stroke_px": 0.0,
-            "corner_radius": 6.0,
+            "stroke_px": 0.5,
+            "corner_radius": 9.5,
             "anchor": {
               "x": "Start",
               "y": "Start",
@@ -3420,8 +3820,8 @@
         "Deco": {
           "Text": {
             "pos": [
-              1093.4387,
-              470.99335
+              1541.3595,
+              556.3636
             ],
             "size": [
               325.0764,
@@ -3456,8 +3856,8 @@
         "Deco": {
           "Svg": {
             "pos": [
-              59.104797,
-              92.35164
+              97.89268,
+              124.21338
             ],
             "size": [
               44.328598,
@@ -3492,8 +3892,8 @@
         "Deco": {
           "Svg": {
             "pos": [
-              59.104797,
-              378.64172
+              97.89268,
+              373.5628
             ],
             "size": [
               44.328598,
@@ -3528,8 +3928,8 @@
         "Deco": {
           "Svg": {
             "pos": [
-              59.104797,
-              674.16693
+              97.89268,
+              856.6821
             ],
             "size": [
               44.328598,
@@ -3555,7 +3955,7 @@
             "anchor": {
               "x": "Auto",
               "y": "Auto",
-              "to": 6
+              "to": 2
             }
           }
         }
@@ -3564,12 +3964,12 @@
         "Deco": {
           "Rect": {
             "pos": [
-              1093.4387,
-              507.934
+              1541.3595,
+              599.9999
             ],
             "size": [
               325.0764,
-              369.40656
+              458.1818
             ],
             "fill": [
               55,
@@ -3595,52 +3995,16 @@
         }
       },
       {
-        "Deco": {
-          "Text": {
-            "pos": [
-              443.28598,
-              138.52745
-            ],
-            "size": [
-              160.0,
-              28.0
-            ],
-            "text": "Calibrate RWS here:",
-            "font_size": 16.0,
-            "fill": [
-              200,
-              200,
-              200,
-              220
-            ],
-            "outline": [
-              0,
-              0,
-              0,
-              0
-            ],
-            "outline_px": 0.0,
-            "align": "Left",
-            "valign": "Center",
-            "anchor": {
-              "x": "Start",
-              "y": "Start",
-              "to": 7
-            }
-          }
-        }
-      },
-      {
         "Module": {
           "inner_node_id": 30,
           "element_id": "whole_module",
           "pos": [
-            1093.4387,
-            507.934
+            1541.3595,
+            599.9999
           ],
           "size": [
             325.0764,
-            369.40656
+            458.1818
           ],
           "anchor": {
             "x": "Center",
@@ -3655,8 +4019,8 @@
           "inner_node_id": 0,
           "element_id": "curve",
           "pos": [
-            44.328598,
-            83.11647
+            53.56408,
+            96.50789
           ],
           "size": [
             369.40497,
@@ -3672,7 +4036,10 @@
             "outline": null,
             "outline_px": null,
             "gridline": null,
-            "channel_colors": []
+            "channel_colors": [],
+            "show_grid": null,
+            "show_labels": null,
+            "snap": null
           },
           "keep_aspect": true,
           "anchor": {
@@ -3688,13 +4055,23 @@
           "inner_node_id": 12,
           "element_id": "display",
           "pos": [
-            1255.9769,
-            73.88131
+            1703.8977,
+            87.27273
           ],
           "size": [
             177.31439,
             175.46811
           ],
+          "graph_override": {
+            "background": null,
+            "outline": null,
+            "outline_px": 8.0,
+            "gridline": null,
+            "channel_colors": [],
+            "show_grid": null,
+            "show_labels": null,
+            "snap": null
+          },
           "keep_aspect": true
         }
       },
@@ -3703,12 +4080,12 @@
           "inner_node_id": 6,
           "element_id": "curve",
           "pos": [
-            44.328598,
-            369.40656
+            53.56408,
+            345.8573
           ],
           "size": [
             369.40497,
-            212.40877
+            156.99779
           ],
           "graph_override": {
             "background": [
@@ -3720,7 +4097,10 @@
             "outline": null,
             "outline_px": null,
             "gridline": null,
-            "channel_colors": []
+            "channel_colors": [],
+            "show_grid": null,
+            "show_labels": null,
+            "snap": null
           },
           "anchor": {
             "x": "Center",
@@ -3732,43 +4112,11 @@
       },
       {
         "Module": {
-          "inner_node_id": 5,
-          "element_id": "curve",
-          "pos": [
-            44.328598,
-            664.93176
-          ],
-          "size": [
-            369.40497,
-            212.40877
-          ],
-          "graph_override": {
-            "background": [
-              43,
-              43,
-              43,
-              134
-            ],
-            "outline": null,
-            "outline_px": null,
-            "gridline": null,
-            "channel_colors": []
-          },
-          "anchor": {
-            "x": "Auto",
-            "y": "Auto",
-            "id": 6,
-            "to": 2
-          }
-        }
-      },
-      {
-        "Module": {
           "inner_node_id": 0,
           "element_id": "scale_row",
           "pos": [
-            44.328598,
-            304.7604
+            53.56408,
+            318.15182
           ],
           "size": [
             369.40497,
@@ -3778,7 +4126,8 @@
             "x": "Center",
             "y": "Start",
             "to": 1
-          }
+          },
+          "pin_style": 2
         }
       },
       {
@@ -3786,8 +4135,8 @@
           "inner_node_id": 6,
           "element_id": "scale_row",
           "pos": [
-            44.328598,
-            591.0505
+            53.56408,
+            512.0903
           ],
           "size": [
             369.40497,
@@ -3797,7 +4146,8 @@
             "x": "Center",
             "y": "Start",
             "to": 1
-          }
+          },
+          "pin_style": 2
         }
       },
       {
@@ -3805,18 +4155,19 @@
           "inner_node_id": 33,
           "element_id": "flick",
           "pos": [
-            44.328598,
-            326.0879
+            53.56408,
+            535.5606
           ],
           "size": [
             369.40497,
-            18.470327
+            25.802969
           ],
           "anchor": {
             "x": "Start",
             "y": "Start",
             "to": 1
-          }
+          },
+          "pin_style": 2
         }
       },
       {
@@ -3824,18 +4175,19 @@
           "inner_node_id": 33,
           "element_id": "suppress",
           "pos": [
-            270.543,
-            345.12964
+            289.98328,
+            595.677
           ],
           "size": [
-            144.0,
-            19.275589
+            132.9858,
+            18.0
           ],
           "anchor": {
             "x": "Start",
-            "y": "Start",
+            "y": "End",
             "to": 1
-          }
+          },
+          "pin_style": 2
         }
       },
       {
@@ -3843,18 +4195,19 @@
           "inner_node_id": 33,
           "element_id": "rws",
           "pos": [
-            443.28598,
-            83.11647
+            452.52145,
+            96.50789
           ],
           "size": [
-            132.9858,
-            18.470327
+            192.09059,
+            27.705488
           ],
           "anchor": {
             "x": "Start",
             "y": "Start",
             "to": 7
-          }
+          },
+          "pin_style": 2
         }
       },
       {
@@ -3862,18 +4215,19 @@
           "inner_node_id": 33,
           "element_id": "scale",
           "pos": [
-            650.1528,
-            83.11647
+            657.88824,
+            96.50789
           ],
           "size": [
-            144.0,
-            18.06573
+            145.5,
+            27.705492
           ],
           "anchor": {
             "x": "Start",
             "y": "Start",
             "to": 7
-          }
+          },
+          "pin_style": 2
         }
       },
       {
@@ -3881,18 +4235,19 @@
           "inner_node_id": 33,
           "element_id": "stick_dps",
           "pos": [
-            650.1528,
-            110.82196
+            657.88824,
+            135.88272
           ],
           "size": [
-            112.0,
-            18.0
+            145.5,
+            22.837128
           ],
           "anchor": {
             "x": "Start",
             "y": "Start",
             "to": 7
-          }
+          },
+          "pin_style": 2
         }
       },
       {
@@ -3900,8 +4255,8 @@
           "inner_node_id": 33,
           "element_id": "vh",
           "pos": [
-            443.28598,
-            110.82196
+            452.52145,
+            135.88272
           ],
           "size": [
             192.09059,
@@ -3911,20 +4266,160 @@
             "x": "Start",
             "y": "Start",
             "to": 7
-          }
+          },
+          "pin_style": 2
         }
       },
       {
         "Module": {
           "inner_node_id": 33,
-          "element_id": "measure",
+          "element_id": "flick_opts",
           "pos": [
-            443.28598,
-            166.23294
+            53.56408,
+            567.5012
           ],
           "size": [
-            354.62878,
-            45.913147
+            369.40497,
+            20.470327
+          ],
+          "anchor": {
+            "x": "Auto",
+            "y": "Auto",
+            "to": 1
+          },
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 33,
+          "element_id": "flick_speed",
+          "pos": [
+            53.56408,
+            595.20667
+          ],
+          "size": [
+            192.09059,
+            18.470327
+          ],
+          "anchor": {
+            "x": "Auto",
+            "y": "Auto",
+            "to": 1
+          },
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "curve",
+          "pos": [
+            53.56408,
+            875.15247
+          ],
+          "size": [
+            369.40497,
+            156.99779
+          ],
+          "anchor": {
+            "x": "Auto",
+            "y": "Auto",
+            "to": 2
+          }
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "scale_row",
+          "pos": [
+            53.56408,
+            1041.3855
+          ],
+          "size": [
+            369.40497,
+            18.0
+          ],
+          "anchor": {
+            "x": "Auto",
+            "y": "Auto",
+            "to": 2
+          },
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "lane_toggle",
+          "pos": [
+            53.56408,
+            819.74146
+          ],
+          "size": [
+            147.762,
+            18.0
+          ],
+          "anchor": {
+            "x": "Start",
+            "y": "End",
+            "to": 2
+          },
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "hyst_row",
+          "pos": [
+            216.10226,
+            819.74146
+          ],
+          "size": [
+            206.86679,
+            18.00003
+          ],
+          "anchor": {
+            "x": "Auto",
+            "y": "Auto",
+            "to": 2
+          },
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 42,
+          "element_id": "interp_row",
+          "pos": [
+            53.56408,
+            847.44696
+          ],
+          "size": [
+            369.40497,
+            18.470327
+          ],
+          "anchor": {
+            "x": "Auto",
+            "y": "Auto",
+            "to": 2
+          },
+          "pin_style": 2
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 19,
+          "element_id": "curve",
+          "pos": [
+            821.92645,
+            124.21338
+          ],
+          "size": [
+            177.31439,
+            83.11647
           ],
           "anchor": {
             "x": "Start",
@@ -3932,15 +4427,86 @@
             "to": 7
           }
         }
+      },
+      {
+        "Module": {
+          "inner_node_id": 19,
+          "element_id": "time_row",
+          "pos": [
+            881.03125,
+            207.32985
+          ],
+          "size": [
+            118.209595,
+            18.470327
+          ],
+          "anchor": {
+            "x": "Start",
+            "y": "Start",
+            "to": 7
+          }
+        }
+      },
+      {
+        "Deco": {
+          "Text": {
+            "pos": [
+              821.92645,
+              96.50789
+            ],
+            "size": [
+              177.31439,
+              27.70549
+            ],
+            "text": "Trigger gyro dampener",
+            "font_size": 16.0,
+            "fill": [
+              200,
+              200,
+              200,
+              220
+            ],
+            "outline": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "outline_px": 0.0,
+            "align": "Left",
+            "valign": "Top",
+            "anchor": {
+              "x": "Start",
+              "y": "Start",
+              "to": 7
+            }
+          }
+        }
+      },
+      {
+        "Module": {
+          "inner_node_id": 33,
+          "element_id": "rws_cal",
+          "pos": [
+            452.52145,
+            165.80017
+          ],
+          "size": [
+            350.86676,
+            60.0
+          ],
+          "pin_style": 2,
+          "tab": 255
+        }
       }
     ],
     "overlay_authored_size": [
-      1462.8438,
-      914.28125
+      1920.0,
+      1080.0
     ],
     "config_authored_size": [
-      1462.8438,
-      914.28125
+      1920.0,
+      1080.0
     ],
     "snap_enabled": true,
     "snap_grid_px": 4
