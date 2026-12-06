@@ -9,6 +9,7 @@ use super::*;
 
 mod area_mapper;
 mod automap_curve;
+mod automap_math;
 mod gravity;
 mod gyro3dof;
 mod jsm;
@@ -26,6 +27,13 @@ mod touch_zones;
 // The param names and helpers are read by the UI too.
 pub use area_mapper::*;
 pub(crate) use automap_curve::*;
+// The param names, the op list and the per-pin op are read by the UI too
+// (the header dropdown, the body and the Value pin's label).
+pub use automap_math::{
+    automap_math_op, automap_math_op_glyph, automap_math_op_label, AUTOMAP_MATH_ID,
+    AUTOMAP_MATH_OP_PARAM, AUTOMAP_MATH_OPS, AUTOMAP_MATH_OUT_WIRED_PARAM,
+};
+pub(crate) use automap_math::eval_automap_math_node;
 // JSM's own gravity estimate, for everything that measures against gravity.
 pub(crate) use gravity::{GravityFusion, OrientCamera, GRAVITY_FUSION_LEN, ORIENT_CAMERA_LEN};
 pub(crate) use gyro3dof::*;

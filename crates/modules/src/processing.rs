@@ -18,6 +18,7 @@ pub fn registrations() -> Vec<ModuleRegistration> {
         reg::<Gyro3DOFModule>(),
         reg::<RwsModule>(),
         reg::<AutoMapSplitModule>(),
+        reg::<AutoMapBatchMathModule>(),
         reg::<AutoMapCollectModule>(),
         reg::<AutoMapFork>(),
         reg::<AutoMapSelector>(),
@@ -320,6 +321,40 @@ impl Module for AutoMapSplitModule {
     }
     fn process(&mut self, _: &[Option<Signal>]) -> SmallVec<[Signal; 4]> {
         // Signals injected by compute_node in eval.rs via dev_sigs lookup.
+        SmallVec::new()
+    }
+}
+
+// ── AutoMap Batch Math ────────────────────────────────────────────────────────
+
+/// The AutoMap Splitter's shape plus arithmetic: the user picks pins off the bus
+/// as strips (`output_pin_ids[1..]`, slot 0 = "automap_pass", as on a Splitter),
+/// names the operation in the header (the `math_op` param: add | subtract |
+/// multiply | divide), and wires a Float into the **Value** pin. That value is
+/// applied to every picked pin: a wire on a pin's output port carries the
+/// modified signal, and a pin whose port has no wire publishes the modified
+/// signal onto the AutoMap passthrough bus (so it follows the bus downstream, as
+/// the AutoMap Response Curve reshapes one pin in place). The per-pin evaluation
+/// lives in the engine (`eval::automap_math`); this descriptor publishes the pins.
+#[derive(Default)]
+pub struct AutoMapBatchMathModule;
+
+impl Module for AutoMapBatchMathModule {
+    fn descriptor() -> ModuleDescriptor {
+        ModuleDescriptor {
+            id: "module.automap_math",
+            display_name: "AutoMap Batch Math",
+            category: "AutoMap",
+            inputs: vec![
+                PinDescriptor::new("Device", SignalType::AutoMap),
+                PinDescriptor::new("Value", SignalType::Float),
+            ],
+            outputs: vec![PinDescriptor::new("AutoMap", SignalType::AutoMap)],
+        }
+    }
+    fn process(&mut self, _: &[Option<Signal>]) -> SmallVec<[Signal; 4]> {
+        // The per-pin math is injected into collector_sigs and the typed outputs
+        // by eval.rs (`eval_automap_math_node`); this is the passthrough slot.
         SmallVec::new()
     }
 }

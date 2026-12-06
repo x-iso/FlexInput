@@ -190,7 +190,7 @@ fn upstream_physical_leaves(
     }
     let Some(node) = snarl.get_node(start.node) else { return };
     match node.module_id.as_str() {
-        "module.automap_split" => match split_output_pin_id(node, start.output) {
+        "module.automap_split" | "module.automap_math" => match split_output_pin_id(node, start.output) {
             Some(pin) if pin != "automap_pass" && !pin.is_empty() => {
                 out.insert(pin);
             }

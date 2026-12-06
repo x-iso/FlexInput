@@ -2555,6 +2555,7 @@ fn the_automap_port_lists_show_their_names_in_full_and_can_be_reordered() {
     // pins by position.
     for (module, side, param_key, salt) in [
         ("module.automap_split", "outputs", "output_pin_ids", "am_split"),
+        ("module.automap_math", "outputs", "output_pin_ids", "am_math"),
         ("module.automap_collect", "inputs", "collect_input_pin_ids", "am_collect"),
     ] {
         assert!(
@@ -3502,6 +3503,7 @@ fn the_automap_splitter_and_collector_ports_sit_on_their_sockets() {
     // is on its own socket's row, and the socket carries no word.
     for (module, side, param_key) in [
         ("module.automap_split", "out", "output_pin_ids"),
+        ("module.automap_math", "out", "output_pin_ids"),
         ("module.automap_collect", "in", "collect_input_pin_ids"),
     ] {
         for snapped in [false, true] {

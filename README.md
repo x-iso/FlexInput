@@ -60,7 +60,7 @@ Carry the AutoMap gamepad bus between two FlexInput instances over the network:
 | **Processing** | Delay, Average, DC Filter, Sample and Hold, Response Curve, Vec Response Curve, Vec Reshaper, Two-way Response Curve, Vec→Axis, Axis→Vec, Vec→Deflection, Gyro 3DOF |
 | **Display** | Readout, Oscilloscope, Trigger Scope, Vectorscope |
 | **Generator** | Oscillator, Envelope |
-| **AutoMap** | AutoMap Splitter, AutoMap Collector, AutoMap Fork, AutoMap Selector, AutoMap Combiner, Touch Zones, Remapper, Map Action, Feedback Control, Audio Stream Haptics, JSM Config |
+| **AutoMap** | AutoMap Splitter, AutoMap Batch Math, AutoMap Collector, AutoMap Fork, AutoMap Selector, AutoMap Combiner, Touch Zones, Remapper, Map Action, Feedback Control, Audio Stream Haptics, JSM Config |
 | **SubPatch** | Inlet, Outlet |
 | **Network** | Network Send, Network Receive |
 

@@ -20,6 +20,7 @@ pub(crate) fn republishes_automap_bus(module_id: &str) -> bool {
     matches!(
         module_id,
         "module.automap_collect"
+            | "module.automap_math"
             | "module.audio_stream_haptics"
             | "module.jsm"
             | "module.network_send"
@@ -40,6 +41,7 @@ pub(crate) fn glows_from_automap_input(module_id: &str) -> bool {
     matches!(
         module_id,
         "module.automap_split"
+            | "module.automap_math"
             | "module.automap_collect"
             | "module.remapper"
             | "module.audio_stream_haptics"

@@ -981,6 +981,264 @@ pub(crate) fn remove_automap_split_output(node_id: NodeId, rm_idx: usize, output
     remove_dynamic_pin::<Outputs>(node_id, rm_idx, outputs, snarl, "output_pin_ids", 0);
 }
 
+/// The header's operation dropdown: which arithmetic the **Value** pin applies to
+/// every picked pin. Stored on `math_op`; the engine reads it through
+/// `eval::automap_math_op`. Returns true when the choice changed, so the caller
+/// can make it an undo step - as the AutoMap curve's header pick does.
+pub(crate) fn automap_math_op_picker(
+    ui: &mut egui::Ui,
+    snarl: &mut Snarl<NodeData>,
+    node: NodeId,
+) -> bool {
+    let current = snarl
+        .get_node(node)
+        .map(|n| flexinput_engine::eval::automap_math_op(&n.params))
+        .unwrap_or("add");
+    let selected = flexinput_engine::eval::AUTOMAP_MATH_OPS
+        .iter()
+        .find(|(id, _)| *id == current)
+        .map(|(_, label)| label.to_string())
+        .unwrap_or_else(|| "Add".to_string());
+
+    let mut picked: Option<&'static str> = None;
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Math").small().weak());
+        egui::ComboBox::from_id_salt((node, "am_math_op"))
+            .selected_text(super::simple_bodies::combo_text(ui, selected, 110.0))
+            .width(110.0)
+            .show_ui(ui, |ui| {
+                for (id, label) in flexinput_engine::eval::AUTOMAP_MATH_OPS {
+                    let text = egui::RichText::new(label).small();
+                    if ui.selectable_label(id == current, text).clicked() && id != current {
+                        picked = Some(id);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "The operation the Value pin applies to every pin picked below.\n\
+                 Add / Subtract shift each signal, Multiply / Divide scale it.\n\
+                 A stick is operated on per axis, and a button is read as 0/1.",
+            );
+    });
+
+    let Some(op) = picked else { return false };
+    let Some(n) = snarl.get_node_mut(node) else {
+        return false;
+    };
+    n.params.insert(
+        flexinput_engine::eval::AUTOMAP_MATH_OP_PARAM.into(),
+        Value::String(op.to_string()),
+    );
+    true
+}
+
+/// The word the Batch Math's **Value** pin wears: the chosen operation's glyph
+/// (+ − × ÷ — the same symbols the plain Math modules wear as header marks), so
+/// the pin column stays one character wide. The whole description is on hover:
+/// [`automap_math_value_name`].
+pub(crate) fn automap_math_value_glyph(node: &crate::canvas::node::NodeData) -> &'static str {
+    flexinput_engine::eval::automap_math_op_glyph(flexinput_engine::eval::automap_math_op(
+        &node.params,
+    ))
+}
+
+/// The **Value** pin's full description, for its hover text: what the wired Float
+/// does under the operation picked in the header.
+pub(crate) fn automap_math_value_name(node: &crate::canvas::node::NodeData) -> String {
+    let op = flexinput_engine::eval::automap_math_op(&node.params);
+    let label = flexinput_engine::eval::automap_math_op_label(op);
+    let verb = match op {
+        "subtract" => "subtracted from",
+        "multiply" => "multiplied into",
+        "divide" => "divided into",
+        _ => "added to",
+    };
+    format!(
+        "Value · {label}\nA wired Float, {verb} every pin picked below. With nothing wired, the bus passes through untouched."
+    )
+}
+
+/// The Batch Math body: the Splitter's list of picked pins - strips on their own
+/// sockets, `add pin` under the last, the MIDI…/Clear action row - under a
+/// header that carries the operation, with a **Value** Float pin on the first
+/// row (the Splitter's one input is the bus, which is on its header).
+pub(crate) fn show_automap_math_body(
+    node_id: NodeId,
+    outputs: &[OutPin],
+    ui: &mut egui::Ui,
+    snarl: &mut Snarl<NodeData>,
+) {
+    // Picked pins — output_pin_ids[0] = "automap_pass" (skip it), as on a Splitter.
+    let current_ids: Vec<String> = snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("output_pin_ids").and_then(|v| v.as_array()))
+        .map(|a| {
+            a.iter()
+                .skip(1)
+                .map(|v| v.as_str().unwrap_or("").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let family_ref = splitter_upstream_family(snarl, node_id);
+    let upstream_extras: Vec<(String, String, SignalType)> = snarl
+        .get_node(node_id)
+        .and_then(|n| {
+            n.inputs
+                .iter()
+                .position(|p| p.signal_type == SignalType::AutoMap)
+        })
+        .and_then(|i| {
+            snarl
+                .in_pin(egui_snarl::InPinId {
+                    node: node_id,
+                    input: i,
+                })
+                .remotes
+                .first()
+                .copied()
+        })
+        .map(|src| crate::app::find_automap_device_ids_for_viewer(snarl, src, None))
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|d| crate::raw_learn::extra_pins_of(d))
+        .collect();
+
+    const LIST_W: f32 = 170.0;
+    ui.vertical(|ui| {
+        ui.set_min_width(LIST_W);
+
+        // Each port's strip is on the row of its own socket, from the top of the body; the
+        // bus is on the header, and the `Value` pin takes the first row of the pin column
+        // beside the first strip. One row is always reserved - the `Value` pin's - so an
+        // empty list is still tall enough to sit its socket on.
+        let rows_at = super::kit::StripRows::at_cursor("module.automap_math", ui).past_empty_row();
+        let n = current_ids.len();
+        let skin = crate::canvas::remapper_icons::Skin::from_str(family_ref.unwrap_or(""));
+        ui.allocate_exact_size(
+            egui::vec2(LIST_W, rows_at.height(n.max(1)) - (rows_at.advance - rows_at.row_h)),
+            egui::Sense::hover(),
+        );
+        let (left, list_w) = (ui.max_rect().left(), ui.max_rect().width().max(LIST_W));
+        if !super::simple_bodies::node_open(snarl, node_id) {
+            return;
+        }
+
+        let mut to_remove: Option<usize> = None;
+        let mut rows: Vec<(usize, egui::Rect)> = Vec::new();
+        let mut released: Option<(usize, egui::Pos2)> = None;
+        for (i, pin_id) in current_ids.iter().enumerate() {
+            let neutral = bus_pin_neutral_label(pin_id);
+            let display = splitter_pin_label(pin_id, &neutral, family_ref);
+            let band = rows_at.band(i, left, list_w);
+            let (remove, where_dropped, rect) =
+                automap_port_row(ui, node_id, "am_math", band, pin_id, &display, skin, i);
+            if remove { to_remove = Some(i + 1); }
+            if let Some(p) = where_dropped { released = Some((i, p)); }
+            rows.push((i, rect));
+        }
+        if let Some(rm_idx) = to_remove {
+            remove_automap_math_output(node_id, rm_idx, outputs, snarl);
+        }
+        if let Some((from, p)) = released {
+            let to = rows.iter().find(|(_, r)| r.contains(p)).map(|(i, _)| *i).unwrap_or(from);
+            if to != from {
+                move_automap_port::<Outputs>(node_id, from + 1, to + 1, outputs, "output_pin_ids", 0, snarl);
+            }
+        }
+
+        // `add pin` after the strips, a pill their width, opening the choice of pins.
+        let mut adds: Vec<(String, String, String, SignalType)> = Vec::new();
+        for ap in am_canon::pins_in_display_order().iter().copied() {
+            if current_ids.iter().any(|id| id == ap.id) { continue; }
+            adds.push((ap.id.to_string(), splitter_pin_label(ap.id, ap.display_name, family_ref), ap.display_name.to_string(), ap.signal_type));
+        }
+        for (id, name, ty) in &upstream_extras {
+            if current_ids.iter().any(|c| c == id) { continue; }
+            adds.push((id.clone(), name.clone(), name.clone(), *ty));
+        }
+        let opts: Vec<(usize, &str)> = adds.iter().enumerate().map(|(k, a)| (k, a.1.as_str())).collect();
+        ui.add_space(4.0);
+        let (add_rect, _) = ui.allocate_exact_size(egui::vec2(list_w, rows_at.row_h), egui::Sense::hover());
+        let add_ids: Vec<&str> = adds.iter().map(|a| a.0.as_str()).collect();
+        if let Some(k) = add_pin_combo(ui, add_rect, &opts, &add_ids, skin, "Add a pin of the bus to apply the operation to.", ("am_math_add", node_id)) {
+            let (id, _, name, ty) = &adds[k];
+            if let Some(node) = snarl.get_node_mut(node_id) {
+                node.outputs.push(PinDescriptor::new(name.as_str(), *ty));
+                match node.params.get_mut("output_pin_ids") {
+                    Some(Value::Array(ids)) => ids.push(Value::String(id.clone())),
+                    _ => {
+                        node.params.insert("output_pin_ids".to_string(), Value::Array(vec![
+                            Value::String("automap_pass".to_string()),
+                            Value::String(id.clone()),
+                        ]));
+                    }
+                }
+            }
+        }
+
+        ui.add_space(4.0);
+        let has_unused = outputs.iter().skip(1).any(|o| o.remotes.is_empty());
+        let midi_id = automap_midi_open_id(node_id, "am_math");
+        let midi_open = ui.ctx().data(|d| d.get_temp::<bool>(midi_id)).unwrap_or(false);
+        let action = automap_action_row(ui, left, list_w, &[
+            ("MIDI…", true, midi_open, "Add a MIDI message on the bus to apply the operation to: pick it under this row."),
+            ("Clear", has_unused, false, "Remove every output with no wire on it."),
+        ]);
+        if action == Some(0) {
+            ui.ctx().data_mut(|d| d.insert_temp(midi_id, !midi_open));
+        }
+        let picked = if midi_open { midi_pin_picker(ui, (node_id, "am_math"), false) } else { None };
+        for pin in picked.iter().flat_map(|p| p.node_pins()) {
+            let id = pin.to_id();
+            if let Some(node) = snarl.get_node_mut(node_id) {
+                let has = node.params.get("output_pin_ids").and_then(|v| v.as_array())
+                    .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(id.as_str())));
+                if !has {
+                    node.outputs.push(PinDescriptor::new(&pin.display_name(), pin.signal_type()));
+                    match node.params.get_mut("output_pin_ids") {
+                        Some(Value::Array(ids)) => ids.push(Value::String(id)),
+                        _ => {
+                            node.params.insert("output_pin_ids".to_string(), Value::Array(vec![
+                                Value::String("automap_pass".to_string()),
+                                Value::String(id),
+                            ]));
+                        }
+                    }
+                }
+            }
+        }
+
+        if action == Some(1) && has_unused {
+            let to_clear: Vec<usize> = outputs.iter().enumerate().skip(1)
+                .filter(|(_, o)| o.remotes.is_empty())
+                .map(|(i, _)| i)
+                .rev().collect();
+            for rm_idx in to_clear {
+                let fresh_outputs: Vec<OutPin> = (0..snarl.get_node(node_id).map_or(0, |n| n.outputs.len()))
+                    .map(|i| snarl.out_pin(OutPinId { node: node_id, output: i }))
+                    .collect();
+                remove_automap_math_output(node_id, rm_idx, &fresh_outputs, snarl);
+            }
+        }
+    });
+}
+
+pub(crate) fn remove_automap_math_output(
+    node_id: NodeId,
+    rm_idx: usize,
+    outputs: &[OutPin],
+    snarl: &mut Snarl<NodeData>,
+) {
+    // Never remove index 0 (the AutoMap passthrough output).
+    if rm_idx == 0 {
+        return;
+    }
+    // The ids cover every output, passthrough included — offset 0, as on a Splitter.
+    remove_dynamic_pin::<Outputs>(node_id, rm_idx, outputs, snarl, "output_pin_ids", 0);
+}
+
 // ── AutoMap Collector body ────────────────────────────────────────────────────
 
 pub(crate) fn show_automap_collect_body(

@@ -311,6 +311,27 @@ fn eval_subgraph(
             continue;
         }
 
+        // AutoMap Batch Math nested in a sub-patch — publish under the NAMESPACED
+        // uid so a downstream sink's `collector:` lookup finds the modified bus.
+        if snap.module_id == AUTOMAP_MATH_ID {
+            let inputs: Vec<Option<Signal>> = snap
+                .input_sources
+                .iter()
+                .map(|src| {
+                    src.and_then(|(si, op)| {
+                        computed.get(si).and_then(|v| v.get(op)).copied().flatten()
+                    })
+                })
+                .collect();
+            let out =
+                eval_automap_math_node(snap, ns_uid, dev_sigs, collector_sigs, &inputs);
+            if display {
+                last_outputs.insert(ns_uid, out.clone());
+            }
+            computed[idx] = out;
+            continue;
+        }
+
         // Area Mapper nested in a sub-patch — publish under the NAMESPACED uid
         // so a downstream sink's `collector:` lookup finds the mapped bus.
         if snap.module_id == AREA_MAPPER_ID {
@@ -809,6 +830,30 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
                     last_outputs.insert(snap.node_uid, outputs);
                 }
                 computed[idx] = vec![None];
+                continue;
+            }
+
+            // ── AutoMap Batch Math: apply a wired Float to each picked pin. Each
+            // picked pin's output port carries the modified signal; a picked pin
+            // whose port has no wire publishes the modified value onto the bus it
+            // hands on, so it follows the passthrough path. No Value wired = a
+            // plain pass-through.
+            if snap.module_id == AUTOMAP_MATH_ID {
+                let inputs: Vec<Option<Signal>> = snap
+                    .input_sources
+                    .iter()
+                    .map(|src| {
+                        src.and_then(|(si, op)| {
+                            computed.get(si).and_then(|v| v.get(op)).copied().flatten()
+                        })
+                    })
+                    .collect();
+                let out =
+                    eval_automap_math_node(snap, snap.node_uid, dev_sigs, &mut collector_sigs, &inputs);
+                if display {
+                    last_outputs.insert(snap.node_uid, out.clone());
+                }
+                computed[idx] = out;
                 continue;
             }
 

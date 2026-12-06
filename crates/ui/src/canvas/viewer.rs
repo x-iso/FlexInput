@@ -410,6 +410,7 @@ fn show_module_body_inner(
             cx.panic_shortcut, cx.automap_parent, body_w, body_h,
         ),
         "module.automap_split"     => show_automap_split_body(node_id, outputs, ui, snarl),
+        "module.automap_math"      => show_automap_math_body(node_id, outputs, ui, snarl),
         "module.automap_collect"   => show_automap_collect_body(node_id, inputs, ui, snarl),
         "module.automap_fork"      => show_automap_fork_body(node_id, inputs, outputs, ui, snarl),
         "module.automap_selector"  => show_automap_selector_body(node_id, inputs, outputs, ui, snarl),
@@ -629,6 +630,7 @@ impl<'a> SnarlViewer<NodeData> for FlexViewer<'a> {
         let is_input_viewer   = snarl.get_node(node).map(|n| n.module_id == "module.input_viewer").unwrap_or(false);
         let is_menu           = snarl.get_node(node).map(|n| n.module_id == "module.menu").unwrap_or(false);
         let is_automap_curve  = snarl.get_node(node).is_some_and(|n| is_automap_curve(&n.module_id));
+        let is_automap_math   = snarl.get_node(node).map(|n| n.module_id == "module.automap_math").unwrap_or(false);
         let is_response_curve = snarl.get_node(node).map(|n| {
             matches!(curve_ui_module_id(n),
                 "module.response_curve" | "module.vec_response_curve" | "module.twoway_response_curve")
@@ -1973,6 +1975,13 @@ impl<'a> SnarlViewer<NodeData> for FlexViewer<'a> {
                 }
             }
 
+            // AutoMap Batch Math: the operation the Value pin applies to every pick.
+            if is_automap_math {
+                if automap_math_op_picker(ui, snarl, node) {
+                    self.push_undo_request = true;
+                }
+            }
+
             // Second header row — only visible while in Layout mode for this
             // sub-patch. Snap settings live on the sub-patch itself (they
             // belong to its body's drag/resize behavior, not to the editor).
@@ -2033,15 +2042,25 @@ impl<'a> SnarlViewer<NodeData> for FlexViewer<'a> {
         let folded = !simple_bodies::node_open(snarl, pin.id.node);
         let bus_pin = kit::unlabelled_bus_pin(&node.module_id, desc.signal_type);
         if !is_relocated_automap && !strip_pin && !folded && !bus_pin {
-            let name = if node.module_id == "module.sample_hold" && pin.id.input == 1 {
-                sample_hold_gate_label(node)
+            // The Batch Math's Value pin wears the operation's glyph (+ − × ÷, the
+            // symbols the plain Math modules wear as marks) so the pin column stays
+            // one character wide; the whole description rides on hover.
+            let is_math_value = node.module_id == "module.automap_math" && pin.id.input == 1;
+            let name = if is_math_value {
+                automap_math_value_name(node)
+            } else if node.module_id == "module.sample_hold" && pin.id.input == 1 {
+                sample_hold_gate_label(node).to_string()
             } else {
-                desc.name.as_str()
+                desc.name.clone()
             };
-            let (shown, shortened) = kit::pin_label(&node.module_id, name);
+            let (shown, shortened) = if is_math_value {
+                (automap_math_value_glyph(node).to_string(), true)
+            } else {
+                kit::pin_label(&node.module_id, &name)
+            };
             // Hovered, a label says what it is short for and where its wire comes from.
             let hover = kit::pin_hover(
-                name,
+                &name,
                 shortened,
                 "from",
                 pin.remotes.iter().filter_map(|r| {
@@ -2049,7 +2068,7 @@ impl<'a> SnarlViewer<NodeData> for FlexViewer<'a> {
                     Some((n.display_name.as_str(), n.outputs.get(r.output).map_or("", |p| p.name.as_str())))
                 }),
             );
-            let (shortened, name) = (hover.is_some(), hover.as_deref().unwrap_or(name));
+            let (shortened, name) = (hover.is_some(), hover.as_deref().unwrap_or(name.as_str()));
             let col = channel_label_color(&node.module_id, pin.id.input).or_else(|| {
                 // A device inlet says what drives it: the Auto-Map bus's own
                 // orange when the bus covers it, the brighter plain text colour
@@ -2944,7 +2963,7 @@ pub(crate) fn module_has_body(module_id: &str) -> bool {
         | "logic.greater_than" | "logic.less_than" | "logic.has_changed" | "logic.delay" | "logic.counter"
         | "generator.oscillator" | "generator.envelope" | "processing.gyro_3dof"
         | "processing.rws"
-        | "module.automap_split" | "module.automap_collect"
+        | "module.automap_split" | "module.automap_math" | "module.automap_collect"
         | "module.automap_fork" | "module.automap_selector"
         | "module.automap_combiner" | "module.audio_stream_haptics" | "module.jsm"
         | "module.network_send" | "module.network_recv"

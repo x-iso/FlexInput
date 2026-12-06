@@ -897,6 +897,7 @@ pub(crate) fn strip_min_pitch(module_id: &str, _ui: &egui::Ui) -> Option<f32> {
         | "module.automap_fork"
         | "module.automap_selector"
         | "module.automap_split"
+        | "module.automap_math"
         | "module.automap_collect" => Some(super::simple_bodies::STRIP_H),
         _ => None,
     }
@@ -911,6 +912,9 @@ pub(crate) fn strip_bands(module_id: &str, inputs: usize, outputs: usize) -> usi
         "module.split" | "module.automap_fork" => outputs.max(inputs),
         // The bus pin's row (`add pin`) and one strip per port it took off the bus.
         "module.automap_split" => outputs,
+        // One strip per port off the bus, plus the `Value` pin's row on the other
+        // side (at most one, and outputs already carries the bus slot).
+        "module.automap_math" => outputs.max(inputs),
         "module.automap_collect" => inputs,
         // A MIDI port's messages, its Auto-Map port on the header.
         "device.midi_in" => outputs,
@@ -949,7 +953,7 @@ pub(crate) fn strip_pitch(module_id: &str, _bands: usize, ui: &egui::Ui) -> Opti
 /// AutoMap Splitter and Collector list the ports they take off the bus from the top of the
 /// body, with `add pin` after them, so the bus has no row of its own to hold.
 pub(crate) fn bus_row_collapsed(module_id: &str) -> bool {
-    matches!(module_id, "module.automap_split" | "module.automap_collect")
+    matches!(module_id, "module.automap_split" | "module.automap_math" | "module.automap_collect")
 }
 
 /// Where a port list's rows are, for the body that draws them: the one place that knows how
@@ -1019,7 +1023,7 @@ pub(crate) fn strip_pin(module_id: &str, input: bool, index: usize) -> bool {
         // The row already carries the port's name in a field that renames it.
         ("module.macro", false) => true,
         // The bus pin first, then the ports taken off it, each named on its strip.
-        ("module.automap_split", false) | ("module.automap_collect", true) => index >= 1,
+        ("module.automap_split", false) | ("module.automap_math", false) | ("module.automap_collect", true) => index >= 1,
         // Every message of a MIDI port: its Auto-Map port is on the header, wherever it is
         // in the list (first on a node made since, last on one migrated), and the caller
         // leaves it out.
@@ -1220,6 +1224,7 @@ const HELP: &[(&str, &str)] = &[
     ("generator.oscillator", "Generates periodic waveforms"),
     ("generator.envelope", "Generates amplitude envelopes with configurable shape"),
     ("module.automap_split", "Extracts individual pins from an AutoMap bus wire"),
+    ("module.automap_math", "Adds / subtracts / multiplies / divides a wired Float across the AutoMap pins it picks"),
     ("module.automap_collect", "Injects signals into an AutoMap bus for downstream routing"),
     ("module.automap_fork", "Duplicates an AutoMap bus to multiple outputs"),
     ("module.automap_selector", "Selects one of N AutoMap buses based on selector input"),

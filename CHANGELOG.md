@@ -3,6 +3,25 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **AutoMap Batch Math.** A module shaped like the AutoMap Splitter — you `add pin`
+  the signals to work on, each as a strip on its own socket, with the bus pin on the
+  header and the same MIDI…/Clear row — that applies arithmetic across all of them at
+  once. The header's **Math** dropdown picks the operation (Add, Subtract, Multiply,
+  Divide), and a Float wired into the module's **Value** pin is what gets applied to
+  every picked signal — the pin wears the operation's glyph (`+ − × ÷`) to stay slim,
+  with the full description on hover. The arithmetic runs componentwise: a stick on
+  both axes, a trigger as a float, a button read as 0/1, a divide by zero reading as
+  zero. Each picked signal keeps the Splitter's output port, carrying the modified
+  value. A port you leave unwired publishes its modified signal onto the AutoMap
+  passthrough bus, so it follows the bus downstream to a Collector, a Remapper, the
+  virtual pad — exactly as the AutoMap Response Curve reshapes one pin in place; a
+  port you do wire drives its port and leaves the bus that signal's original value.
+  With nothing on the Value pin the module is a plain pass-through.
+
 ## [0.18.5] - 2026-12-03
 
 ### Added

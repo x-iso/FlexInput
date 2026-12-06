@@ -65,7 +65,9 @@ pub(crate) fn eval_automap_curve_node(
 /// Write the curved value back over `pin`, keeping a stick's two views of itself
 /// in step: the bus carries each stick as a Vec2 AND as its two axes, and a
 /// reader may take either, so curving one view alone would leave the other raw.
-fn write_curved_pin(
+/// Shared with the AutoMap Batch Math node, which writes a modified pin back the
+/// same way.
+pub(crate) fn write_curved_pin(
     key: &str,
     pin: &str,
     output: Signal,

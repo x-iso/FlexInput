@@ -1782,8 +1782,25 @@ pub(crate) fn build_processing_graph_rec(
             let wired = !snarl.out_pin(OutPinId { node: *node_id, output: 2 }).remotes.is_empty();
             params.insert("_rws_flick_out_wired".to_string(), serde_json::Value::Bool(wired));
         }
+        // AutoMap Batch Math: which output ports the user wired, parallel to
+        // `output_pin_ids`. A picked pin with an unwired port publishes its
+        // modified value onto the passthrough bus; a wired one only drives its
+        // port (see `eval::automap_math`).
+        if node.module_id == "module.automap_math" {
+            let wired: Vec<serde_json::Value> = (0..node.outputs.len())
+                .map(|i| {
+                    serde_json::Value::Bool(
+                        !snarl.out_pin(OutPinId { node: *node_id, output: i }).remotes.is_empty(),
+                    )
+                })
+                .collect();
+            params.insert(
+                flexinput_engine::eval::AUTOMAP_MATH_OUT_WIRED_PARAM.to_string(),
+                serde_json::Value::Array(wired),
+            );
+        }
         if matches!(node.module_id.as_str(),
-            "processing.gyro_3dof" | "module.automap_split"
+            "processing.gyro_3dof" | "module.automap_split" | "module.automap_math"
             | "module.automap_fork" | "module.automap_selector"
             | "module.remapper" | "module.map_action"
             | "module.automap_collect" | "module.audio_stream_haptics"
@@ -2137,6 +2154,7 @@ pub(crate) fn build_processing_graph_rec(
             | "module.automap_selector"
             | "module.automap_fork"
             | "module.automap_split"
+            | "module.automap_math"
             | "module.automap_collect");
         if is_am_consumer {
             let mut seen: HashSet<usize> = HashSet::new();
