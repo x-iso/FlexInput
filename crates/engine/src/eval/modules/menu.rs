@@ -700,7 +700,7 @@ pub(crate) fn eval_menu_node(
         (true, Some((ux, uy))) => Some(Signal::Vec2(Vec2::new(ux, uy))),
         _ => None,
     });
-    request_pad_actions(snap, &key, collector_sigs);
+    request_pad_actions(snap, &key, state.entry(uid).or_default(), collector_sigs);
     out
 }
 

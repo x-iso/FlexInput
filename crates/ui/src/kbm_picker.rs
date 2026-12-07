@@ -207,6 +207,10 @@ pub fn stage_allows(stage: PickStage, pin: &str) -> bool {
         || flexinput_core::flick::is_flick_pin(pin)
         || pin == flexinput_core::imu::ORIENT_NEUTRAL_PIN
         || pin == flexinput_core::imu::GYRO_CAL_PIN
+        // Native Gyro Suppress, held and latched: what a card sends to mute the
+        // pad's motion downstream, never a state to read.
+        || pin == flexinput_core::imu::GYRO_SUPPRESS_PIN
+        || pin == flexinput_core::imu::GYRO_SUPPRESS_TOGGLE_PIN
         || pin.starts_with("mouse")
         || pin.starts_with("scroll_")
         || matches!(pin, "touch_swipe_x" | "touch_swipe_y"
@@ -320,8 +324,9 @@ const GYRO_Y: f32 = PAD_ROW_Y;
 /// The Accel block sits beside the Gyro block, Tilt under it.
 const ACCEL_X: f32 = GYRO_X + 4.0;
 const TILT_Y: f32 = PAD_ROW_Y + 4.0;
-/// Set Neutral Forward and Calibrate Gyro, under the motion cluster: outputs,
-/// so they are on every mapping card's board, motion inputs or not.
+/// Set Neutral Forward, Calibrate Gyro and the two Native Gyro Suppress, under
+/// the motion cluster: outputs, so they are on every mapping card's board,
+/// motion inputs or not.
 const ORIENT_X: f32 = ACCEL_X;
 const ORIENT_Y: f32 = TILT_Y + 2.0;
 
@@ -458,8 +463,8 @@ pub struct PickerLayout {
     /// What only a Remapper's INPUT can be: the pad's motion, and the
     /// touchpad's click zones.
     pub inputs: bool,
-    /// Set Neutral Forward and Calibrate Gyro — a mapping card's outputs;
-    /// nothing JSM can name.
+    /// Set Neutral Forward, Calibrate Gyro and the two Native Gyro Suppress —
+    /// a mapping card's outputs; nothing JSM can name.
     pub orient: bool,
     /// The bound flicks: a mapping card's outputs, on a tab with an RWS Aim set
     /// to take them.
@@ -630,6 +635,10 @@ pub fn picker_cells(
     if orient {
         cells.push((&c(flexinput_core::imu::ORIENT_NEUTRAL_PIN, ORIENT_X, ORIENT_Y)).into());
         cells.push((&c(flexinput_core::imu::GYRO_CAL_PIN, ORIENT_X + 1.0, ORIENT_Y)).into());
+        // The suppress pair beside them, on the same row: the row's free
+        // columns take them, so all four outputs sit side by side.
+        cells.push((&c(flexinput_core::imu::GYRO_SUPPRESS_PIN, ORIENT_X + 2.0, ORIENT_Y)).into());
+        cells.push((&c(flexinput_core::imu::GYRO_SUPPRESS_TOGGLE_PIN, ORIENT_X + 3.0, ORIENT_Y)).into());
     }
     if sticks {
         cells.extend(STICK_LAYOUT.iter().map(PickerCell::from));
@@ -1342,12 +1351,15 @@ mod stage_tests {
 mod tab_tests {
     use super::*;
 
-    /// Set Neutral Forward and Calibrate Gyro are a card's outputs on the
-    /// Gamepad tab, and only there for a mapping card — JSM can't name them.
+    /// Set Neutral Forward, Calibrate Gyro and the two Native Gyro Suppress
+    /// are a card's outputs on the Gamepad tab, and only there for a mapping
+    /// card — JSM can't name them.
     #[test]
-    fn set_neutral_forward_and_calibrate_gyro_are_gamepad_tab_outputs() {
-        use flexinput_core::imu::{GYRO_CAL_PIN, ORIENT_NEUTRAL_PIN};
-        for pin in [ORIENT_NEUTRAL_PIN, GYRO_CAL_PIN] {
+    fn the_orientation_and_suppress_outputs_are_gamepad_tab_outputs() {
+        use flexinput_core::imu::{
+            GYRO_CAL_PIN, GYRO_SUPPRESS_PIN, GYRO_SUPPRESS_TOGGLE_PIN, ORIENT_NEUTRAL_PIN,
+        };
+        for pin in [ORIENT_NEUTRAL_PIN, GYRO_CAL_PIN, GYRO_SUPPRESS_PIN, GYRO_SUPPRESS_TOGGLE_PIN] {
             let card = picker_cells(PickerLayout { pad: true, orient: true, ..Default::default() }, &[]);
             assert!(tab_cells(card, PickerTab::Gamepad).iter().any(|c| c.pin == pin), "{pin}");
             let jsm = picker_cells(PickerLayout { pad: true, ..Default::default() }, &[]);

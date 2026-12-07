@@ -94,6 +94,30 @@ pub(crate) fn eval_rws_node(
         }
         corrected[1] = Some(Signal::Vec2(v));
     }
+    // A 3DOF to 2D wired into `Device` steers this module with its own pointer, with
+    // no wire on Rotation: the module publishes its 2D motion on the bus it hands on
+    // (see `automap::GYRO_2D_PIN`), and an unwired Rotation reads it. A wired
+    // Rotation always wins — the bus is the default, not an override.
+    if corrected.first().and_then(|s| *s).is_none() {
+        if let Some(v) = bus_gyro_2d(snap, dev_sigs, collector_sigs) {
+            if corrected.is_empty() {
+                corrected.resize(1, None);
+            }
+            corrected[0] = Some(Signal::Vec2(v));
+        }
+    }
+    // The stick the dropdown picked, off the pad on `Device`: with nothing wired to
+    // Flick this is the flick stick, so a flick stick needs one AutoMap wire. A
+    // wired Flick pin beats it, as does the snapshot when Block stick has the stick
+    // muted on the live bus (this module is the reason it is muted).
+    if flick_snapshot.is_none() && corrected.get(1).and_then(|s| *s).is_none() {
+        if let Some(v) = bus_flick_stick(snap, &dev_id, &stick, &unblocked, dev_sigs, collector_sigs) {
+            if corrected.len() < 2 {
+                corrected.resize(2, None);
+            }
+            corrected[1] = Some(Signal::Vec2(v));
+        }
+    }
     // Live flick vector for the deadzone-gated block decision (snapshot first,
     // else the resolved input).
     let live_flick = flick_snapshot.or_else(|| match corrected.get(1).and_then(|s| *s) {
@@ -104,7 +128,7 @@ pub(crate) fn eval_rws_node(
     start_bound_turns(snap, uid, state);
     let node_state = state.entry(uid).or_default();
     let out = rws_fit_outputs(compute_rws(&corrected, node_state, &snap.params, dt), snap.n_outputs);
-    publish_native_gyro(snap, uid, dev_sigs, collector_sigs);
+    publish_map_output(snap, uid, dev_sigs, collector_sigs, out.first().copied().flatten());
 
     // Publish the source-block for the flick stick (drained into `source_block`
     // at tick end, applied next tick — one tick stale, imperceptible at kHz).
@@ -492,22 +516,124 @@ pub fn rws_native_gyro_gain(params: &HashMap<String, Value>) -> (f32, f32) {
     (k, k * pf("gyro_vh_ratio", 1.0).max(0.0))
 }
 
+/// The 2D motion the upstream AutoMap bus carries (see [`flexinput_core::automap::GYRO_2D_PIN`]),
+/// for an unwired Rotation input: the collector bus a 3DOF to 2D hands on, else the raw
+/// device's. `None` with no `Device` wire, as with nothing on it.
+fn bus_gyro_2d(snap: &NodeSnap, dev_sigs: &BusMap, collector_sigs: &BusMap) -> Option<glam::Vec2> {
+    let pin = flexinput_core::automap::GYRO_2D_PIN;
+    let collector = snap.params.get("_automap_collector_id").and_then(|v| v.as_str()).unwrap_or("");
+    if !collector.is_empty() {
+        if let Some(Signal::Vec2(v)) = collector_sigs.get_pin(&collector, pin) {
+            return Some(*v);
+        }
+    }
+    let dev = snap.params.get("_automap_device_id").and_then(|v| v.as_str()).unwrap_or("");
+    if !dev.is_empty() {
+        if let Some(Signal::Vec2(v)) = dev_sigs.get_pin(&dev, pin) {
+            return Some(*v);
+        }
+    }
+    None
+}
+
+/// Which stick the flick runs on: the `flick_stick` param, the pad's right stick by
+/// default. A trackpad reads as its stick (`touch1_xy` / `touch2_xy`), the middle
+/// while nothing touches it. The four names are the whole set, so the answer is
+/// `'static` and anything unknown is simply the default.
+pub fn rws_flick_stick(params: &HashMap<String, Value>) -> &'static str {
+    match params.get("flick_stick").and_then(|v| v.as_str()) {
+        Some("left_stick") => "left_stick",
+        Some("touch1_xy") => "touch1_xy",
+        Some("touch2_xy") => "touch2_xy",
+        _ => "right_stick",
+    }
+}
+
+/// The stick the dropdown picked, for an unwired Flick input, read off the bus the
+/// `Device` input carries — the same thing a wired Flick pin carries — so a Remapper,
+/// a Response Curve or a 3DOF to 2D upstream of it is what the flick runs on.
+/// `stick` is the graph's `_rws_flick_stick` stamping of the module's `flick_stick`
+/// param, and `dev_id` its `_rws_flick_device`: the PHYSICAL pad behind the `Device`
+/// input, which is the key the source-block and its snapshot are filed under.
+/// `None` with no `Device` wire, as with nothing on it.
+fn bus_flick_stick(
+    snap: &NodeSnap,
+    dev_id: &str,
+    stick: &str,
+    unblocked: &flexinput_core::SigMap,
+    dev_sigs: &BusMap,
+    collector_sigs: &BusMap,
+) -> Option<glam::Vec2> {
+    if stick.is_empty() {
+        return None;
+    }
+    // A trackpad is its stick Vec2 — its x/y hold where the last touch was after a
+    // lift, which is not "no touch"; a stick is its two axes, the form the block's
+    // snapshot keeps them in, falling back to the bundled Vec2.
+    let pad = flexinput_core::automap::TOUCH_VECTOR_PINS.iter().any(|p| p[0] == stick);
+    let read = |get: &dyn Fn(&str) -> Option<Signal>| -> Option<glam::Vec2> {
+        let vec2 = |pin: &str| match get(pin) { Some(Signal::Vec2(v)) => Some(v), _ => None };
+        if pad {
+            return vec2(stick);
+        }
+        let axis = |pin: String| match get(&pin) { Some(Signal::Float(f)) => Some(f), _ => None };
+        match (axis(format!("{stick}_x")), axis(format!("{stick}_y"))) {
+            (Some(x), Some(y)) => Some(glam::Vec2::new(x, y)),
+            _ => vec2(stick),
+        }
+    };
+    // The Device bus: every module that injects pins hands the pad's bus on with
+    // them, so the stick is there — as it is for a wired Flick pin.
+    let collector = snap.params.get("_automap_collector_id").and_then(|v| v.as_str()).unwrap_or("");
+    if !collector.is_empty() {
+        if let Some(v) = read(&|p| collector_sigs.get_pin(&collector, p).copied()) {
+            return Some(v);
+        }
+    }
+    // The pre-block snapshot while Block stick mutes the stick on the live bus
+    // (this module is the reason), then the pad itself — `Device` wired straight to
+    // a device.source has no collector bus to read, and the stamping names the pad.
+    read(&|p| unblocked.get_pin(&dev_id, p).copied())
+        .or_else(|| {
+            let dev = snap.params.get("_automap_device_id").and_then(|v| v.as_str()).unwrap_or("");
+            read(&|p| dev_sigs.get_pin(&dev, p).copied())
+                .or_else(|| read(&|p| dev_sigs.get_pin(&dev_id, p).copied()))
+        })
+}
+
 /// The Map output: the Device input's bus handed on under `collector:{uid}`, its gyro
-/// scaled by [`rws_native_gyro_gain`] - for a game that aims with the pad's own gyro. Does
-/// nothing while the Device input is unwired (nothing to hand on).
-fn publish_native_gyro(snap: &NodeSnap, uid: usize, dev_sigs: &BusMap, collector_sigs: &mut BusMap) {
+/// scaled by [`rws_native_gyro_gain`] - for a game that aims with the pad's own gyro. None
+/// of that bus is handed on while the Device input is unwired (there is no bus to hand
+/// on). The module's own aim, the `Mouse Move (XY)` output, rides the bus as `mouse_move`
+/// whatever the Device input does, so a Virtual KB/M wired to `Map` steers with it - as a
+/// JSM config's aiming does, by the same rule: the `mouse_move_x` / `_y` axis pins are
+/// left alone, so a sink wired to both the bus and the axes does not move twice.
+fn publish_map_output(
+    snap: &NodeSnap,
+    uid: usize,
+    dev_sigs: &BusMap,
+    collector_sigs: &mut BusMap,
+    mouse: Option<Signal>,
+) {
+    let key = format!("collector:{uid}");
     let wired = ["_automap_device_id", "_automap_collector_id"]
         .iter()
         .any(|k| snap.params.get(*k).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()));
-    if !wired {
-        return;
+    if wired {
+        republish_bus_as_collector(snap, uid, dev_sigs, collector_sigs);
+        let (roll_yaw, pitch) = rws_native_gyro_gain(&snap.params);
+        for (pin, k) in [("gyro_x", roll_yaw), ("gyro_y", pitch), ("gyro_z", roll_yaw)] {
+            if let Some(v) = collector_sigs.get_pin(&key, &pin).map(|s| s.as_float()) {
+                collector_sigs.set_pin(&key, &pin, Signal::Float(v * k));
+            }
+        }
     }
-    republish_bus_as_collector(snap, uid, dev_sigs, collector_sigs);
-    let (roll_yaw, pitch) = rws_native_gyro_gain(&snap.params);
-    let key = format!("collector:{uid}");
-    for (pin, k) in [("gyro_x", roll_yaw), ("gyro_y", pitch), ("gyro_z", roll_yaw)] {
-        if let Some(v) = collector_sigs.get_pin(&key, &pin).map(|s| s.as_float()) {
-            collector_sigs.set_pin(&key, &pin, Signal::Float(v * k));
+    // Published every tick the module aims, zero included: `mouse_move` is a one-shot
+    // displacement a sink applies as it stands, so a latched last move would keep
+    // nudging the pointer for ever. Unwired and at rest, publish nothing.
+    if let Some(Signal::Vec2(m)) = mouse {
+        if m != glam::Vec2::ZERO || wired {
+            collector_sigs.set_pin(&key, "mouse_move", Signal::Vec2(m));
         }
     }
 }
@@ -529,7 +655,7 @@ pub(crate) fn rws_fit_outputs(mut out: Vec<Option<Signal>>, n_outputs: usize) ->
 /// Outputs: [Mouse Vec2 (per-tick displacement), Stick Vec2 (right-stick
 /// deflection, unit range), Flick Vec2 (the flick alone, when `flick_output`
 /// sends it there — mouse counts or stick deflection), the Map slot (an AutoMap
-/// pin: its bus rides in `collector_sigs`, see [`publish_native_gyro`]), then
+/// pin: its bus rides in `collector_sigs`, see [`publish_map_output`]), then
 /// DISPLAY-ONLY trailing entries no wire reads (wiring indexes by pin): measured
 /// calibration degrees (Float), the sweep's peak unclamped stick deflection
 /// (Float), and the flick circle's two Vec4s. The UI reads them from `last_out`

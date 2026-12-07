@@ -491,6 +491,7 @@ fn eval_subgraph(
                 ns_uid,
                 &node_outputs,
                 node_state,
+                &dev_sigs,
                 collector_sigs,
                 dt,
             );
@@ -1444,6 +1445,29 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
                     }
                 }
 
+                // Native Gyro suppress: a card upstream of this sink mutes the pad's
+                // motion, so a game that aims with the controller's own gyro sees a pad
+                // held perfectly still. The request rides the AutoMap bus under
+                // `__gyro_suppress` (see `request_pad_actions`), which is how it reaches
+                // the destination that card feeds and no other, and it is read off the
+                // sink's own source bus. Direct wires onto these pins are muted with it —
+                // "all motion inputs" is what was asked for. The physical pad's own
+                // signals are left alone, so a 3DOF to 2D / RWS Aim fed by the same pad
+                // keeps aiming.
+                if let Some((ref src_dev, _)) = st.automap_source {
+                    if collector_sigs
+                        .get_pin(&src_dev, flexinput_core::imu::GYRO_SUPPRESS_BUS_PIN)
+                        .is_some_and(|s| s.as_bool())
+                    {
+                        for pin in ["gyro_x", "gyro_y", "gyro_z", "accel_x", "accel_y", "accel_z"] {
+                            sink_outputs.set_pin(&st.device_id, pin, Signal::Float(0.0));
+                        }
+                        // A pad that reports a fused orientation has no sink pin for it
+                        // today; drop it if a destination ever gains one.
+                        sink_outputs.remove_pin(&st.device_id, "orientation");
+                    }
+                }
+
                 // AutoMap feedback channel: signals flow BACKWARD along AutoMap wires
                 // from virtual sinks to physical haptic inputs. Each virtual sink that
                 // auto-maps FROM this device contributes its rumble/lightbar outputs
@@ -1621,6 +1645,7 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
                     snap.node_uid,
                     &node_outputs,
                     node_state,
+                    &dev_sigs,
                     &mut collector_sigs,
                     dt,
                 );

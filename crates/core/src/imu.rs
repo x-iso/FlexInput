@@ -200,6 +200,25 @@ pub const ORIENT_NEUTRAL_NAME: &str = "Set Neutral Forward";
 pub const GYRO_CAL_PIN: &str = "gyro_calibrate";
 pub const GYRO_CAL_NAME: &str = "Calibrate Gyro";
 
+/// **Native Gyro suppress** — a mapping-card OUTPUT, never an input. While a card
+/// sends it, the motion of the pad feeding it is muted on every destination that
+/// card's bus reaches: its gyro and accelerometer pins arrive at the virtual pad
+/// as a controller held perfectly still, so a game that aims with the pad's own
+/// native gyro stops turning — while a 3DOF to 2D / RWS Aim fed by the same pad
+/// keeps aiming, because the pad's own signals are left alone. `gyro_suppress`
+/// mutes while it is sent (hold); `gyro_suppress_toggle` mutes from one press
+/// until the next (JSM's `GYRO_OFF` / `^GYRO_OFF` pair).
+pub const GYRO_SUPPRESS_PIN: &str = "gyro_suppress";
+pub const GYRO_SUPPRESS_NAME: &str = "Native Gyro Suppress";
+pub const GYRO_SUPPRESS_TOGGLE_PIN: &str = "gyro_suppress_toggle";
+pub const GYRO_SUPPRESS_TOGGLE_NAME: &str = "Native Gyro Suppress (toggle)";
+
+/// The synthetic bus pin a card raises on its OWN bus to ask for the above
+/// (`__gyro_suppress`). The `__` marks it as no real pin: pickers, sink matching
+/// and the net layout all skip it, and the AutoMap copies carry it downstream to
+/// the destination that mutes. Not a card target — cards send the two names above.
+pub const GYRO_SUPPRESS_BUS_PIN: &str = "__gyro_suppress";
+
 /// The families a card's inputs read, in [`ImuKind::ALL`] order — one range
 /// field each on the card.
 pub fn kinds_read<'a>(pins: impl IntoIterator<Item = &'a str>) -> Vec<ImuKind> {

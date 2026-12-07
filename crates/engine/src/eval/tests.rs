@@ -529,19 +529,19 @@ mod trigger_tests {
         let snap = mk("analog");
         let mut ns = NodeState::default();
         let mut c = BusMap::default();
-        lean_dispatch_into_collector_sigs(&snap, 1, &outs(-0.8), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&snap, 1, &outs(-0.8), &mut ns, &BusMap::default(), &mut c, 0.016);
         let v = get(&c).map(|s| s.as_float()).unwrap_or(-1.0);
         assert!((v - 0.8).abs() < 1e-4, "analog lean should pass magnitude, got {v}");
         // Below threshold → no write (port reads as released).
         c.clear();
-        lean_dispatch_into_collector_sigs(&snap, 1, &outs(-0.1), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&snap, 1, &outs(-0.1), &mut ns, &BusMap::default(), &mut c, 0.016);
         assert_eq!(get(&c), None, "below-threshold lean must not assert the port");
 
         // Down mode: asserts Bool while the side is active.
         let snap = mk("down");
         let mut ns = NodeState::default();
         let mut c = BusMap::default();
-        lean_dispatch_into_collector_sigs(&snap, 1, &outs(-0.8), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&snap, 1, &outs(-0.8), &mut ns, &BusMap::default(), &mut c, 0.016);
         assert_eq!(get(&c), Some(Signal::Bool(true)));
     }
 
@@ -772,11 +772,11 @@ mod trigger_tests {
             c.get(&("lean:1".to_string(), pin.to_string())).copied();
         let mut ns = NodeState::default();
         let mut c = BusMap::default();
-        lean_dispatch_into_collector_sigs(&n, 1, &outs(-0.5), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(-0.5), &mut ns, &BusMap::default(), &mut c, 0.016);
         assert_eq!(get(&c, "btn_south"), Some(Signal::Bool(false)),
             "below the card threshold the mapping must not fire");
         c.clear();
-        lean_dispatch_into_collector_sigs(&n, 1, &outs(-0.8), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(-0.8), &mut ns, &BusMap::default(), &mut c, 0.016);
         assert_eq!(get(&c, "btn_south"), Some(Signal::Bool(true)));
 
         // Halving curve on an analog card: full lean → ~0.5 on the Float out.
@@ -787,7 +787,7 @@ mod trigger_tests {
         ]));
         let mut ns = NodeState::default();
         let mut c = BusMap::default();
-        lean_dispatch_into_collector_sigs(&n, 1, &outs(1.0), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(1.0), &mut ns, &BusMap::default(), &mut c, 0.016);
         let v = get(&c, "right_trigger").map(|s| s.as_float()).unwrap_or(-1.0);
         assert!((v - 0.5).abs() < 0.01, "curve must shape the analog lean magnitude, got {v}");
     }
@@ -4655,6 +4655,174 @@ mod trigger_tests {
         assert!((f - (3.0 + 0.5) / 4.0).abs() < 1e-6, "the value output tracks the index: {f}");
     }
 
+    // The 3DOF module's 2D motion rides the bus it hands on, so a module taking its
+    // rotation from that wire (RWS Aim's Device input) needs no second wire. Published
+    // whatever the lean cards do — a 3DOF with no cards at all still steers.
+    #[test]
+    fn the_3dof_publishes_its_2d_motion_on_the_bus() {
+        let n = empty_node(1, "processing.gyro_3dof");
+        let outs = |xy: glam::Vec2| {
+            vec![Some(Signal::Vec2(xy)), None, None, Some(Signal::Float(0.0)), None, None, None]
+        };
+        let mut ns = NodeState::default();
+        let mut c = BusMap::default();
+        lean_dispatch_into_collector_sigs(
+            &n, 1, &outs(glam::Vec2::new(0.5, -0.25)), &mut ns, &BusMap::default(), &mut c, 0.016,
+        );
+        assert_eq!(
+            c.get_pin("lean:1", automap::GYRO_2D_PIN),
+            Some(&Signal::Vec2(glam::Vec2::new(0.5, -0.25))),
+            "the Out Vec2 is on the bus, as the pin has it",
+        );
+    }
+
+    // The 3DOF's Map output is a bus: the pad it reads is handed on with the
+    // module's own pins, so a Splitter, Collector, Remapper, virtual pad or RWS Aim
+    // wired downstream gets the sticks and buttons it is pinning for. Publishing
+    // only the lean cards' pins left that bus empty.
+    #[test]
+    fn a_3dof_hands_the_pads_bus_on_with_its_own_pins() {
+        let mut n = empty_node(1, "processing.gyro_3dof");
+        n.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+        let mut dev = BusMap::default();
+        dev.insert(("pad".to_string(), "right_stick".to_string()), Signal::Vec2(glam::Vec2::new(0.8, 0.0)));
+        dev.insert(("pad".to_string(), "right_stick_x".to_string()), Signal::Float(0.8));
+        dev.insert(("pad".to_string(), "btn_south".to_string()), Signal::Bool(true));
+        let mut ns = NodeState::default();
+        let mut c = BusMap::default();
+        let outs = |xy: glam::Vec2| {
+            vec![Some(Signal::Vec2(xy)), None, None, Some(Signal::Float(0.0)), None, None, None]
+        };
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(glam::Vec2::new(0.5, -0.25)), &mut ns, &dev, &mut c, 0.016);
+        assert_eq!(
+            c.get_pin("lean:1", "right_stick"),
+            Some(&Signal::Vec2(glam::Vec2::new(0.8, 0.0))),
+            "the stick a Splitter pins after a 3DOF must be on the bus",
+        );
+        assert_eq!(c.get_pin("lean:1", "btn_south"), Some(&Signal::Bool(true)), "and the buttons");
+        assert_eq!(
+            c.get_pin("lean:1", automap::GYRO_2D_PIN),
+            Some(&Signal::Vec2(glam::Vec2::new(0.5, -0.25))),
+            "with the module's own pointer on it",
+        );
+    }
+
+    // A lean card claiming a stick cardinal owns it downstream: marked consumed the
+    // way a Remapper's claims are, carrying to the axis and the bundled Vec2 so a
+    // virtual pad cannot regenerate the direction from the raw stick.
+    #[test]
+    fn a_lean_card_claims_its_pins_on_the_bus() {
+        let mut n = empty_node(1, "processing.gyro_3dof");
+        n.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+        n.params.insert("lean_right".into(), serde_json::json!([
+            { "out": ["right_stick_up"], "mode": "down" }
+        ]));
+        let mut dev = BusMap::default();
+        dev.insert(("pad".to_string(), "right_stick".to_string()), Signal::Vec2(glam::Vec2::ZERO));
+        dev.insert(("pad".to_string(), "right_stick_y".to_string()), Signal::Float(0.25));
+        dev.insert(("pad".to_string(), "btn_south".to_string()), Signal::Bool(true));
+        let mut ns = NodeState::default();
+        let mut c = BusMap::default();
+        let outs = |lean: f32| vec![None, None, None, Some(Signal::Float(lean)), None, None, None];
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(0.8), &mut ns, &dev, &mut c, 0.016);
+        let consumed = |p: &str| {
+            matches!(c.get_pin("lean:1", &format!("{CONSUMED_PREFIX}{p}")), Some(Signal::Int(1)))
+        };
+        assert!(consumed("right_stick_up"), "the claimed cardinal");
+        assert!(consumed("right_stick_y"), "and the axis it is made of");
+        assert!(consumed("right_stick"), "and the bundled stick, or the pad regenerates the press");
+        assert!(!consumed("btn_south"), "a pin no card claims is not claimed");
+        // The cardinal is remapped to its axis (a cardinal is no sink pin), so the
+        // axis the pad was driving is the card's to write: full deflection up.
+        assert_eq!(
+            c.get_pin("lean:1", "right_stick_y"),
+            Some(&Signal::Float(1.0)),
+            "the card drives the axis while the lean holds",
+        );
+        // An unclaimed pin passes through from the pad untouched.
+        assert_eq!(c.get_pin("lean:1", "btn_south"), Some(&Signal::Bool(true)));
+    }
+
+    // ── Native Gyro suppress ─────────────────────────────────────────────────
+
+    fn suppress_sent(c: &BusMap) -> bool {
+        c.get_pin("remap:1", flexinput_core::imu::GYRO_SUPPRESS_BUS_PIN)
+            .is_some_and(|s| s.as_bool())
+    }
+
+    #[test]
+    fn a_card_holding_suppress_mutes_while_held() {
+        let mut rig = RemapRig::new(serde_json::json!([
+            { "in": ["btn_south"], "out": [flexinput_core::imu::GYRO_SUPPRESS_PIN] }
+        ]));
+        assert!(!suppress_sent(&rig.tick(&[])), "nothing while the button is up");
+        assert!(suppress_sent(&rig.tick(&["btn_south"])), "held: the bus carries the mute");
+        assert!(!suppress_sent(&rig.tick(&[])), "released: the mute lets go");
+    }
+
+    #[test]
+    fn a_card_toggling_suppress_latches_until_toggled_again() {
+        let mut rig = RemapRig::new(serde_json::json!([
+            { "in": ["btn_south"], "out": [flexinput_core::imu::GYRO_SUPPRESS_TOGGLE_PIN] }
+        ]));
+        assert!(!suppress_sent(&rig.tick(&[])), "nothing to start");
+        assert!(suppress_sent(&rig.tick(&["btn_south"])), "the press latches it on");
+        assert!(suppress_sent(&rig.tick(&["btn_south"])), "holding it is not a second press");
+        assert!(suppress_sent(&rig.tick(&[])), "and it stays on when the button lets go");
+        assert!(!suppress_sent(&rig.tick(&["btn_south"])), "the next press latches it off");
+        assert!(!suppress_sent(&rig.tick(&[])), "off it stays");
+    }
+
+    // The mute lands on the destination the card feeds and only there: the sink's
+    // gyro / accel pins arrive as a pad held still, while the device bus the graph
+    // reads is untouched, so a 3DOF to 2D / RWS Aim fed by the same pad keeps aiming.
+    #[test]
+    fn a_suppressing_card_mutes_motion_at_the_destination() {
+        let dev = "pad";
+        let mut rm = empty_node(2, "module.remapper");
+        rm.params.insert("_automap_device_id".into(), Value::String(dev.into()));
+        rm.params.insert("mappings".into(), serde_json::json!([
+            { "in": ["btn_south"], "out": [flexinput_core::imu::GYRO_SUPPRESS_PIN] }
+        ]));
+        let pins = canonical_pins();
+        let mut sink = empty_node(3, "device.sink");
+        sink.sink_target = Some(SinkTarget {
+            device_id: "virtual.dualsense:0".to_string(),
+            pin_ids: pins.clone(),
+            multi_sources: vec![Vec::new(); pins.len()],
+            automap_source: Some((format!("remap:2"), pins.clone())),
+            automap_fallback_dev: None,
+            feedback_sources: Vec::new(),
+            is_self_sink: false,
+            digital_trigger_bridge: false,
+            compiled: Default::default(),
+        });
+        let graph = ProcessingGraph { nodes: vec![rm, sink], ..Default::default() };
+        let mut state = HashMap::new();
+        let mut run = |down: bool| {
+            let mut sigs = HashMap::new();
+            sigs.insert((dev.to_string(), "gyro_x".to_string()), Signal::Float(0.5));
+            sigs.insert((dev.to_string(), "accel_z".to_string()), Signal::Float(1.0));
+            if down {
+                sigs.insert((dev.to_string(), "btn_south".to_string()), Signal::Bool(true));
+            }
+            let mut out = TickOutput::default();
+            eval_graph_tick(&graph, &mut state, &sigs, 0.016, &mut out);
+            out
+        };
+        let at = |out: &TickOutput, pin: &str| -> Option<f32> {
+            out.sink_outputs
+                .get(&("virtual.dualsense:0".to_string(), pin.to_string()))
+                .map(|s| s.as_float())
+        };
+        let free = run(false);
+        assert_eq!(at(&free, "gyro_x"), Some(0.5), "unsuppressed: the pad's gyro reaches the game");
+        let muted = run(true);
+        assert_eq!(at(&muted, "gyro_x"), Some(0.0), "suppressed: the game sees a pad held still");
+        assert_eq!(at(&muted, "accel_z"), Some(0.0), "the accelerometer is muted with it");
+        assert_eq!(at(&run(false), "gyro_x"), Some(0.5), "and it comes back when the card lets go");
+    }
+
 }
 
 #[cfg(test)]
@@ -6604,7 +6772,7 @@ mod rws_tests {
         assert!(c.get(&(sk, "left_stick".to_string())).is_none(), "the other stick is untouched");
     }
 
-    // Off → nothing published.
+    // Off → no source-block.
     #[test]
     fn rws_suppress_off_publishes_nothing() {
         let snap = rws_snap(22, "off");
@@ -6612,7 +6780,10 @@ mod rws_tests {
         let mut state = HashMap::new();
         let inputs = vec![Some(Signal::Vec2(glam::Vec2::ZERO)), Some(Signal::Vec2(glam::Vec2::new(1.0, 0.0)))];
         eval_rws_node(&snap, 22, &inputs, &BusMap::default(), &mut c, &mut state, 0.016);
-        assert!(c.is_empty(), "off mode must publish no source-block");
+        assert!(
+            !c.keys().any(|(k, _)| k.starts_with(SRC_BLOCK_PREFIX)),
+            "off mode must publish no source-block",
+        );
     }
 
     // Deadzone mode blocks only while the stick is past the flick deadzone.
@@ -6747,7 +6918,10 @@ mod rws_tests {
             let mut state = HashMap::new();
             let inputs = vec![Some(Signal::Vec2(glam::Vec2::ZERO)), Some(Signal::Vec2(v))];
             eval_rws_node(&snap, 25, &inputs, &BusMap::default(), &mut c, &mut state, 0.016);
-            assert!(c.is_empty(), "stick-aim with suppression off must not block (stick {v:?})");
+            assert!(
+                !c.keys().any(|(k, _)| k.starts_with(SRC_BLOCK_PREFIX)),
+                "stick-aim with suppression off must not block (stick {v:?})",
+            );
         }
     }
 
@@ -6806,6 +6980,217 @@ mod rws_tests {
             out = compute_rws(&[gyro, at(i as f32 * 10.0)], &mut st, &pitch, 0.001);
         }
         assert!(float_at(&out, DEG).abs() < 1e-6, "pitch measured {}", float_at(&out, DEG));
+    }
+
+    // A 3DOF to 2D wired into Device steers the module with its own pointer: the 2D
+    // motion riding the bus it hands on is Rotation's default. A wired Rotation wins.
+    #[test]
+    fn a_3dof_on_the_device_input_is_the_rotation_default() {
+        let mut snap = rws_snap(41, "off");
+        snap.params.insert("scale".into(), serde_json::json!(1.0));
+        snap.params.insert("_automap_collector_id".into(), Value::String("lean:7".into()));
+        let dev: BusMap = BusMap::default();
+        let mut c: BusMap = BusMap::default();
+        c.insert(
+            ("lean:7".to_string(), automap::GYRO_2D_PIN.to_string()),
+            Signal::Vec2(glam::Vec2::new(0.5, 0.0)),
+        );
+        let mut state = HashMap::new();
+        let out = eval_rws_node(&snap, 41, &[], &dev, &mut c, &mut state, 0.01);
+        match out[0] {
+            Some(Signal::Vec2(v)) => assert!(v.x > 0.0, "the bus's 2D motion turns the pointer: {v}"),
+            other => panic!("the module must aim, got {other:?}"),
+        }
+        // A wired Rotation beats the bus — the bus is the default, not an override.
+        let out = eval_rws_node(
+            &snap, 41, &[Some(Signal::Vec2(glam::Vec2::ZERO))], &dev, &mut c, &mut state, 0.01,
+        );
+        assert_eq!(out[0], Some(Signal::Vec2(glam::Vec2::ZERO)), "a wired Rotation overrides");
+    }
+
+    // The aim rides the Map bus as `mouse_move` — the pin a Virtual KB/M takes, so a
+    // KB/M wired to Map gets RWS Aim's binding to the mouse with no wire of its own.
+    // The axis pins stay off the bus (JSM's rule: a sink wired to both must not move
+    // twice), and the zero is published too, so a one-shot displacement never latches.
+    #[test]
+    fn the_map_output_carries_the_aim_as_mouse_move() {
+        let mut snap = rws_snap(42, "off");
+        snap.params.insert("scale".into(), serde_json::json!(2.0));
+        snap.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+        let dev: BusMap = BusMap::default();
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let rot = Some(Signal::Vec2(glam::Vec2::new(0.1, 0.05)));
+        let out = eval_rws_node(&snap, 42, &[rot], &dev, &mut c, &mut state, 0.01);
+        assert_eq!(c.get_pin("collector:42", "mouse_move"), out[0].as_ref(), "the aim is on the bus");
+        assert!(c.get_pin("collector:42", "mouse_move_x").is_none(), "the axes stay off the bus");
+        let out = eval_rws_node(
+            &snap, 42, &[Some(Signal::Vec2(glam::Vec2::ZERO))], &dev, &mut c, &mut state, 0.01,
+        );
+        assert_eq!(out[0], Some(Signal::Vec2(glam::Vec2::ZERO)));
+        assert_eq!(
+            c.get_pin("collector:42", "mouse_move"),
+            Some(&Signal::Vec2(glam::Vec2::ZERO)),
+            "at rest, no move left on the bus",
+        );
+    }
+
+    // Unwired Device, the aim still reaches a KB/M on Map; at rest nothing is put on
+    // the bus at all, so an idle module leaves the bus alone.
+    #[test]
+    fn an_unwired_device_input_still_publishes_the_aim() {
+        let mut snap = rws_snap(43, "off");
+        snap.params.insert("scale".into(), serde_json::json!(1.0));
+        let dev: BusMap = BusMap::default();
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let out = eval_rws_node(
+            &snap, 43, &[Some(Signal::Vec2(glam::Vec2::new(0.2, 0.0)))], &dev, &mut c, &mut state, 0.01,
+        );
+        assert_eq!(c.get_pin("collector:43", "mouse_move"), out[0].as_ref());
+        let mut c: BusMap = BusMap::default();
+        eval_rws_node(&snap, 43, &[Some(Signal::Vec2(glam::Vec2::ZERO))], &dev, &mut c, &mut state, 0.01);
+        assert!(c.get_pin("collector:43", "mouse_move").is_none(), "nothing to hand on, nothing published");
+    }
+
+    // The flick stick off the Device bus: with nothing wired to Flick, the stick
+    // picked on the module (right stick by default) is the flick stick, so a flick
+    // stick works on one AutoMap wire. rws_snap's `_rws_flick_*` params are what the
+    // graph stamps from a WIRED Flick pin, so dropping them is the unwired case.
+    fn bus_flick_snap(uid: usize, stick: &str) -> NodeSnap {
+        // What the graph stamps with the Flick pin unwired: the PHYSICAL pad behind
+        // the `Device` input, and the stick named on the module.
+        let mut n = rws_snap(uid, "off");
+        n.params.insert("scale".into(), serde_json::json!(1.0));
+        n.params.insert("flick_smooth_ms".into(), serde_json::json!(0.0));
+        n.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+        n.params.insert("_rws_flick_device".into(), Value::String("pad".into()));
+        n.params.insert("_rws_flick_stick".into(), Value::String(stick.into()));
+        n.params.insert("flick_stick".into(), Value::String(stick.into()));
+        n
+    }
+
+    /// The bus with one pad pin driven: `stick` at `v`, the rest at rest. A stick is
+    /// published both bundled and as axes, as the real bus has it.
+    fn pad_bus(pin: &str, v: glam::Vec2) -> BusMap {
+        let mut dev: BusMap = BusMap::default();
+        for p in ["right_stick", "left_stick", "touch1_xy", "touch2_xy"] {
+            let x = if p == pin { v } else { glam::Vec2::ZERO };
+            dev.insert(("pad".to_string(), p.to_string()), Signal::Vec2(x));
+            dev.insert(("pad".to_string(), format!("{p}_x")), Signal::Float(x.x));
+            dev.insert(("pad".to_string(), format!("{p}_y")), Signal::Float(x.y));
+        }
+        dev
+    }
+
+    /// Throw the stick out into the flick zone and let the snap pay out, from a
+    /// parked stick: a flick is an engagement, so it needs the move. `""` as the
+    /// pin name parks every stick and pad at the centre.
+    fn flick_total(snap: &NodeSnap, uid: usize, dev: &BusMap, c: &mut BusMap, state: &mut HashMap<usize, NodeState>) -> f32 {
+        eval_rws_node(snap, uid, &[], &pad_bus("", glam::Vec2::ZERO), c, state, 0.01);
+        let mut sum = 0.0;
+        for _ in 0..20 {
+            if let Some(Signal::Vec2(v)) = eval_rws_node(snap, uid, &[], dev, c, state, 0.01)[0] {
+                sum += v.x;
+            }
+        }
+        sum
+    }
+
+    #[test]
+    fn a_flick_stick_off_the_device_bus_flicks_the_camera() {
+        let snap = bus_flick_snap(44, "right_stick");
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let dev = pad_bus("right_stick", glam::Vec2::X);
+        let dx = flick_total(&snap, 44, &dev, &mut c, &mut state);
+        assert!(dx.abs() > 1.0, "the bus's right stick should flick the camera, got {dx}");
+    }
+
+    // The dropdown moves the flick to the stick it picks: on Left stick the right
+    // stick is left alone (and a stick aim / flick on the right stick stays off).
+    #[test]
+    fn the_dropdown_moves_the_flick_to_the_stick_it_picks() {
+        let snap = bus_flick_snap(45, "left_stick");
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let right = pad_bus("right_stick", glam::Vec2::X);
+        let dx = flick_total(&snap, 45, &right, &mut c, &mut state);
+        assert_eq!(dx, 0.0, "the right stick is not the flick stick any more");
+        let left = pad_bus("left_stick", glam::Vec2::X);
+        let dx = flick_total(&snap, 45, &left, &mut c, &mut state);
+        assert!(dx.abs() > 1.0, "the left stick is: {dx}");
+    }
+
+    // A trackpad reads as a stick: the touch, and the middle while nothing touches
+    // it — so the pad options flick off a finger, not off a thumb.
+    #[test]
+    fn a_touchpad_option_flicks_from_the_touch() {
+        let snap = bus_flick_snap(46, "touch1_xy");
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let dev = pad_bus("touch1_xy", glam::Vec2::X);
+        let dx = flick_total(&snap, 46, &dev, &mut c, &mut state);
+        assert!(dx.abs() > 1.0, "a finger thrown out into the flick zone flicks: {dx}");
+    }
+
+    // The wiring the module is built for: `Device` fed by a 3DOF to 2D, whose bus
+    // carries the pointer and the lean cards and no stick at all. The flick stick
+    // comes from the physical pad the graph resolved behind that bus — reading the
+    // bus by its own key found nothing, which is why the stick sat dead.
+    #[test]
+    fn a_flick_stick_is_found_behind_a_3dof_on_the_device_input() {
+        let mut snap = bus_flick_snap(48, "right_stick");
+        snap.params.insert("_automap_collector_id".into(), Value::String("lean:1".into()));
+        snap.params.insert("_automap_device_id".into(), Value::String("lean:1".into()));
+        let mut c: BusMap = BusMap::default();
+        c.insert(("lean:1".to_string(), automap::GYRO_2D_PIN.to_string()), Signal::Vec2(glam::Vec2::ZERO));
+        let mut state = HashMap::new();
+        let dev = pad_bus("right_stick", glam::Vec2::X);
+        let dx = flick_total(&snap, 48, &dev, &mut c, &mut state);
+        assert!(dx.abs() > 1.0, "the pad behind the 3DOF's bus carries the flick stick: {dx}");
+    }
+
+    // With Block stick on, the module mutes the stick it flicks on the live bus, so
+    // the dropdown's stick has to come from the pre-block snapshot — as a wired one
+    // already did.
+    #[test]
+    fn a_blocked_dropdown_stick_flicks_from_the_snapshot() {
+        let mut snap = bus_flick_snap(49, "right_stick");
+        snap.params.insert("suppress_source".into(), Value::String("full".into()));
+        let mut c: BusMap = BusMap::default();
+        let mut state: HashMap<usize, NodeState> = HashMap::new();
+        let carry = state.entry(MACRO_CARRY_UID).or_default();
+        carry.unblocked_src.insert(("pad".into(), "right_stick_x".into()), Signal::Float(1.0));
+        carry.unblocked_src.insert(("pad".into(), "right_stick_y".into()), Signal::Float(0.0));
+        // The live bus, already blocked: full tilt reads as nothing out there.
+        let dev = pad_bus("right_stick", glam::Vec2::ZERO);
+        let mut dx = 0.0;
+        for _ in 0..20 {
+            if let Some(Signal::Vec2(v)) = eval_rws_node(&snap, 49, &[], &dev, &mut c, &mut state, 0.01)[0] {
+                dx += v.x;
+            }
+        }
+        assert!(dx.abs() > 1.0, "the snapshot is the flick stick while the bus is muted: {dx}");
+    }
+
+    // A wired Flick pin is the flick stick instead of the dropdown — the wire wins,
+    // exactly as it did before the dropdown existed.
+    #[test]
+    fn a_wired_flick_pin_beats_the_bus_stick() {
+        let snap = bus_flick_snap(47, "right_stick");
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let dev = pad_bus("right_stick", glam::Vec2::X);
+        let mut at_rest = 0.0;
+        for _ in 0..20 {
+            if let Some(Signal::Vec2(v)) =
+                eval_rws_node(&snap, 47, &[None, Some(Signal::Vec2(glam::Vec2::ZERO))], &dev, &mut c, &mut state, 0.01)[0]
+            {
+                at_rest += v.x;
+            }
+        }
+        assert_eq!(at_rest, 0.0, "the wired pin sits at the centre, so nothing flicks");
     }
 }
 
@@ -7491,12 +7876,12 @@ mod midi_card_module_tests {
         let outs = |lean: f32| vec![None, None, None, Some(Signal::Float(lean))];
         let mut ns = NodeState::default();
         let mut c = BusMap::default();
-        lean_dispatch_into_collector_sigs(&n, 1, &outs(1.0), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(1.0), &mut ns, &BusMap::default(), &mut c, 0.016);
         assert_eq!(get(&c, "lean:1", "midi:note:2:60"), Some(Signal::Bool(true)), "{c:?}");
         assert_eq!(get(&c, "lean:1", "midi:vel:2:60"), Some(Signal::Float(64.0 / 127.0)));
         assert!(c.contains_key(&("lean:1".to_string(), "__midi_out__:midi:note:2:60".to_string())));
         c.clear();
-        lean_dispatch_into_collector_sigs(&n, 1, &outs(0.0), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(0.0), &mut ns, &BusMap::default(), &mut c, 0.016);
         assert_eq!(get(&c, "lean:1", "midi:note:2:60"), Some(Signal::Bool(false)), "upright, it lifts");
     }
 
@@ -7510,7 +7895,7 @@ mod midi_card_module_tests {
         let outs = |lean: f32| vec![None, None, None, Some(Signal::Float(lean))];
         let mut ns = NodeState::default();
         let mut c = BusMap::default();
-        lean_dispatch_into_collector_sigs(&n, 1, &outs(-0.6), &mut ns, &mut c, 0.016);
+        lean_dispatch_into_collector_sigs(&n, 1, &outs(-0.6), &mut ns, &BusMap::default(), &mut c, 0.016);
         let f = |pin: &str| get(&c, "lean:1", pin).map(|s| s.as_float()).unwrap_or(f32::NAN);
         assert!((f("midi:cc:1:11") - 0.6).abs() < 1e-4, "{c:?}");
         assert!((f("midi:pb:1") + 0.6).abs() < 1e-4, "leaning left bends down");

@@ -4,14 +4,22 @@ use super::*;
 
 /// Shared lean-dispatch for the 3DOF module. Called from both the
 /// top-level eval loop and the subgraph eval loop with the appropriate
-/// UID (snap.node_uid for top-level, ns_uid for subpatches). Writes to
-/// `collector_sigs[("lean:UID", pin_id)]` for every output pin named in
-/// any `lean_left` / `lean_right` mapping.
+/// UID (snap.node_uid for top-level, ns_uid for subpatches). Publishes on
+/// `collector_sigs[("lean:UID", pin_id)]`: the pad's own bus handed on
+/// first, exactly as every other AutoMap module does, then the pins its
+/// `lean_left` / `lean_right` mappings name injected over it, then the
+/// pins those mappings claim marked consumed.
+///
+/// The pass-through is what makes the module's Map output a bus at all.
+/// Without it a Splitter, Collector, Remapper, virtual pad or RWS Aim
+/// wired downstream saw only the lean cards' pins — pinning Right Stick
+/// after a 3DOF node gave nothing, with no lean card to blame.
 pub(crate) fn lean_dispatch_into_collector_sigs(
     snap: &NodeSnap,
     uid: usize,
     node_outputs: &[Option<Signal>],
     node_state: &mut NodeState,
+    dev_sigs: &BusMap,
     collector_sigs: &mut BusMap,
     dt: f32,
 ) {
@@ -226,6 +234,12 @@ pub(crate) fn lean_dispatch_into_collector_sigs(
     }
 
     let key = format!("lean:{}", uid);
+
+    // The pad's bus, handed on under this key, before anything is injected: the
+    // module reads the pad through its Device input and produces a pointer and the
+    // lean cards' pins, and everything else the pad sends continues downstream.
+    republish_bus_keyed(snap, &key, dev_sigs, collector_sigs);
+
     let all_cards: Vec<Value> = lean_left.iter().chain(lean_right.iter()).cloned().collect();
     for p in &all_out_pins {
         if flexinput_core::midi::is_midi_pin(p) {
@@ -244,6 +258,15 @@ pub(crate) fn lean_dispatch_into_collector_sigs(
             }
         });
         collector_sigs.set_pin(&key, &p, sig);
+    }
+
+    // The module's 2D motion, on the bus it hands on: RWS Aim takes it for its
+    // Rotation input when this module is wired into its `Device` and nothing is
+    // wired to `Rotation`, so a 3DOF pad aims with one AutoMap wire. Published
+    // whatever the lean cards do, and as the `Out` pin has it — the same rate
+    // units (±1 = ±GYRO_REF_DPS) RWS reads off a wired Rotation.
+    if let Some(Some(Signal::Vec2(v))) = node_outputs.get(0) {
+        collector_sigs.set_pin(&key, automap::GYRO_2D_PIN, Signal::Vec2(*v));
     }
 
     // ── Touchpad output synthesis (zones + analog swipe) ──────────────────
@@ -287,6 +310,13 @@ pub(crate) fn lean_dispatch_into_collector_sigs(
         }
         publish_touch_points(&key, &fingers, collector_sigs);
     }
-    request_pad_actions(snap, &key, collector_sigs);
+    // The pins the lean cards claim are theirs: marked consumed the way a Remapper's
+    // are, so the raw pad no longer drives them downstream. The mark carries to a
+    // claimed cardinal's axis and bundled Vec2, otherwise a virtual pad
+    // regenerates the direction the card owns from the still-raw stick.
+    let claimed: HashSet<String> = all_out_pins.iter().cloned().collect();
+    publish_consumed_markers(&key, &claimed, &HashSet::new(), collector_sigs);
+
+    request_pad_actions(snap, &key, node_state, collector_sigs);
 }
 

@@ -151,13 +151,30 @@ fn snarl_at_mut<'a>(tab: &'a mut PatchTab, path: &[usize]) -> Option<&'a mut Sna
     }
 }
 
-/// The name of the pad an RWS node reads: whatever drives its Rotation input. Empty when
-/// nothing does.
+/// The name of the pad an RWS node reads: whatever drives its Rotation input, else what
+/// drives the Device bus it falls back to. Empty when neither does.
 pub(crate) fn pad_name(snarl: &Snarl<NodeData>, node: NodeId) -> String {
-    let Some(src) = snarl.in_pin(InPinId { node, input: 0 }).remotes.first().copied() else {
-        return String::new();
+    let wired = |input: usize| -> String {
+        snarl
+            .in_pin(InPinId { node, input })
+            .remotes
+            .first()
+            .copied()
+            .and_then(|src| snarl.get_node(src.node))
+            .map(|n| n.display_name.clone())
+            .unwrap_or_default()
     };
-    snarl.get_node(src.node).map(|n| n.display_name.clone()).unwrap_or_default()
+    let name = wired(0);
+    if !name.is_empty() {
+        return name;
+    }
+    // Rotation unwired: the module reads its rate off the Device bus — a 3DOF to 2D
+    // publishes its 2D motion there (see `automap::GYRO_2D_PIN`) — so that pad is the
+    // one the calibration is about, with no wire on Rotation.
+    let device = snarl
+        .get_node(node)
+        .and_then(|n| n.inputs.iter().position(|p| p.signal_type == flexinput_core::SignalType::AutoMap));
+    device.map(|i| wired(i)).unwrap_or_default()
 }
 
 /// The session's step, from the node's params.
@@ -518,6 +535,10 @@ mod tests {
         let src = snarl.insert_node(egui::pos2(-300.0, 0.0), src);
         snarl.connect(OutPinId { node: src, output: 0 }, InPinId { node: rws, input: 0 });
         assert_eq!(pad_name(&snarl, rws), "DualSense");
+        // Rotation unwired, a 3DOF on the Device bus (its Map output) is the pad too.
+        snarl.disconnect(OutPinId { node: src, output: 0 }, InPinId { node: rws, input: 0 });
+        snarl.connect(OutPinId { node: src, output: 6 }, InPinId { node: rws, input: 3 });
+        assert_eq!(pad_name(&snarl, rws), "DualSense", "the Device bus feeds the rotation");
     }
 
     // Each step draws, at a small screen and a large one, without panicking.

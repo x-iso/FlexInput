@@ -676,11 +676,15 @@ impl Module for Gyro3DOFModule {
 // the `scale` (counts-per-degree) is calibrated; `rws` is the user multiplier on
 // that ground truth. A second Vec2 input drives flick-stick (stick angle → yaw):
 // a stick, the D-pad, or a trackpad as a stick (`touch1_xy` / `touch2_xy`).
+// Unwired, the stick picked on the module's "Flickstick in/out" row (the right
+// stick by default) is read off the Device bus, so a flick stick needs one wire.
 //
 // The "Mouse Move (XY)" output is meant to be wired to the KB/M `mouse_move` sink pin: that
 // pin is applied once per tick (displacement, not integrated) and is NOT scaled
 // by the device card's mouse_sensitivity — so a preset carrying this module feels
-// identical regardless of the user's KB/M sensitivity setting. The "Stick" output
+// identical regardless of the user's KB/M sensitivity setting. It is also published
+// onto the `Map` bus as the `mouse_move` pin, so a Virtual KB/M wired to `Map` takes
+// the aim with no wire of its own. The "Stick" output
 // is a right-stick DEFLECTION (unit range) for stick-aim games: the desired turn
 // rate normalized by the game's full-deflection turn rate (`stick_out_dps`); wire
 // it to a virtual Right Stick. Real evaluation is `compute_rws` in the engine
@@ -714,7 +718,8 @@ pub const RWS_FLICK_OUT_NAME: &str = "Flick";
 pub const RWS_DEVICE_IN_NAME: &str = "Device";
 /// RWS Aim's AutoMap output: the Device bus handed on with its gyro axes scaled by the
 /// calibrated `gyro_scale` and Real World Scale, for a game that aims with the pad's own
-/// gyro - so the game turns as far as the pad does.
+/// gyro - so the game turns as far as the pad does. The module's own aim rides the same
+/// bus as `mouse_move`, for a Virtual KB/M wired to it.
 pub const RWS_MAP_OUT_NAME: &str = "Map";
 
 /// Name of RWS Aim's input 2: a mode-shift control for everything the module
@@ -730,7 +735,9 @@ impl Module for RwsModule {
             display_name: "RWS Aim",
             category: "Processing",
             inputs: vec![
-                PinDescriptor::new("Rotation", SignalType::Vec2),
+                // A rotation rate (±1 = ±GYRO_REF_DPS). Unwired, a 3DOF to 2D on the
+                // `Device` bus steers the module with its own 2D motion.
+                PinDescriptor::new("Rotation", SignalType::Vec2).optional(),
                 PinDescriptor::new("Flick", SignalType::Vec2).optional(),
                 PinDescriptor::new(RWS_FLICK_ON_IN_NAME, SignalType::Bool).optional(),
                 PinDescriptor::new(RWS_DEVICE_IN_NAME, SignalType::AutoMap).optional(),

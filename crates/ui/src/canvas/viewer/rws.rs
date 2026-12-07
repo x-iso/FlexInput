@@ -434,6 +434,7 @@ enum FlickItem {
     Slow,
     Snap,
     Stab,
+    In,
     Out,
     Block,
 }
@@ -451,7 +452,8 @@ const FLICK_ROWS: &[(&str, &[FlickItem], &[f32], f32)] = {
         ("flick_aim", &[Aim, AimX], &[1.0, 1.0], 216.0),
         ("flick_speed", &[Slow, Within], &[1.15, 1.0], 216.0),
         ("flick_feel", &[Snap, Stab], &[1.0, 1.0], 216.0),
-        ("flick_route", &[Out], &[1.0], 170.0),
+        // The stick the flick runs on, and where the flick goes: in and out, one row.
+        ("flick_route", &[In, Out], &[1.0, 1.0], 250.0),
         ("flick_route", &[Block], &[1.0], 180.0),
         // Before the circle.
         ("flick", &[Zone, Snap], &[1.0, 1.15], 236.0),
@@ -469,7 +471,7 @@ const FLICK_BODY_ROWS: [(&str, &str, Option<egui::Color32>); 5] = [
     ("flick_feel", "snap and tracking", None),
     ("flick_aim", "stick aim inside it", Some(AIM_COL)),
     ("flick_speed", "speed gate", Some(GATE_COL)),
-    ("flick_route", "where it goes", None),
+    ("flick_route", "Flickstick in/out", None),
 ];
 
 /// The flick circle's colours, which the captions over the rows that set each part repeat.
@@ -504,6 +506,10 @@ fn rws_body_settings(
     let (stab, fwd) = (p("flick_stabilise_ms", 0.0), p("flick_fwd_dz_deg", 0.0));
     let (speed, slow) = (p("flick_speed_ms", 0.0), b("flick_slow_lock"));
     let out = snarl.get_node(node_id).map_or("mouse", |n| flexinput_engine::eval::rws_flick_mode(&n.params));
+    let stick_in = snarl
+        .get_node(node_id)
+        .map_or("right_stick", |n| flexinput_engine::eval::rws_flick_stick(&n.params))
+        .to_string();
     let suppress = snarl
         .get_node(node_id)
         .and_then(|n| n.params.get("suppress_source").and_then(|v| v.as_str()))
@@ -601,6 +607,7 @@ fn rws_body_settings(
     // The flick rows. Each control's id names the row it is drawn in: one setting can be in
     // two pinned rows of a layout (an old row and a new one), and the ids are global.
     let outs: Vec<(String, &str)> = RWS_FLICK_OUT_OPTS.iter().map(|o| (o.to_string(), rws_flick_out_label(o))).collect();
+    let ins: Vec<(String, &str)> = RWS_FLICK_IN_OPTS.iter().map(|o| (o.to_string(), rws_flick_in_label(o))).collect();
     let mut element_rects: Vec<(&str, egui::Rect)> = Vec::new();
     for (r, &(element, items, weights, _)) in FLICK_ROWS.iter().enumerate() {
         if !drawn(r + 2) {
@@ -706,6 +713,19 @@ fn rws_body_settings(
                          is turned then. 0 = off.", 0.0)
                     {
                         if let Some(n) = num(st.round()) { set.push(("flick_stabilise_ms", n)); }
+                    }
+                }
+                FlickItem::In => {
+                    if let Some(v) = pill_combo(ui, slot, "in|flick stick", &stick_in, &ins,
+                        "Which stick the flick runs on, read off the pad wired into the Device input — a flick \
+                         stick with no wire on Flick. The right stick by default.\n• R.Stick / L.Stick — the \
+                         stick, as the bus carries it.\n• Pad L / Pad R — a trackpad as a stick: where the \
+                         touch is while it counts, the middle while it does not.\nA wire on the Flick input is the \
+                         flick stick instead of this. Block stick mutes the one picked at the source, while this \
+                         module goes on reading it.",
+                        ("rws_flick_in", node_id, element))
+                    {
+                        set.push(("flick_stick", Value::String(v)));
                     }
                 }
                 FlickItem::Out => {
@@ -1320,6 +1340,20 @@ pub(crate) fn rws_map_flicks_header_toggle(
         }
     }
     resp.on_hover_text("Turn the flicks mapping cards send. While one RWS Aim on this tab has\nthis on, Remapper, Touch Zones, Lean, Virtual Menu and Area Mapper cards\ncan output a flick by a set angle, one per press: Choose → Keyboard & Mouse\nfor a mouse flick, Choose → Gamepad for a stick flick.\nIt goes out of the Flick pin if that's wired for the same kind, else the\nMouse or Stick output, through Scale but not RWS, like the flick stick.\nTick only one module per tab: each ticked one turns every flick.");
+}
+
+/// The `flick_stick` values, in the order the dropdown and the gamepad cycle them:
+/// which of the pad's sticks the flick runs on, read off the Device bus. The first
+/// is the default, so a flick stick works off one AutoMap wire.
+pub(crate) const RWS_FLICK_IN_OPTS: &[&str] = &["right_stick", "left_stick", "touch1_xy", "touch2_xy"];
+
+fn rws_flick_in_label(o: &str) -> &'static str {
+    match o {
+        "left_stick" => "L.Stick",
+        "touch1_xy" => "Pad L",
+        "touch2_xy" => "Pad R",
+        _ => "R.Stick",
+    }
 }
 
 /// The `flick_output` values, in the order the dropdown and the gamepad cycle
@@ -2434,7 +2468,7 @@ mod tests {
             ("flick_aim", 2),
             ("flick_speed", 2),
             ("flick_feel", 2),
-            ("flick_route", 2),
+            ("flick_route", 3),
             ("flick", 4),
             ("flick_opts", 3),
             ("suppress", 1),

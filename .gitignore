@@ -9,6 +9,7 @@
 .github/copilot-instructions.md
 .vscode/
 .vs/
+.zed/
 .claude/
 .qwen/
 .opencode/

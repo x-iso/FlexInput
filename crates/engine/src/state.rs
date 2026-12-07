@@ -169,6 +169,13 @@ pub struct NodeState {
     /// (`flexinput_core::imu::GYRO_CAL_PIN`), so only a fresh press reaches
     /// the UI. Only `MACRO_CARRY_UID` uses this.
     pub gyro_cal_held: HashSet<String>,
+    /// This card's latched Native Gyro suppress, flipped by a press of its
+    /// `gyro_suppress_toggle` output (the toggle variant of `gyro_suppress`).
+    /// Per card node, so two cards suppress independently.
+    pub gyro_suppress: bool,
+    /// Whether this card was sending `gyro_suppress_toggle` last tick, for the
+    /// press edge that flips [`NodeState::gyro_suppress`].
+    pub gyro_suppress_held: bool,
 }
 
 /// Progress of one order-aware Remapper card (see `NodeState::order_state`).

@@ -68,6 +68,37 @@ pub(crate) fn controller3d_physical_devices(
     controller3d_trace(snarl, src, parents).unwrap_or_default()
 }
 
+/// The `processing.gyro_3dof` node feeding the bus at `src`, if the bus passes
+/// through one. The 3DOF already integrates a pose for its Orientation output
+/// (it publishes one for the graph to consume), so a viewer on the far side of
+/// that bus needs no extra wire to see the pad turn: trace the Device input the
+/// way the skin auto-detect does, and read the pose off the 3DOF's output
+/// mirror - the same value its own preview draws.
+///
+/// Recurses the same cases as `controller3d_physical_devices`: a Combiner's
+/// several AutoMap ports (the first 3DOF wins, top port first), a sub-patch's
+/// outlet, popping back out through a `subpatch.inlet` - so a 3DOF reached
+/// through a Remapper, a Fork, a Combiner, or across a sub-patch boundary is
+/// found just as the device behind it is. `None` at a `device.source` (no 3DOF
+/// in the chain) and on any dead end.
+pub(crate) fn controller3d_3dof_node(
+    snarl: &Snarl<NodeData>,
+    src: OutPinId,
+    parents: Option<&AutomapGlowParent<'_>>,
+) -> Option<NodeId> {
+    let node = snarl.get_node(src.node)?;
+    if node.module_id == "processing.gyro_3dof" {
+        return Some(src.node);
+    }
+    if node.module_id == "module.automap_combiner" {
+        return node.inputs.iter().enumerate()
+            .filter(|(_, p)| p.signal_type == SignalType::AutoMap)
+            .filter_map(|(i, _)| snarl.in_pin(InPinId { node: src.node, input: i }).remotes.first().copied())
+            .find_map(|up| controller3d_3dof_node(snarl, up, parents));
+    }
+    controller3d_3dof_trace(snarl, src, parents)
+}
+
 /// The traced devices' ids, and the stick deadzones to show: each stick's from
 /// the device that has that stick — the left from the first device that isn't
 /// a right Joy-Con, the right from the first that isn't a left one.
@@ -135,6 +166,55 @@ fn controller3d_trace(
             let in_pin = snarl.in_pin(InPinId { node: src.node, input: am_idx });
             let upstream = *in_pin.remotes.first()?;
             Some(controller3d_physical_devices(snarl, upstream, parents))
+        }
+    }
+}
+
+/// `controller3d_trace`'s twin, answering "is a 3DOF in this bus" instead of
+/// "which device is at the end of it". Same cases, same way of crossing a
+/// sub-patch boundary: a viewer inside a sub-patch reaches a 3DOF in the
+/// enclosing canvas, and one outside reaches a 3DOF inside.
+fn controller3d_3dof_trace(
+    snarl: &Snarl<NodeData>,
+    src: OutPinId,
+    parents: Option<&AutomapGlowParent<'_>>,
+) -> Option<NodeId> {
+    let node = snarl.get_node(src.node)?;
+    match node.module_id.as_str() {
+        // A bare device: no 3DOF upstream. The live `orientation` pin read is
+        // the tier that covers this chain, not the walk.
+        "device.source" => None,
+        "subpatch" => {
+            // Descend through the outlet feeding this output pin.
+            let sp = node.subpatch.as_ref()?;
+            let outlet_id: NodeId = sp
+                .snarl
+                .nodes_ids_data()
+                .find(|(_, n)| {
+                    n.value.module_id == "subpatch.outlet"
+                        && n.value.params.get("pin_index").and_then(|v| v.as_u64())
+                            == Some(src.output as u64)
+                })
+                .map(|(id, _)| id)?;
+            let outlet_in = sp.snarl.in_pin(InPinId { node: outlet_id, input: 0 });
+            let inner_upstream = *outlet_in.remotes.first()?;
+            let frame = AutomapGlowParent { snarl, subpatch_node_id: src.node, prev: parents };
+            controller3d_3dof_node(&sp.snarl, inner_upstream, Some(&frame))
+        }
+        "subpatch.inlet" => {
+            // Pop back out to the enclosing snarl through the matching inlet.
+            let pin_idx = node.params.get("pin_index").and_then(|v| v.as_u64())? as usize;
+            let p = parents?;
+            let outer_in = p.snarl.in_pin(InPinId { node: p.subpatch_node_id, input: pin_idx });
+            let upstream = *outer_in.remotes.first()?;
+            controller3d_3dof_node(p.snarl, upstream, p.prev)
+        }
+        _ => {
+            // Any other module carrying the bus: follow its first AutoMap input.
+            let am_idx = node.inputs.iter().position(|p| p.signal_type == SignalType::AutoMap)?;
+            let in_pin = snarl.in_pin(InPinId { node: src.node, input: am_idx });
+            let upstream = *in_pin.remotes.first()?;
+            controller3d_3dof_node(snarl, upstream, parents)
         }
     }
 }
@@ -1463,19 +1543,60 @@ pub(crate) fn show_controller3d_body(
             .unwrap_or_else(model::default_model)
     };
 
-    // Orientation quaternion from the Vec4 input (index 1), else identity. The
-    // Gyro module already applies any orientation scale to the integration rate
-    // (the only place scaling a full 3D pose is continuous), so the viewer just
-    // displays the quaternion as received.
+    // The drawn pose, from the first of these that's present. All three are in
+    // the canonical IMU frame, so all go through `to_view_basis`; identity if
+    // none. The Gyro module already applies any orientation scale to the
+    // integration rate (the only place scaling a full 3D pose is continuous),
+    // so the viewer just displays the quaternion as received.
+    //  1. the Orientation pin (index 1): an explicit wire always wins, so a
+    //     graph can pose the model from anything, not just its own device.
+    //  2. a 3DOF to 2D feeding the Device bus: it integrates a pose for its
+    //     Orientation output anyway, so take it from that output's mirror
+    //     (`last_out[5]`, what its preview draws). The pose arrives along with
+    //     the bus - no extra wire - and the walk is the skin auto-detect's, so
+    //     a 3DOF behind a Combiner or across a sub-patch boundary counts.
+    //  3. a plain device that publishes its fused pose on the bus pin
+    //     `orientation` (a Joy-Con 2 does), from the live device signals.
+    let quat_from = |v: glam::Vec4| -> Option<glam::Quat> {
+        let q = glam::Quat::from_xyzw(v.x, v.y, v.z, v.w);
+        (q.length_squared() > 1e-6).then(|| to_view_basis(q.normalize()))
+    };
     let orientation = snarl
         .get_node(node_id)
         .and_then(|n| n.extra.last_signals.get(1).copied().flatten())
         .and_then(|s| match s {
-            Signal::Vec4(v) => Some(glam::Quat::from_xyzw(v.x, v.y, v.z, v.w)),
+            Signal::Vec4(v) => Some(v),
             _ => None,
         })
-        .filter(|q| q.length_squared() > 1e-6)
-        .map(|q| to_view_basis(q.normalize()));
+        .and_then(quat_from)
+        .or_else(|| {
+            snarl
+                .in_pin(InPinId { node: node_id, input: 0 })
+                .remotes
+                .first()
+                .copied()
+                .and_then(|src| controller3d_3dof_node(snarl, src, parents))
+                .and_then(|dof| snarl.get_node(dof))
+                .and_then(|n| n.extra.last_out.get(5).copied().flatten())
+                .and_then(|s| match s {
+                    Signal::Vec4(v) => Some(v),
+                    _ => None,
+                })
+                .and_then(quat_from)
+        })
+        .or_else(|| {
+            dev_id.as_ref().and_then(|dev| {
+                live_signals
+                    .get(&(dev.to_string(), "orientation".to_string()))
+                    .and_then(|s| match s {
+                        Signal::Vec4(v) => Some(*v),
+                        _ => None,
+                    })
+            })
+            .and_then(quat_from)
+        });
+    // Kept for the motion cue, which needs a pose to turn the accelerometer
+    // into world axes: auto-fed (tiers 2 and 3) counts as wired.
     let wired_orientation = orientation;
     let orientation = orientation.unwrap_or(glam::Quat::IDENTITY);
 
@@ -1917,9 +2038,10 @@ pub(crate) fn show_controller3d_body(
             if super::curve_rows::real_pill(ui, node_id, "c3d_motion", at(4), "motion|motion cue", &mut motion, &shown, 0.0..=2.0, 0.008,
                 "Slide the model briefly the way the pad is moved (from\n\
                  the accelerometer), then let it drift back. 0 = off.\n\
-                 Needs the Orientation input wired: the reading is turned\n\
-                 into world axes with it, so turning the pad doesn't\n\
-                 read as moving it.", 0.5)
+                 Needs a pose to turn the reading into world axes, so turning\n\
+                 the pad doesn't read as moving it: the Orientation pin's, a\n\
+                 3DOF to 2D on the Device input (its own pose, no extra wire),\n\
+                 or a device that publishes orientation. Orientation wins.", 0.5)
             {
                 write("motion_cue", serde_json::json!(motion));
             }

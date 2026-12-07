@@ -1028,6 +1028,12 @@ pub(crate) fn remapper_pin_display(pin_id: &str) -> String {
     if pin_id == flexinput_core::imu::GYRO_CAL_PIN {
         return flexinput_core::imu::GYRO_CAL_NAME.to_string();
     }
+    if pin_id == flexinput_core::imu::GYRO_SUPPRESS_PIN {
+        return flexinput_core::imu::GYRO_SUPPRESS_NAME.to_string();
+    }
+    if pin_id == flexinput_core::imu::GYRO_SUPPRESS_TOGGLE_PIN {
+        return flexinput_core::imu::GYRO_SUPPRESS_TOGGLE_NAME.to_string();
+    }
     if let Some(k) = flexinput_core::media::media_key(pin_id) {
         return k.name.to_string();
     }

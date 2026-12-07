@@ -521,18 +521,56 @@ pub(crate) fn render_pinned_element_impl(
                 None if !override_name.is_empty() && override_name != "auto" => override_name,
                 None => auto_resolve(),
             };
+            // The node body's three tiers, same order: the Orientation pin
+            // (index 1) overrides; else a 3DOF to 2D feeding the Device bus, read
+            // off that output's mirror (`last_out[5]`) - the pose it publishes for
+            // the bus and draws in its own preview, so the pinned view arrives with
+            // no extra wire, exactly as the node's does; else a plain device's fused
+            // pose on the live bus pin `orientation` (a Joy-Con 2 publishes one).
+            //
+            // All three are canonical, so all go through the same conversion.
+            // ⛔ This renderer used to normalise and draw the canonical quaternion
+            // unchanged, so a pinned 3D view and the node it was pinned from
+            // disagreed about which way the controller was pointing.
+            let quat_from = |v: glam::Vec4| -> Option<glam::Quat> {
+                let q = glam::Quat::from_xyzw(v.x, v.y, v.z, v.w);
+                (q.length_squared() > 1e-6).then(|| to_view_basis(q.normalize()))
+            };
             let orientation = inner_snarl.get_node(inner_id)
                 .and_then(|n| n.extra.last_signals.get(1).copied().flatten())
                 .and_then(|s| match s {
-                    Signal::Vec4(v) => Some(glam::Quat::from_xyzw(v.x, v.y, v.z, v.w)),
+                    Signal::Vec4(v) => Some(v),
                     _ => None,
                 })
-                .filter(|q| q.length_squared() > 1e-6)
-                // ⛔ The same conversion the node-body renderer does. This one
-                // was normalising and drawing the canonical quaternion
-                // unchanged, so a pinned 3D view and the node it was pinned
-                // from disagreed about which way the controller was pointing.
-                .map(|q| to_view_basis(q.normalize()));
+                .and_then(quat_from)
+                .or_else(|| {
+                    inner_snarl
+                        .in_pin(InPinId { node: inner_id, input: 0 })
+                        .remotes
+                        .first()
+                        .copied()
+                        .and_then(|src| controller3d_3dof_node(inner_snarl, src, bridged_parent))
+                        .and_then(|dof| inner_snarl.get_node(dof))
+                        .and_then(|n| n.extra.last_out.get(5).copied().flatten())
+                        .and_then(|s| match s {
+                            Signal::Vec4(v) => Some(v),
+                            _ => None,
+                        })
+                        .and_then(quat_from)
+                })
+                .or_else(|| {
+                    dev_id.as_ref().and_then(|dev| {
+                        live_signals
+                            .get(&(dev.to_string(), "orientation".to_string()))
+                            .and_then(|s| match s {
+                                Signal::Vec4(v) => Some(*v),
+                                _ => None,
+                            })
+                    })
+                    .and_then(quat_from)
+                });
+            // The motion cue needs a pose to turn the accelerometer into world
+            // axes; an auto-fed one (tiers 2 and 3) counts as wired, as in the body.
             let wired_orientation = orientation;
             let orientation = orientation.unwrap_or(glam::Quat::IDENTITY);
             // Colours/model are the PIN's own style override (edited directly

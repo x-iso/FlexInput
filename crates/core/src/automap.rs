@@ -260,6 +260,14 @@ pub const CAPACITIVE_LEARN_MUTE_PIN: &str = "__capacitive_learn_mute";
 /// like [`CAPACITIVE_MASK_PIN`], and no real pin.
 pub const TOUCH_PADS_PIN: &str = "__touch_pads";
 
+/// Synthetic pin a 3DOF to 2D module publishes on its own bus, carrying the 2D
+/// motion of its `Out` Vec2. Like [`TOUCH_PADS_PIN`] it is no real pin: absent
+/// from `ALL_PINS`, so no picker, sink match or net layout ever offers it — the
+/// AutoMap copies carry it downstream, and RWS Aim reads it for its Rotation
+/// input when a 3DOF to 2D is wired into `Device` and nothing is wired to
+/// `Rotation` (a wired Rotation always wins).
+pub const GYRO_2D_PIN: &str = "__gyro2d";
+
 /// [`ALL_PINS`] in the order a list shows them: grouped by what they are - the pad's
 /// sticks as Vec2s, its axes, its buttons, its touch, its motion, a mouse sensor, then the
 /// keyboard and mouse outputs - where `ALL_PINS` has to keep each new pin at its tail.

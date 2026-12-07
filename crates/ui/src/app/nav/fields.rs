@@ -2855,6 +2855,7 @@ pub(crate) fn element_fields(mid: &str, elem: &str, node: Option<&NodeData>) -> 
                 f!("Stabilise ms", v("flick_stabilise_ms",0.0,300.0,0.0,Fixed(10.0))),
             ],
             ("processing.rws", "flick_route") => vec![
+                f!("Flick stick", Enum{key:"flick_stick",opts:&["right_stick","left_stick","touch1_xy","touch2_xy"]}),
                 f!("Flick out", Enum{key:"flick_output",opts:&["mouse","stick","both"]}),
                 f!("Block stick", Enum{key:"suppress_source",opts:&["off","full","deadzone"]}),
             ],
@@ -2869,6 +2870,7 @@ pub(crate) fn element_fields(mid: &str, elem: &str, node: Option<&NodeData>) -> 
                 f!("Aim ×", v("stick_aim_rws",0.01,50.0,1.0,Fixed(0.1))),
                 f!("Flick speed gate", Toggle{key:"flick_slow_lock"}),
                 f!("Flick within ms", v("flick_speed_ms",0.0,300.0,0.0,Fixed(10.0))),
+                f!("Flick stick", Enum{key:"flick_stick",opts:&["right_stick","left_stick","touch1_xy","touch2_xy"]}),
                 f!("Flick out", Enum{key:"flick_output",opts:&["mouse","stick","both"]}),
                 f!("Block stick", Enum{key:"suppress_source",opts:&["off","full","deadzone"]}),
             ],

@@ -1777,6 +1777,24 @@ pub(crate) fn build_processing_graph_rec(
             if let Some((dev, stick)) = trace_rws_flick_source(snarl, *node_id, parents) {
                 params.insert("_rws_flick_device".to_string(), serde_json::Value::String(dev));
                 params.insert("_rws_flick_stick".to_string(), serde_json::Value::String(stick));
+            } else if let Some(src) = node
+                .inputs
+                .iter()
+                .position(|p| p.signal_type == SignalType::AutoMap)
+                .and_then(|i| snarl.in_pin(InPinId { node: *node_id, input: i }).remotes.first().copied())
+            {
+                // Nothing wired to Flick: the module's own dropdown picks the flick stick
+                // (the right stick by default) off the pad on `Device`. Source-blocking
+                // works at the physical pad, so resolve to it the way a card's outputs do
+                // - the pad behind a Combiner, a Remapper or a 3DOF, not the bus key in
+                // front of it.
+                let mut devs: Vec<String> = Vec::new();
+                upstream_physical_devices(snarl, src, parents, &mut devs);
+                if let Some(dev) = devs.into_iter().next() {
+                    let stick = flexinput_engine::eval::rws_flick_stick(&node.params).to_string();
+                    params.insert("_rws_flick_device".to_string(), serde_json::Value::String(dev));
+                    params.insert("_rws_flick_stick".to_string(), serde_json::Value::String(stick));
+                }
             }
             // A pin-only flick is on only when its Flick pin goes somewhere.
             let wired = !snarl.out_pin(OutPinId { node: *node_id, output: 2 }).remotes.is_empty();

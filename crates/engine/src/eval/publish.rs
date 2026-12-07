@@ -37,22 +37,53 @@ pub(crate) const ORIENT_NEUTRAL_DEV_PIN: &str = "__orient_neutral";
 /// UI one request per press.
 pub(crate) const GYRO_CAL_PREFIX: &str = "__gyro_cal__:";
 
-/// For the pad-wide actions a card can send — Set Neutral Forward and
-/// Calibrate Gyro — file each one the card node publishing under `key` is
-/// sending this tick for every device feeding it: `_upstream_device_ids` (all
-/// of a Combiner's ports — both Joy-Con 2 halves), else the single
-/// `_automap_device_id`. Called at the end of each card module's evaluation.
+/// For the actions a card can send. The pad-wide ones — Set Neutral Forward and
+/// Calibrate Gyro — are filed under each device feeding the card node publishing
+/// under `key`: `_upstream_device_ids` (all of a Combiner's ports — both Joy-Con
+/// 2 halves), else the single `_automap_device_id`. Native Gyro suppress is the
+/// opposite: it rides the card's own bus to the destination downstream of it.
+/// Called at the end of each card module's evaluation, with that card's state for
+/// the suppress toggle's latch.
 pub(crate) fn request_pad_actions(
     snap: &NodeSnap,
     key: &str,
+    state: &mut NodeState,
     collector_sigs: &mut BusMap,
 ) {
-    use flexinput_core::imu::{GYRO_CAL_PIN, ORIENT_NEUTRAL_PIN};
+    use flexinput_core::imu::{GYRO_CAL_PIN, GYRO_SUPPRESS_BUS_PIN, GYRO_SUPPRESS_PIN, GYRO_SUPPRESS_TOGGLE_PIN, ORIENT_NEUTRAL_PIN};
+    // Every pin is read before anything is written: the card's own pins ride the
+    // same bus the writes below land on.
     let sent = |pin: &str| collector_sigs.get_pin(key, pin).is_some_and(|s| s.as_bool());
-    let actions: Vec<(&str, &str)> = [(ORIENT_NEUTRAL_PREFIX, ORIENT_NEUTRAL_PIN), (GYRO_CAL_PREFIX, GYRO_CAL_PIN)]
-        .into_iter()
-        .filter(|(_, pin)| sent(pin))
-        .collect();
+    let neutral = sent(ORIENT_NEUTRAL_PIN);
+    let calibrate = sent(GYRO_CAL_PIN);
+
+    // Native Gyro suppress asks the DESTINATION downstream of this card to mute,
+    // not the pad feeding it, so it does not fan out to `_upstream_device_ids`
+    // like the two pad-wide actions: it raises `__gyro_suppress` on the card's
+    // OWN bus, which the AutoMap copies (Remapper -> Combiner -> Collector ->
+    // sink) carry to the virtual pad that mutes its motion. `gyro_suppress` mutes
+    // while held; `gyro_suppress_toggle` flips a latch on each fresh press, as
+    // JSM's `GYRO_OFF` and `^GYRO_OFF` divide the two jobs.
+    {
+        let held = sent(GYRO_SUPPRESS_PIN);
+        let tap = sent(GYRO_SUPPRESS_TOGGLE_PIN);
+        if tap && !state.gyro_suppress_held {
+            state.gyro_suppress = !state.gyro_suppress;
+        }
+        state.gyro_suppress_held = tap;
+        if held || state.gyro_suppress {
+            collector_sigs.set_pin(key, GYRO_SUPPRESS_BUS_PIN, Signal::Bool(true));
+        }
+    }
+
+    let actions: Vec<(&str, &str)> = [
+        (neutral, ORIENT_NEUTRAL_PREFIX, ORIENT_NEUTRAL_PIN),
+        (calibrate, GYRO_CAL_PREFIX, GYRO_CAL_PIN),
+    ]
+    .into_iter()
+    .filter(|(sent, _, _)| *sent)
+    .map(|(_, prefix, pin)| (prefix, pin))
+    .collect();
     if actions.is_empty() {
         return;
     }
@@ -250,16 +281,30 @@ pub(crate) fn republish_bus_as_collector(
     dev_sigs: &BusMap,
     collector_sigs: &mut BusMap,
 ) {
-    let uid_key = format!("collector:{}", uid);
+    republish_bus_keyed(snap, &format!("collector:{uid}"), dev_sigs, collector_sigs);
+}
+
+/// [`republish_bus_as_collector`] handing the bus on under a key the caller
+/// chooses. The 3DOF to 2D module publishes on `lean:{uid}` rather than
+/// `collector:{uid}`, and needs the same pass-through: a module that injects pins
+/// (its lean cards) still carries the pad it reads, so a Splitter, Collector,
+/// Remapper, virtual pad or RWS Aim wired to its Map output gets the sticks and
+/// buttons it is pinning for, not an empty bus.
+pub(crate) fn republish_bus_keyed(
+    snap: &NodeSnap,
+    uid_key: &str,
+    dev_sigs: &BusMap,
+    collector_sigs: &mut BusMap,
+) {
     let upstream_dev = snap.params.get("_automap_device_id").and_then(|v| v.as_str()).unwrap_or("");
     let upstream_collector = snap.params.get("_automap_collector_id").and_then(|v| v.as_str()).unwrap_or("");
     if !upstream_collector.is_empty() {
-        collector_sigs.copy_bus(upstream_collector, &uid_key, |_| true);
-        collector_sigs.fill_canonical(&uid_key, dev_sigs.view(upstream_dev));
+        collector_sigs.copy_bus(upstream_collector, uid_key, |_| true);
+        collector_sigs.fill_canonical(uid_key, dev_sigs.view(upstream_dev));
     } else if !upstream_dev.is_empty() {
-        collector_sigs.pass_canonical(&uid_key, "", dev_sigs.view(upstream_dev));
+        collector_sigs.pass_canonical(uid_key, "", dev_sigs.view(upstream_dev));
     }
-    fill_raw_dynamic(dev_sigs, &upstream_dev, &uid_key, collector_sigs);
+    fill_raw_dynamic(dev_sigs, upstream_dev, uid_key, collector_sigs);
 }
 
 pub(crate) fn audio_stream_haptics_publish(
