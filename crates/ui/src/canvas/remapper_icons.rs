@@ -544,6 +544,8 @@ const IMU_GYRO_PITCH:      &[u8] = a!("Motion/gyro_pitch.svg");
 const ORIENT_NEUTRAL:      &[u8] = a!("angled_pad.svg");
 /// Calibrate Gyro: the pad with its motion glow.
 const GYRO_CAL:            &[u8] = a!("Motion/gyro.svg");
+/// The 3DOF to 2D module's pointer: the same motion mark, the turn laid flat.
+const GYRO_2D:             &[u8] = a!("Motion/gyro.svg");
 /// Native Gyro Suppress: the rotation arc, struck out while the card sends it.
 const GYRO_SUPPRESS:       &[u8] = a!("Motion/gyro_suppress.svg");
 /// Native Gyro Suppress (toggle): the same struck arc, plus its latched dot.
@@ -851,6 +853,8 @@ pub fn pin_svg(skin: Skin, pin_id: &str) -> Option<&'static [u8]> {
         // The pad's motion: family-agnostic, like the touchpad.
         flexinput_core::imu::ORIENT_NEUTRAL_PIN => return Some(ORIENT_NEUTRAL),
         flexinput_core::imu::GYRO_CAL_PIN => return Some(GYRO_CAL),
+        // The module's pointer, read off the bus: family-agnostic, like the gyro.
+        flexinput_core::automap::GYRO_2D_PIN => return Some(GYRO_2D),
         flexinput_core::imu::GYRO_SUPPRESS_PIN => return Some(GYRO_SUPPRESS),
         flexinput_core::imu::GYRO_SUPPRESS_TOGGLE_PIN => return Some(GYRO_SUPPRESS_TOGGLE),
         "imu_gyro_pitch"      => return Some(IMU_GYRO_PITCH),

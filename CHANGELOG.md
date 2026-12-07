@@ -3,6 +3,20 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **3DOF to 2D's pointer is a pickable AutoMap pin.** The 2D motion the module
+  publishes on the bus it hands on — the pointer its **Out** pin carries, in the
+  same rate units — is now **Gyro 2D (XY)**, a pin of its own. It appears in every
+  AutoMap picker: a **Splitter**'s *add pin*, the **Response Curve**'s list, a
+  **Collector**, a **Remapper**. So downstream of a 3DOF node you can curve the
+  pointer, split it off the bus, work it with Batch Math, or route it anywhere a
+  stick's XY goes, with no separate wire from **Out**. No device publishes it, only
+  the module, so it shows on the bus past a 3DOF; RWS Aim's Rotation default is
+  unchanged.
+
 ## [0.18.6] - 2026-12-07
 
 ### Added

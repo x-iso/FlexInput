@@ -260,13 +260,14 @@ pub const CAPACITIVE_LEARN_MUTE_PIN: &str = "__capacitive_learn_mute";
 /// like [`CAPACITIVE_MASK_PIN`], and no real pin.
 pub const TOUCH_PADS_PIN: &str = "__touch_pads";
 
-/// Synthetic pin a 3DOF to 2D module publishes on its own bus, carrying the 2D
-/// motion of its `Out` Vec2. Like [`TOUCH_PADS_PIN`] it is no real pin: absent
-/// from `ALL_PINS`, so no picker, sink match or net layout ever offers it — the
-/// AutoMap copies carry it downstream, and RWS Aim reads it for its Rotation
-/// input when a 3DOF to 2D is wired into `Device` and nothing is wired to
-/// `Rotation` (a wired Rotation always wins).
-pub const GYRO_2D_PIN: &str = "__gyro2d";
+/// The 2D motion a 3DOF to 2D module publishes on its own bus: the pointer its
+/// `Out` pin carries, in the same rate units (±1 = ±GYRO_REF_DPS). It rides the
+/// bus as a pin of its own — as `touchN_xy` does for a trackpad — so it can be
+/// picked on a Splitter, a Response Curve, a Collector, and read by RWS Aim for
+/// its Rotation input when a 3DOF to 2D is wired into `Device` and nothing is
+/// wired to `Rotation` (a wired Rotation always wins). No device publishes it:
+/// only the module does, so it is on the bus downstream of a 3DOF node.
+pub const GYRO_2D_PIN: &str = "gyro_2d";
 
 /// [`ALL_PINS`] in the order a list shows them: grouped by what they are - the pad's
 /// sticks as Vec2s, its axes, its buttons, its touch, its motion, a mouse sensor, then the
@@ -291,6 +292,7 @@ const DISPLAY_ORDER: &[&str] = &[
     "touch2_x", "touch2_y", "touch2_active", "touch2_pressure",
     // Motion.
     "gyro_x", "gyro_y", "gyro_z", "accel_x", "accel_y", "accel_z", "orientation",
+    "gyro_2d",
     // A mouse sensor on the pad.
     "optical_motion", "optical_x", "optical_y", "optical_contact", "optical_distance",
     // Keyboard.
@@ -1118,6 +1120,14 @@ pub const ALL_PINS: &[AutoMapPin] = &[
     // calibration has had them.
     AutoMapPin { id: "touch1_xy",     display_name: "Touch 1 XY",         signal_type: SignalType::Vec2 },
     AutoMapPin { id: "touch2_xy",     display_name: "Touch 2 XY",         signal_type: SignalType::Vec2 },
+    // ── The pad's pointer, as a 3DOF to 2D module works it out ───────────────
+    // The 2D motion of the module's Out pin, on the bus it hands on
+    // (`GYRO_2D_PIN`), so a Splitter, Response Curve, Collector or Remapper
+    // downstream of the module can pick the pointer like any other signal, and
+    // RWS Aim reads it for Rotation with one AutoMap wire. No device publishes
+    // it, so it is on the bus only past a 3DOF node. Appended at the tail: the
+    // net layout is append-only (see `crates/net/src/frame.rs`).
+    AutoMapPin { id: "gyro_2d",       display_name: "Gyro 2D (XY)",       signal_type: SignalType::Vec2 },
 ];
 
 /// Whether `id` is one of [`ALL_PINS`]. A set lookup: the engine asks this per
