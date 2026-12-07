@@ -127,6 +127,20 @@ pub fn converged(samples: &[WarmupSample]) -> bool {
     (0..3).all(|i| (0..3).all(|j| offset_dist(&last[i].gyro, &last[j].gyro) <= tol))
 }
 
+/// What a fresh measured neutral state says about a stored capture
+/// (see [`WarmupCapture::reanchor`]).
+#[derive(Debug, Clone)]
+pub enum Reanchor {
+    /// The measurement agrees with the capture; keep it as learned.
+    Keep,
+    /// The measurement sits off the capture by an ambient-sized amount:
+    /// this capture, shifted so its curve passes through the measurement.
+    Shifted(WarmupCapture),
+    /// Off by more than any ambient move explains (distance, in signal
+    /// units): the profile is for a different pad. Leave it alone; re-learn.
+    WayOff(f32),
+}
+
 // ── Thermal model ──────────────────────────────────────────────────────────
 
 /// A pad's thermal state in 0..1 — 0 cold, 1 warm — as it integrates time
@@ -307,6 +321,61 @@ impl WarmupCapture {
     pub fn temp_state(&self, temp: f32) -> Option<f32> {
         let (c, w) = self.temp_span()?;
         Some(((temp - c) / (w - c)).clamp(0.0, 1.0))
+    }
+
+    /// The same capture with its whole cold→warm curve moved by `delta`:
+    /// the SHAPE the ten minutes bought, re-anchored to a fresh absolute
+    /// level — what a new neutral-state measurement says the level IS, now,
+    /// at this ambient temperature.
+    pub fn shifted(&self, delta: &[f32; 3]) -> WarmupCapture {
+        let move_g = |s: &WarmupSample| {
+            let mut s = s.clone();
+            s.gyro = [
+                s.gyro[0] + delta[0],
+                s.gyro[1] + delta[1],
+                s.gyro[2] + delta[2],
+            ];
+            s
+        };
+        WarmupCapture {
+            key: self.key.clone(),
+            device_type: self.device_type.clone(),
+            name: self.name.clone(),
+            captured_at: self.captured_at,
+            samples: self.samples.iter().map(move_g).collect(),
+            cold: move_g(&self.cold),
+            warm: move_g(&self.warm),
+            time_to_warm_secs: self.time_to_warm_secs,
+        }
+    }
+
+    /// Re-anchor the capture to a freshly measured neutral state at `state`.
+    ///
+    /// The connect-time lay-flat says what the pad's bias IS right now.
+    /// Ambient drift moves the whole curve, not its shape, so the answer is
+    /// a shift: the live model reads aligned from the first second, and the
+    /// cold→warm travel keeps following the pad. `Keep` when the measurement
+    /// already agrees within the convergence tolerance; `WayOff` when it
+    /// disagrees by more than any ambient shift explains — a profile pinned
+    /// to the wrong pad, best left untouched and re-learned.
+    pub fn reanchor(&self, measured: &[f32; 3], floor: f32, state: f32) -> Reanchor {
+        let applied = self.offset_at(state);
+        let dist = offset_dist(measured, &applied);
+        let tol = converge_tol(floor.max(self.warm.floor));
+        if dist <= tol {
+            return Reanchor::Keep;
+        }
+        // More than 5 °/s (0.0025 in signal units): no ambient move shifts
+        // a gyro that far — the profile belongs to a different pad.
+        if dist > 0.0025 {
+            return Reanchor::WayOff(dist);
+        }
+        let d = [
+            measured[0] - applied[0],
+            measured[1] - applied[1],
+            measured[2] - applied[2],
+        ];
+        Reanchor::Shifted(self.shifted(&d))
     }
 }
 
@@ -503,6 +572,19 @@ pub fn remove_capture(capture_key: &str) -> Result<(), String> {
     let mut data = store_load();
     data.captures.remove(capture_key);
     data.picks.retain(|_, key| key != capture_key);
+    store_save(&data)
+}
+
+/// Replace a stored capture in place — same key, new offsets. The
+/// connect-time re-anchoring moves a profile's level with the pad's measured
+/// neutral state; the shape and the pin stay exactly as learned. `Err`
+/// when the key is gone (deleted between the measurement and the write).
+pub fn update_capture(capture: &WarmupCapture) -> Result<(), String> {
+    let mut data = store_load();
+    if !data.captures.contains_key(&capture.key) {
+        return Err(format!("no capture `{}` to update", capture.key));
+    }
+    data.captures.insert(capture.key.clone(), capture.clone());
     store_save(&data)
 }
 
@@ -805,5 +887,62 @@ mod tests {
             !store_parse(ok).captures.contains_key("pad"),
             "garbage capture: rejected"
         );
+    }
+
+    fn capture_line() -> WarmupCapture {
+        WarmupCapture::from_samples(
+            "pad",
+            "pad",
+            0,
+            vec![s([0.0, 0.0, 0.0]), s([0.005, 0.0, 0.0]), s([0.01, 0.0, 0.0])],
+            "P",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn reanchor_keeps_a_capture_a_reading_agrees_with() {
+        // State 0.5 sits the applied offset at the segment's midpoint.
+        let cap = capture_line();
+        let agree = cap.reanchor(&[0.005, 0.0, 0.0], 1e-4, 0.5);
+        assert!(matches!(agree, Reanchor::Keep), "on-curve: keep");
+    }
+
+    #[test]
+    fn reanchor_shifts_a_capture_a_reading_off_curves_by() {
+        // The pad rests half warm on the drift axis, 0.001 off it on pitch:
+        // an ambient-sized level shift, not a shape change.
+        let cap = capture_line();
+        let out = cap.reanchor(&[0.005, 0.001, 0.0], 1e-4, 0.5);
+        match out {
+            Reanchor::Shifted(moved) => {
+                // The curve moved by exactly the off-curve delta: at 0.5 it
+                // now reads the measured point, and cold/warm both shifted.
+                assert!((moved.offset_at(0.5)[1] - 0.001).abs() < 1e-6, "curve passes through");
+                assert!((moved.cold.gyro[1] - 0.001).abs() < 1e-6, "cold shifted too");
+                assert!((moved.warm.gyro[1] - 0.001).abs() < 1e-6, "warm shifted too");
+                // The drift span is untouched.
+                assert!((moved.warm.gyro[0] - moved.cold.gyro[0] - 0.01).abs() < 1e-6, "shape kept");
+            }
+            other => panic!("expected shift, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reanchor_rejects_a_reading_no_ambient_move_explains() {
+        // 0.01 off on pitch is ~20 °/s: that is a different pad's profile.
+        let cap = capture_line();
+        let out = cap.reanchor(&[0.005, 0.01, 0.0], 1e-4, 0.5);
+        assert!(matches!(out, Reanchor::WayOff(_)), "off-pad: reject");
+    }
+
+    #[test]
+    fn shifted_moves_every_sample_and_keeps_the_key() {
+        let cap = capture_line();
+        let m = cap.shifted(&[0.0, 0.0, -0.002]);
+        assert_eq!(m.key, cap.key, "same store slot");
+        assert_eq!(m.time_to_warm_secs, cap.time_to_warm_secs);
+        assert!(m.samples.iter().all(|s| (s.gyro[2] + 0.002).abs() < 1e-6), "samples moved");
+        assert!((m.cold.gyro[2] + 0.002).abs() < 1e-6);
     }
 }

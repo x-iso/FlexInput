@@ -826,14 +826,23 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
         }
     }
 
-    // ── Pass 2: per-pin pipeline ──────────────────────────────────────────────
+    // ── Pass 2: per-pin pipeline ──────────────────────────────────────────
     let mut last: Option<(&str, &(f32, f32, DeviceCal))> = None;
+    let mut last_gate: Option<(&str, bool)> = None;
     for (key, sig) in dev_sigs.iter() {
         let entry = match last {
             Some((dev, entry)) if dev == key.0 => entry,
             _ => params.get(&key.0).unwrap_or(&default_entry),
         };
         last = Some((&key.0, entry));
+        let gated = match last_gate {
+            Some((dev, g)) if dev == key.0 => g,
+            _ => {
+                let g = gyro_gated(&key.0);
+                last_gate = Some((&key.0, g));
+                g
+            }
+        };
         // Use the matrix-transformed value when this is a gyro/accel pin
         // that we pre-processed; the per-pin function will still apply
         // gyro_multiplier (gyro only) but skip its own offset + sign.
@@ -842,6 +851,16 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
             key.1.as_str(),
             "gyro_x" | "gyro_y" | "gyro_z" | "accel_x" | "accel_y" | "accel_z"
         );
+        // A gated pad's gyro reads zero. Its neutral state is unmeasured —
+        // warm from a hand, cold off a shelf, at whatever the last session
+        // left it — and that bias on a cursor is drift, on lean mappings a
+        // key spammer. A paused gyro is the honest reading of a pad that
+        // has not been laid flat yet; the lay-flat prompt drops the gate.
+        // Accel, sticks and buttons keep flowing.
+        if gated && matches!(key.1.as_str(), "gyro_x" | "gyro_y" | "gyro_z") {
+            out.set_pin(&key.0, &key.1, Signal::Float(0.0));
+            continue;
+        }
         out.set_pin(
             &key.0,
             &key.1,

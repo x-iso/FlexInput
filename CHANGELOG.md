@@ -59,9 +59,47 @@ All notable changes to FlexInput are documented here. This project adheres to
   the stick picked (wired or not) at the source while the module goes on reading it.
   A trackpad reads as a stick: where the touch is while it counts, the middle while
   it does not.
+- **A pad joins with its gyro gated until it has been laid flat.** At app
+  start and at connect, every pad that streams a gyro asks for one lay-flat
+  before its gyro reaches the patch: the gyro pins read zero while the
+  measurement runs, so a cursor can't drift and lean mappings can't chatter
+  from a bias nobody has measured — buttons, sticks and accel keep flowing.
+  A pad whose model has a profile projects onto it and live compensation
+  starts from the first second. A pad without one gets plain initialization
+  calibration — the same 5 s flat window `start` takes, a 15 s grace, and
+  the measured rest becomes the pad's gyro calibration; the prompt calls it
+  calibration, not warm-up, because there is no warm-up to measure.
+- **The profile follows the room.** A pad that rests at connect off its
+  profile's curve — a warmer room, a winter bench — moves the whole curve to
+  pass through the measurement: the axes are aligned from the first second,
+  the learned cold→warm travel keeps driving the pad, and the shift persists
+  in the profile. A rest further off the curve than any ambient move
+  explains (5 °/s) says the profile is for a different pad: it is left
+  alone, and the prompt says re-learn is advised.
+
+### Changed
+
+- **The Calibration window's gyro scope shows the pad's real output.** It
+  drew raw-minus-static while a live warm-up model REPLACES the static
+  offset; a pad whose profile sat off its true level read perfectly aligned
+  in the window while its patch output drifted. The scope now draws raw
+  minus the offset the engine is actually applying — the model's lerp while
+  it runs, the static offset after it.
+- **A manual calibration steers a live profile.** `start` on a pad running
+  under a warm-up model shifted the model's curve to pass through what was
+  measured (shape intact, level true) and persisted it, instead of writing
+  a static offset the model immediately replaced: calibrating now corrects
+  a pad, not just the file behind it.
 
 ### Fixed
 
+- **Manual calibration did nothing on a pad with a live warm-up profile,**
+  and deleting that profile left its offsets stuck on the pad. The model's
+  offset replaces the node's static `gyro_offset` in the patch's output,
+  so a fresh calibration was written where the engine never looked, and a
+  deleted capture left its live model registered and biasing the pad out
+  of reach of any calibration. Calibration now reaches the live model (see
+  Changed), and deleting a capture drops every live model that ran on it.
 - **3DOF to 2D hands the pad's AutoMap bus on.** Its Map output published only its
   lean cards' pins, so anything wired downstream of it saw a bus with no sticks and
   no buttons: pinning **Right Stick** on an AutoMap Splitter after a 3DOF node gave

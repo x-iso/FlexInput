@@ -3712,7 +3712,7 @@ fn warmup_section(
             // skip it when there's no flat table handy (the pad keeps its
             // static calibration until the next connect).
             ui.label(
-                egui::RichText::new("measuring its warm-up state")
+                egui::RichText::new("measuring its neutral state · gyro paused")
                     .size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)),
             );
             if cal_button(ui, "skip").clicked() {
@@ -4056,7 +4056,13 @@ fn gyro_section(
     let raw_ay = read_float(live, dev_id, "accel_y");
 
     // Current calibration applied at display time (same math as engine).
-    let g_off = read_param_arr::<3>(canvas, node_id, "gyro_offset", [0.0; 3]);
+    // With a live warm-up model, the engine REPLACES the node's static
+    // gyro offset with the model's cold→warm lerp — so the scope shows
+    // raw minus THAT. Showing raw-minus-static here is what let a pad
+    // with an off profile look aligned in the window while its output
+    // drifted in the patch.
+    let g_off = flexinput_engine::eval::warmup_offset(dev_id)
+        .unwrap_or_else(|| read_param_arr::<3>(canvas, node_id, "gyro_offset", [0.0; 3]));
     let a_off = read_param_arr::<3>(canvas, node_id, "accel_offset", [0.0; 3]);
     let disp = [
         raw_gx - g_off[0],
@@ -4136,9 +4142,20 @@ fn gyro_section(
             if st.gyro.n >= GYRO_SAMPLE_FRAMES {
                 st.gyro.sampling = false;
                 st.gyro.done_at = Some(Instant::now());
+                let measured = [
+                    st.gyro.mean[0] as f32,
+                    st.gyro.mean[1] as f32,
+                    st.gyro.mean[2] as f32,
+                ];
                 if let Some(n) = canvas.snarl.get_node_mut(node_id) {
                     n.params.insert("gyro_calibrated".into(), Value::Bool(true));
                 }
+                // A live warm-up model REPLACES the static offset this
+                // sampling wrote, so writing the calibration alone cannot
+                // align a pad whose profile sits off its true level. Steer
+                // the model: its shape keeps driving the drift, at the
+                // level just measured.
+                crate::warmup_overlay::steer_live_model(dev_id, measured);
             }
         }
         (st.gyro.sampling, st.gyro.n, st.gyro.done_at)
@@ -4211,6 +4228,17 @@ fn gyro_section(
                         if sampling_now {
                             st.gyro.sampling = false;
                             st.spikes.cancel(dev_id);
+                            // A stopped-early sampling steers the live model
+                            // too, once its mean is meaningful (same bar as
+                            // the noise-floor writes).
+                            if st.gyro.na.iter().take(3).all(|k| *k > 16) {
+                                let measured = [
+                                    st.gyro.mean[0] as f32,
+                                    st.gyro.mean[1] as f32,
+                                    st.gyro.mean[2] as f32,
+                                ];
+                                crate::warmup_overlay::steer_live_model(dev_id, measured);
+                            }
                         } else {
                             st.gyro = GyroSession { sampling: true, ..Default::default() };
                             // The pad lies still for this anyway: check it for

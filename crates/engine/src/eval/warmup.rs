@@ -52,11 +52,19 @@ pub struct WarmupRuntime {
     last_move: f64,
     /// Cumulative seconds of active use while registered.
     active_secs: f64,
+    /// The offset this model applied on its last tick. The Calibration
+    /// window draws its scope with the SAME arithmetic the patch's output
+    /// gets: with a live model that offset REPLACES the node's static one,
+    /// and a scope showing raw-minus-static would read aligned while the
+    /// output drifts — the divergence that made manual calibration look
+    /// like it did nothing.
+    last_offset: [f32; 3],
 }
 
 impl WarmupRuntime {
     fn new(capture: WarmupCapture, initial_state: f32) -> Self {
         Self {
+            last_offset: capture.offset_at(initial_state),
             capture,
             thermal: ThermalState::new(initial_state, 0.0),
             clock: 0.0,
@@ -97,11 +105,18 @@ impl WarmupRuntime {
                 self.thermal.step(dt, warming);
             }
         }
-        self.capture.offset_at(self.thermal.state)
+        self.last_offset = self.capture.offset_at(self.thermal.state);
+        self.last_offset
     }
 
     pub fn state(&self) -> f32 {
         self.thermal.state
+    }
+
+    /// The offset applied on the last tick — the value the pad's output
+    /// pins currently ride on, for display paths that must agree with it.
+    pub fn offset(&self) -> [f32; 3] {
+        self.last_offset
     }
 
     pub fn active_secs(&self) -> f64 {
@@ -136,6 +151,43 @@ pub fn unregister_warmup(dev: &str) {
         return;
     };
     reg.remove(dev);
+    if let Ok(mut g) = gates().lock() {
+        g.remove(dev);
+    }
+}
+
+/// Pads whose GYRO OUTPUT IS ZEROED while their connect-time neutral
+/// measurement runs. A pad that has not been laid flat has an unmeasured
+/// bias — warm in a hand, cold from a shelf, sitting at whatever the last
+/// session left it — and a drifting cursor or lean mappings spamming keys
+/// is worse than a paused gyro. The UI raises the gate when the lay-flat
+/// prompt starts for a pad, and drops it when the session ends (measured,
+/// skipped, timed out, disconnected). Accel and buttons keep flowing.
+fn gates() -> &'static Mutex<std::collections::HashSet<String>> {
+    static G: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    G.get_or_init(Default::default)
+}
+
+pub fn set_gyro_gate(dev: &str, on: bool) {
+    let Ok(mut g) = gates().lock() else {
+        return;
+    };
+    if on {
+        g.insert(dev.to_string());
+    } else {
+        g.remove(dev);
+    }
+}
+
+pub fn gyro_gated(dev: &str) -> bool {
+    gates().lock().is_ok_and(|g| g.contains(dev))
+}
+
+/// The offset the live model is applying for `dev` right now — the value
+/// its output pins ride on, replacing the node's static `gyro_offset`.
+/// `None` when no model is registered: the static offset is in force.
+pub fn warmup_offset(dev: &str) -> Option<[f32; 3]> {
+    registry().lock().ok().and_then(|r| r.get(dev).map(|w| w.offset()))
 }
 
 /// The ids of every device with a live warm-up model. A deleted profile
@@ -372,5 +424,30 @@ mod tests {
         warmup_tick(dev, [0.0, 0.0, 0.0], false, 0.01, Some(10.0));
         assert!(warmup_state(dev).unwrap() < 1e-3, "colder than cold: 0");
         unregister_warmup(dev);
+    }
+
+    /// The Calibration window needs two readings on a live model: the
+    /// offset it is applying now (so its scope matches the patch's output,
+    /// not the static offset the model replaced), and the gate so a pad
+    /// mid-measurement can be found by id at disconnect.
+    #[test]
+    fn the_gate_and_the_applied_offset_reach_the_ui() {
+        let dev = "dev:gate";
+        assert!(!gyro_gated(dev), "not gated by default");
+        assert_eq!(warmup_offset(dev), None, "no model: no offset");
+
+        set_gyro_gate(dev, true);
+        assert!(gyro_gated(dev));
+
+        let cap = capture(2.0, 10.0);
+        register_warmup(dev, cap.clone(), 0.5);
+        assert_eq!(warmup_offset(dev), Some(cap.offset_at(0.5)), "the lerp at state");
+        warmup_tick(dev, [1e-5, 0.0, 0.0], false, 0.01, None);
+        assert!(warmup_offset(dev).is_some(), "the offset keeps up with the state");
+
+        unregister_warmup(dev);
+        assert!(!gyro_gated(dev), "disconnect clears the gate");
+        assert!(warmup_offset(dev).is_none());
+        set_gyro_gate(dev, false); // re-releasing is inert
     }
 }

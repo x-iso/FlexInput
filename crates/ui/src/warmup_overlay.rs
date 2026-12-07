@@ -44,7 +44,7 @@ use flexinput_devices::spike;
 
 use crate::app::PatchTab;
 use crate::gyro_cal_overlay::{
-    self as cal, check, cross, lay_down, ring, Sample, Source, STEADY_S,
+    self as cal, check, cross, lay_down, ring, GyroCal, Sample, Source, STEADY_S,
 };
 use crate::panels::calibration::SpikeSettings;
 
@@ -77,6 +77,11 @@ pub(crate) const DOWN_GIVE_UP_S: f64 = 120.0;
 pub(crate) const LEARN_MAX_S: f64 = 20.0 * 60.0;
 /// The connect-time measurement gives up if the pad is never laid down.
 pub(crate) const MATCH_TIMEOUT_S: f64 = 60.0;
+/// The same window for a pad with no profile: this is plain initialization
+/// calibration — the 5 s flat measurement the Calibration window's own
+/// `start` takes — so the grace to put the pad down is short, and the
+/// prompt calls it calibration, not warm-up.
+pub(crate) const MATCH_INIT_TIMEOUT_S: f64 = 15.0;
 /// No sample for this long: the pad stopped streaming (unplugged, slept).
 const LOST_S: f64 = 10.0;
 const FADE_S: f64 = 0.4;
@@ -366,6 +371,39 @@ pub(crate) fn rename_capture(key: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A manual gyro calibration on a pad with a live model steers the model:
+/// the measured rest says what the pad's bias IS right now, so the capture
+/// shifts to pass through it — the shape the learning bought keeps driving
+/// the pad as it warms and cools, only at the level the pad actually sits
+/// at. Without this, a pad whose live profile is off its true level cannot
+/// be fixed by calibrating: the profile's offset REPLACES the static one
+/// the calibration writes, and the pad keeps drifting behind a scope that
+/// reads aligned.
+pub(crate) fn steer_live_model(dev: &str, measured: [f32; 3]) {
+    let (Some(state), Some(applied), Some(cap)) = (
+        flexinput_engine::eval::warmup_state(dev),
+        flexinput_engine::eval::warmup_offset(dev),
+        flexinput_engine::eval::warmup_capture(dev),
+    ) else {
+        return; // no live model: the static calibration is the whole story
+    };
+    if warmup_core::offset_dist(&measured, &applied) <= warmup_core::converge_tol(cap.warm.floor) {
+        return; // the calibration confirms the model; nothing to move
+    }
+    let d = [
+        measured[0] - applied[0],
+        measured[1] - applied[1],
+        measured[2] - applied[2],
+    ];
+    let steered = cap.shifted(&d);
+    flexinput_engine::eval::register_warmup(dev, steered.clone(), state);
+    // Persist when the profile is a stored one (the live model above is
+    // what the pad rides on either way; the file keeps it for next time).
+    if warmup_core::update_capture(&steered).is_ok() {
+        refresh_store();
+    }
+}
+
 /// Delete a capture, for the Calibration window's bin. Picks pointing at it
 /// go with it (core prunes them) — and so does every pad whose live model
 /// runs on it. The engine's override REPLACES the pad's static gyro offset,
@@ -542,19 +580,16 @@ impl Default for Match {
             dev: String::new(),
             device_type: String::new(),
             name: String::new(),
-            capture: WarmupCapture::from_samples(
-                "",
-                "",
-                0,
-                vec![WarmupSample::new(0.0, [0.0; 3], 0.0, 0.0)],
-                "",
-            )
-            .unwrap(),
+            capture: None,
             down: Down::new(String::new()),
             started: 0.0,
             end: None,
             percent: None,
             armed: false,
+            cal: None,
+            shifted: None,
+            mismatch: false,
+            applied: false,
         }
     }
 }
@@ -684,13 +719,29 @@ struct Match {
     dev: String,
     device_type: String,
     name: String,
-    capture: WarmupCapture,
+    /// The capture the pad runs on, and the key it came under. `None` for
+    /// a pad whose model has never been learned: the session still lays it
+    /// flat — the measured neutral state becomes the pad's static gyro
+    /// calibration, so it joins with aligned axes — and its gyro stays
+    /// gated out of the patch until then.
+    capture: Option<(String, WarmupCapture)>,
     down: Down,
     started: f64,
     end: Option<(f64, MatchEnd)>,
     /// The state the pad was measured at, once it has been.
     percent: Option<f32>,
     armed: bool,
+    /// The rest a profile-less pad ended with: `show` writes it as the
+    /// pad's gyro calibration.
+    cal: Option<GyroCal>,
+    /// The capture re-anchored to the pad's measured level: `show` persists
+    /// it; the engine already runs on it.
+    shifted: Option<WarmupCapture>,
+    /// The measured level sat further from the profile than ambient drift
+    /// explains: the prompt says so, the profile stays as it was.
+    mismatch: bool,
+    /// The end's side effects (cal write, persist, gate) have run, once.
+    applied: bool,
 }
 
 fn step_match(
@@ -708,15 +759,45 @@ fn step_match(
     }
     let batch = pull(&mut m.down, live, now);
     m.down.step(now, &batch);
+    let total = if m.capture.is_some() {
+        MATCH_TIMEOUT_S
+    } else {
+        MATCH_INIT_TIMEOUT_S
+    };
     if m.down.lost(now) {
         m.end = Some((now, MatchEnd::Lost));
     } else if let Some(c) = m.down.result(now, DOWN_S) {
-        let state =
-            warmup_core::project_state(&c.offset, &m.capture.cold.gyro, &m.capture.warm.gyro);
-        flexinput_engine::eval::register_warmup(&m.dev, m.capture.clone(), state);
-        m.percent = Some(state);
+        if let Some((_, capture)) = &m.capture {
+            let state =
+                warmup_core::project_state(&c.offset, &capture.cold.gyro, &capture.warm.gyro);
+            match capture.reanchor(&c.offset, c.floor, state) {
+                // The pad's rest sits off the profile — a warmer room, a
+                // winter bench: the whole curve moves to pass through the
+                // measurement, so the axes are aligned from this second
+                // and the cold→warm travel keeps following the pad.
+                warmup_core::Reanchor::Shifted(c2) => {
+                    flexinput_engine::eval::register_warmup(&m.dev, c2.clone(), state);
+                    m.shifted = Some(c2);
+                }
+                // Off the profile by more than ambient explains: this is
+                // another pad's capture. Register it as-is, say so, and
+                // leave the file for the user to re-learn or re-pick.
+                warmup_core::Reanchor::WayOff(_) => {
+                    m.mismatch = true;
+                    flexinput_engine::eval::register_warmup(&m.dev, capture.clone(), state);
+                }
+                warmup_core::Reanchor::Keep => {
+                    flexinput_engine::eval::register_warmup(&m.dev, capture.clone(), state);
+                }
+            }
+            m.percent = Some(state);
+        } else {
+            // No profile: the measured rest IS the calibration — `show`
+            // writes it as the pad's static gyro offset.
+            m.cal = Some(c);
+        }
         m.end = Some((now, MatchEnd::Done));
-    } else if now - m.started > MATCH_TIMEOUT_S {
+    } else if now - m.started > total {
         m.end = Some((now, MatchEnd::TimedOut));
     }
 }
@@ -807,10 +888,14 @@ pub(crate) fn learn_status(ctx: &egui::Context) -> Option<(Phase, usize, f64)> {
     })
 }
 
-/// At connect: for a pad whose model has a capture, measure its neutral
-/// state once and register it with the engine at that point on the
-/// cold→warm segment. No-op when a match is already running, the pad
-/// streams no gyro, or its model has no capture.
+/// At connect: measure a gyro pad's neutral state once — the overlay lays
+/// it flat, and its gyro stays gated out of the patch until the measurement
+/// lands (a pad whose bias is unmeasured drifts cursors and chatters lean
+/// mappings). With a capture, the measurement projects the pad onto the
+/// cold→warm segment and registers the live model, re-anchoring the
+/// profile's level to the measured state when the pad sits off it. Without
+/// one, the measurement becomes the pad's static gyro calibration. No-op
+/// when a match is already running, or the pad streams no gyro.
 pub(crate) fn request_match(
     ctx: &egui::Context,
     tabs: &[PatchTab],
@@ -828,11 +913,10 @@ pub(crate) fn request_match(
     }) {
         return; // one pad is already measuring
     }
-    let Some((_key, capture)) = effective_capture(dev, device_type) else {
-        return;
-    };
+    let capture = effective_capture(dev, device_type);
     let now = ctx.input(|i| i.time);
     let name = pad_name(tabs, active_tab, dev);
+    flexinput_engine::eval::set_gyro_gate(dev, true);
     let m = Match {
         dev: dev.to_string(),
         device_type: device_type.to_string(),
@@ -843,6 +927,10 @@ pub(crate) fn request_match(
         end: None,
         percent: None,
         armed: false,
+        cal: None,
+        shifted: None,
+        mismatch: false,
+        applied: false,
     };
     ctx.data_mut(|d| d.insert_temp(match_id(), m));
     ctx.request_repaint();
@@ -936,6 +1024,19 @@ pub(crate) fn show(
         if m.end.is_some() && m.armed {
             spike::capture_stop(&m.dev);
             m.armed = false;
+        }
+        if m.end.is_some() && !m.applied {
+            m.applied = true;
+            // Measured, skipped, timed out or lost: the pad is done being
+            // unmeasured, and its gyro goes back to the patch.
+            flexinput_engine::eval::set_gyro_gate(&m.dev, false);
+            if let Some(gcal) = m.cal {
+                cal::apply_gyro(ctx, tabs, active_tab, &m.dev, gcal);
+            }
+            if let Some(c) = m.shifted.clone() {
+                let _ = warmup_core::update_capture(&c);
+                refresh_store();
+            }
         }
     }
 
@@ -1195,11 +1296,21 @@ fn paint_match(ui: &egui::Ui, screen: egui::Rect, m: &Match, now: f64) {
     let card = card_frame(&p, screen);
     let vis = egui::pos2(card.center().x, card.top() + 98.0);
     let t = ui.input(|i| i.time);
+    // A pad whose model has a capture gets a WARM-UP measurement: the
+    // reading says where on the cold→warm curve it stands. A pad without
+    // one gets an INITIALIZATION calibration — same 5 s flat window the
+    // Calibration window's own calibration uses, and a short grace to put
+    // the pad down: nothing thermal is being measured, so nothing is being
+    // named that isn't.
     center_text(
         &p,
         card,
         26.0,
-        "Gyro Warm-up",
+        if m.capture.is_some() {
+            "Gyro Warm-up"
+        } else {
+            "Gyro Calibration"
+        },
         19.0,
         crate::settings::tinted_gray(235),
     );
@@ -1208,13 +1319,37 @@ fn paint_match(ui: &egui::Ui, screen: egui::Rect, m: &Match, now: f64) {
         Some((t_end, MatchEnd::Done)) => {
             ring(&p, vis, 1.0, 1.0, None);
             check(&p, vis, ((now - t_end) / 0.3).clamp(0.0, 1.0) as f32);
-            let pct = (m.percent.unwrap_or(0.0) * 100.0).round() as i32;
-            (
-                "Warm-up state measured".into(),
-                GREEN,
-                format!("the pad is {pct}% warm · its calibration follows"),
-                crate::settings::tinted_gray(170),
-            )
+            if m.capture.is_none() {
+                (
+                    "Neutral state measured".into(),
+                    GREEN,
+                    "its gyro starts calibrated from here".into(),
+                    crate::settings::tinted_gray(170),
+                )
+            } else if m.mismatch {
+                (
+                    "Warm-up state measured".into(),
+                    GREEN,
+                    "the saved profile doesn't fit this pad · re-learn advised".into(),
+                    crate::settings::tinted_gray(170),
+                )
+            } else if m.shifted.is_some() {
+                let pct = (m.percent.unwrap_or(0.0) * 100.0).round() as i32;
+                (
+                    "Warm-up state measured".into(),
+                    GREEN,
+                    format!("the profile moved to its level · the pad is {pct}% warm"),
+                    crate::settings::tinted_gray(170),
+                )
+            } else {
+                let pct = (m.percent.unwrap_or(0.0) * 100.0).round() as i32;
+                (
+                    "Warm-up state measured".into(),
+                    GREEN,
+                    format!("the pad is {pct}% warm · its calibration follows"),
+                    crate::settings::tinted_gray(170),
+                )
+            }
         }
         Some((_, MatchEnd::TimedOut)) => {
             cross(&p, vis, crate::settings::tinted_gray(170));
@@ -1256,10 +1391,17 @@ fn paint_match(ui: &egui::Ui, screen: egui::Rect, m: &Match, now: f64) {
             (
                 "Lay the controller flat".into(),
                 crate::settings::tinted_gray(230),
-                format!(
-                    "measuring where its warm-up stands · {}",
-                    fmt_secs((MATCH_TIMEOUT_S - (now - m.started)).max(0.0))
-                ),
+                if m.capture.is_some() {
+                    format!(
+                        "measuring where its warm-up stands · {}",
+                        fmt_secs((MATCH_TIMEOUT_S - (now - m.started)).max(0.0))
+                    )
+                } else {
+                    format!(
+                        "measuring its neutral state · gyro paused · {}",
+                        fmt_secs((MATCH_INIT_TIMEOUT_S - (now - m.started)).max(0.0))
+                    )
+                },
                 crate::settings::tinted_gray(150),
             )
         }
@@ -1360,17 +1502,22 @@ mod tests {
             WarmupSample::new(0.0, [0.0; 3], 1e-4, 0.0),
             WarmupSample::new(300.0, [0.01, 0.0, 0.0], 1e-4, 290.0),
         ];
+        let cap =
+            WarmupCapture::from_samples("testpad", "testpad", 0, samples, "Testpad").unwrap();
         Match {
             dev: dev.to_string(),
             device_type: "testpad".into(),
             name: "Pad".into(),
-            capture: WarmupCapture::from_samples("testpad", "testpad", 0, samples, "Testpad")
-                .unwrap(),
+            capture: Some(("testpad".into(), cap)),
             down: Down::new(dev.to_string()),
             started: 0.0,
             end: None,
             percent: None,
             armed: false,
+            cal: None,
+            shifted: None,
+            mismatch: false,
+            applied: false,
         }
     }
 
@@ -1548,6 +1695,97 @@ mod tests {
         flexinput_engine::eval::unregister_warmup(dev);
     }
 
+    /// A pad whose model has never been learned still gets the connect
+    /// gate: lay flat, and the measured rest becomes its static gyro
+    /// calibration — the pad joins with aligned axes, its gyro unmapped
+    /// until then, instead of drifting a cursor on an unmeasured bias.
+    #[test]
+    fn a_profile_less_match_lands_a_calibration() {
+        let st = settings();
+        let dev = "gilrs:noprof:0";
+        let mut m = test_match(dev);
+        m.capture = None;
+        let live = live_at(dev, [0.004, 0.001, 0.0]);
+        run_match(&mut m, &st, &live, &live, false, 0.0, 20.0);
+        assert_eq!(m.end.map(|(_, e)| e), Some(MatchEnd::Done));
+        let cal = m.cal.expect("the rest was measured");
+        assert!((cal.offset[0] - 0.004).abs() < 1e-4, "rest taken as calibration");
+        assert_eq!(
+            flexinput_engine::eval::warmup_state(dev),
+            None,
+            "no profile: no live model"
+        );
+    }
+
+    /// Ambient shift: the pad rests off the profile's curve. The live
+    /// model moves to pass through the measurement — aligned axes from
+    /// the first second, the learned shape still driving the travel.
+    #[test]
+    fn a_stale_profile_reanchors_to_the_pad() {
+        let st = settings();
+        let dev = "gilrs:reanchor:0";
+        let mut m = test_match(dev);
+        let live = live_at(dev, [0.0033, 0.002, 0.0]);
+        run_match(&mut m, &st, &live, &live, false, 0.0, 20.0);
+        assert_eq!(m.end.map(|(_, e)| e), Some(MatchEnd::Done));
+        assert!(m.shifted.is_some(), "the profile moved");
+        assert!(!m.mismatch, "within ambient");
+        let cap = flexinput_engine::eval::warmup_capture(dev).expect("model live");
+        let state = m.percent.unwrap();
+        let off = cap.offset_at(state);
+        assert!((off[1] - 0.002).abs() < 1e-6, "the model passes through the rest");
+        flexinput_engine::eval::unregister_warmup(dev);
+    }
+
+    /// A reading miles off the profile is another pad's capture, not an
+    /// ambient move: the model runs on the profile as-is and the session
+    /// says so, instead of silently rewriting it.
+    #[test]
+    fn a_way_off_profile_is_left_as_it_is() {
+        let st = settings();
+        let dev = "gilrs:wayoff:0";
+        let mut m = test_match(dev);
+        // 0.0026 units ≈ 5.2 °/s off the curve: past the ambient cap, and
+        // inside the 10 °/s plausibility guard that rejects absurd rests.
+        let live = live_at(dev, [0.005, 0.0026, 0.0]);
+        run_match(&mut m, &st, &live, &live, false, 0.0, 20.0);
+        assert_eq!(m.end.map(|(_, e)| e), Some(MatchEnd::Done));
+        assert!(m.mismatch, "the prompt will say re-learn");
+        assert!(m.shifted.is_none(), "the capture is not rewritten");
+        flexinput_engine::eval::unregister_warmup(dev);
+    }
+
+    /// A manual gyro calibration on a pad with a live model steers the
+    /// model, not just the static param the model replaces: the measured
+    /// rest moves the whole curve to pass through it, shape intact.
+    #[test]
+    fn a_manual_calibration_steers_the_live_model() {
+        let dev = "gilrs:steer:0";
+        let samples = vec![
+            WarmupSample::new(0.0, [0.0; 3], 1e-4, 0.0),
+            WarmupSample::new(300.0, [0.01, 0.0, 0.0], 1e-4, 290.0),
+        ];
+        let cap =
+            WarmupCapture::from_samples("steerpad", "steerpad", 0, samples, "Steer").unwrap();
+        flexinput_engine::eval::register_warmup(dev, cap, 0.0);
+
+        steer_live_model(dev, [0.001, 0.002, 0.0]);
+
+        let moved = flexinput_engine::eval::warmup_capture(dev).expect("model live");
+        assert!((moved.cold.gyro[1] - 0.002).abs() < 1e-6, "cold at the measurement");
+        assert!((moved.warm.gyro[1] - 0.002).abs() < 1e-6, "warm moved with it");
+        assert!(
+            (moved.warm.gyro[0] - moved.cold.gyro[0] - 0.01).abs() < 1e-6,
+            "the learned drift survives"
+        );
+        assert_eq!(
+            flexinput_engine::eval::warmup_state(dev),
+            Some(0.0),
+            "the pad keeps its state"
+        );
+        flexinput_engine::eval::unregister_warmup(dev);
+    }
+
     #[test]
     fn a_pad_never_laid_down_times_out() {
         let st = settings();
@@ -1558,6 +1796,26 @@ mod tests {
         run_match(&mut m, &st, &a, &b, true, 0.0, 70.0);
         assert_eq!(m.end.map(|(_, e)| e), Some(MatchEnd::TimedOut));
         assert_eq!(flexinput_engine::eval::warmup_state(dev), None);
+    }
+
+    /// Initialization calibration is not a warm-up measurement: a pad with
+    /// no profile gets the short fuse, not the 60 s the thermal projection
+    /// is worth. It is the same 5 s flat window `start` takes.
+    #[test]
+    fn a_profile_less_init_gives_up_early() {
+        let st = settings();
+        let dev = "gilrs:late_init:0";
+        let mut m = test_match(dev);
+        m.capture = None;
+        let a = live_at(dev, [0.05, 0.0, 0.0]);
+        let b = live_at(dev, [-0.05, 0.0, 0.0]);
+        let t = run_match(&mut m, &st, &a, &b, true, 0.0, 20.0);
+        assert_eq!(m.end.map(|(_, e)| e), Some(MatchEnd::TimedOut));
+        assert!(
+            t >= MATCH_INIT_TIMEOUT_S && t < MATCH_TIMEOUT_S,
+            "the init fuse is short: ran to {t}"
+        );
+        assert!(m.cal.is_none(), "no rest measured");
     }
 
     /// A seeded capture, and its key doubles as the device type so a pick
