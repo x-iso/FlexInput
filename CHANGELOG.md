@@ -3,7 +3,7 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.6] - 2026-12-07
 
 ### Added
 
@@ -21,6 +21,57 @@ All notable changes to FlexInput are documented here. This project adheres to
   virtual pad — exactly as the AutoMap Response Curve reshapes one pin in place; a
   port you do wire drives its port and leaves the bus that signal's original value.
   With nothing on the Value pin the module is a plain pass-through.
+- **3DOF to 2D into RWS Aim: one AutoMap wire does the aiming.** 3DOF to 2D publishes
+  the 2D motion of its **Out** pin on the bus it hands on, and RWS Aim takes it for its
+  Rotation input when its **Device** input is wired and Rotation is not. So wiring a
+  3DOF's Map output into RWS Aim's Device input aims with the pad's pointer on one
+  wire, with nothing from Out to Rotation. A wire on Rotation always wins, so a graph
+  steering the module from anything else — a stick, a Response Curve — is untouched,
+  and the calibration widget names the pad on the Device bus when Rotation is unwired.
+- **Controller 3D turns with the 3DOF module on its own.** The viewer takes the pose off
+  the **Device** bus: a 3DOF to 2D feeding it poses the model with no extra wire, on the
+  same quaternion its own preview draws, and a pad that publishes its own orientation (a
+  Joy-Con 2) does the same. The **Orientation** pin stays and overrides: a wire there
+  poses the model from whatever you like. Found through a Combiner, a Fork, a Remapper
+  or across a sub-patch boundary, the way the skin auto-detect finds the pad; the motion
+  cue works off an auto-fed pose too, and a pinned 3D view agrees with its node.
+- **RWS Aim's mouse move rides its Map output.** Its **Mouse Move (XY)** output is
+  published on the AutoMap bus as **Mouse: XY (move)** — the pin a Virtual Keyboard &
+  Mouse takes — so wiring RWS Aim's **Map** into a Virtual KB/M sends it the aim with no
+  wire between them. As with a JSM config's aiming, the displacement is applied once per
+  tick and is not scaled by the KB/M's Mouse speed, and the X and Y axis pins are left
+  alone, so a KB/M fed by both the bus and a wire does not move twice.
+- **Native Gyro suppress, as a card output — with a toggle.** On Choose's Gamepad tab,
+  beside Calibrate Gyro and Set Neutral Forward: while a card sends it, the motion of the
+  pad feeding that card is muted on the destination it drives, so a game that aims with
+  the controller's native gyro sees a pad held perfectly still. The pad's own signals are
+  left alone, so a 3DOF to 2D or RWS Aim fed by the same pad keeps aiming: the mute is for
+  the destination the card's bus reaches, not for the pad. **Native Gyro Suppress** mutes
+  while it is sent; **Native Gyro Suppress (toggle)** mutes from one press until the next,
+  as JSM's `GYRO_OFF` and `^GYRO_OFF` divide the two jobs. Remappers, Touch Zones, Lean,
+  Virtual Menu and Area Mapper cards all take it, in every press mode.
+- **RWS Aim: a flick stick from one AutoMap wire.** The "where it goes" row is now
+  **Flickstick in/out** and carries the flick's input beside its output: a dropdown
+  picks which of the pad's sticks the flick runs on — **R.Stick** (the default),
+  **L.Stick**, **Pad L**, **Pad R** — read off the pad wired into the Device input,
+  so the flick stick works with no wire on Flick. A wire on the Flick input is the
+  flick stick instead of the dropdown, exactly as before, and **Block stick** mutes
+  the stick picked (wired or not) at the source while the module goes on reading it.
+  A trackpad reads as a stick: where the touch is while it counts, the middle while
+  it does not.
+
+### Fixed
+
+- **3DOF to 2D hands the pad's AutoMap bus on.** Its Map output published only its
+  lean cards' pins, so anything wired downstream of it saw a bus with no sticks and
+  no buttons: pinning **Right Stick** on an AutoMap Splitter after a 3DOF node gave
+  nothing, and a virtual pad fed through one played nothing but the lean cards. The
+  bus now passes through as every other module's does, with the lean cards injected
+  over it and the pins they claim marked consumed — the card owns what it maps, the
+  axis and bundled stick of a claimed direction included so a virtual pad cannot
+  regenerate that direction from the raw stick, and the rest of the pad flows on.
+  RWS Aim's Flickstick in reads the stick off that bus, so a Remapper, Response
+  Curve or lean card upstream of it is what the flick runs on.
 
 ## [0.18.5] - 2026-12-03
 
