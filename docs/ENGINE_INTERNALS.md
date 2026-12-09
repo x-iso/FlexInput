@@ -105,14 +105,12 @@ on change and slowly while frozen behind a game, so the processing thread does i
   sliding trigger rebuilds the graph at most 64 times across its travel. `apply` blends every
   numeric setting toward the layer's value by that level. The blend matches how the widget reads
   the value: a float lerps; an int (a dropdown choice, a tab index) has no half state and steps
-  through the whole values between the patch's and the layer's as the level rises; a list of
-  numbers (a curve's points, its bends) eases elementwise, so the drawn curve moves with the
-  blend - and a list that doesn't share its length morphs (`ease_values`): the layer's curve is
-  read off the patch's dot positions (its bends off the patch's positions along the list), so a
-  curve drawn from other dots slides over instead of swapping at half way on, and the live dot
-  riding the curve moves with it; anything else - a switch, a word, a card list - flips with the
-  layer at half way on. A Toggle / On / Off pin is digital: it latches on a press at half way on,
-  not on a nudge.
+  through the whole values between the patch's and the layer's as the level rises; a curve blends
+  as one shape - its points and the bends between them together (`blend_curve` → `blend_curves`),
+  on the knots of both curves, so the shape is exact at both ends of the hold and samples as the
+  two curves' samples lerped between; a list of numbers that isn't a curve eases elementwise; and
+  anything else - a switch, a word, a card list - flips with the layer at half way on. A
+  Toggle / On / Off pin is digital: it latches on a press at half way on, not on a nudge.
 - **Modulation mode.** `LayerSnap.modulation` makes every numeric override a shift added to the
   value beneath it (`gain + 2`) instead of a replacement; the analog level scales the shift. A
   list is not a number: a curve's points and bends stay an **absolute** setting in that mode (a

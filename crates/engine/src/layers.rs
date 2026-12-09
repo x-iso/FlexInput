@@ -254,13 +254,106 @@ pub(crate) fn apply(base: &ProcessingGraph, order: &[(String, f32)]) -> Processi
             continue;
         }
         let Some(layer) = base.layers.iter().find(|l| &l.id == id) else { continue };
+        // A curve's points and its bends are one shape: blend them together
+        // (`blend_curve`), so the held level morphs the shape and lands exactly
+        // on the layer's dots and bends at full. Their paired keys are consumed
+        // there and skipped in the plain pass below.
+        let mut paired: Vec<(Vec<usize>, String)> = Vec::new();
         for o in &layer.overrides {
+            let (pk, bk) = match curve_keys(&o.key) {
+                Some(k) => k,
+                None => continue,
+            };
+            if o.key != pk {
+                continue; // the bends half joins its points half below
+            }
+            let bends = layer.overrides.iter().find(|x| x.path == o.path && x.key == bk).map(|x| &x.value);
+            if blend_curve(&mut nodes, &o.path, &o.key, Some(&o.value), bends, *w) {
+                paired.push((o.path.clone(), o.key.clone()));
+                paired.push((o.path.clone(), bk.clone()));
+            }
+        }
+        for o in &layer.overrides {
+            if paired.iter().any(|(p, k)| *p == o.path && *k == o.key) {
+                continue;
+            }
+            // Bends with no points override of their own: morph the shape's bends
+            // over the patch's dots.
+            if let Some((pk, _)) = curve_keys(&o.key) {
+                if o.key != pk && blend_curve(&mut nodes, &o.path, &pk, None, Some(&o.value), *w) {
+                    continue;
+                }
+            }
             blend_param(&mut nodes, &o.path, &o.key, &o.value, o.base.as_ref(), layer.modulation, *w);
         }
     }
     // Fresh caches: a pad's settings (gyro speed, deadzone) are among what a
     // layer changes.
     ProcessingGraph { nodes, layers: base.layers.clone(), ..Default::default() }
+}
+
+/// The points and bends keys of a curve param: `points`/`biases`,
+/// `points_dn`/`biases_dn`, `hyst_points`/`hyst_biases` - the pairs every curve
+/// module keeps its shape in.
+fn curve_keys(key: &str) -> Option<(String, String)> {
+    let pk = if key == "points" || key.starts_with("points_") || key.ends_with("_points") {
+        key.to_string()
+    } else if key == "biases" || key.starts_with("biases_") || key.ends_with("_biases") {
+        key.replace("biases", "points")
+    } else {
+        return None;
+    };
+    let bk = pk.replace("points", "biases");
+    Some((pk, bk))
+}
+
+/// Blend a node's curve - its points and the bends between them - toward the
+/// layer's shape by `w`, writing both params: the shared-knot morph of
+/// [`crate::blend_curves`], exact on the patch's shape at 0 and the layer's at
+/// 1 whatever the two curves' dot and bend counts. `None` values stand for the
+/// node's own - a layer that changes the shape without the bends keeps the
+/// patch's bends, and one that changes only the bends morphs them over the
+/// patch's dots. `false` when the node or its params aren't a curve the morph
+/// can read (the caller blends the keys plainly instead).
+fn blend_curve(nodes: &mut [NodeSnap], path: &[usize], pts_key: &str, pts: Option<&Value>, bends: Option<&Value>, w: f32) -> bool {
+    let bends_key = pts_key.replace("points", "biases");
+    let blend = |node: &mut NodeSnap| -> Option<()> {
+        let pairs = |v: Option<&Value>| -> Option<Vec<[f32; 2]>> {
+            let a = v?.as_array()?;
+            a.iter()
+                .map(|p| {
+                    let p = p.as_array()?;
+                    Some([p.first()?.as_f64()? as f32, p.get(1)?.as_f64()? as f32])
+                })
+                .collect()
+        };
+        let bends_of = |v: Option<&Value>| -> Vec<f32> {
+            v.and_then(|v| v.as_array())
+                .map(|a| a.iter().map(|b| b.as_f64().unwrap_or(0.0) as f32).collect())
+                .unwrap_or_default()
+        };
+        let own_p = pairs(node.params.get(pts_key))?;
+        let lay_p = pairs(pts.or(node.params.get(pts_key)))?;
+        if own_p.len() < 2 || lay_p.len() < 2 {
+            return None;
+        }
+        let own_b = bends_of(node.params.get(&bends_key));
+        let lay_b = bends_of(bends.or(node.params.get(&bends_key)));
+        let (p, b) = crate::blend_curves(&own_p, &own_b, &lay_p, &lay_b, w);
+        let num = |f: f32| Value::from(f as f64);
+        node.params.insert(pts_key.to_string(), Value::Array(p.into_iter().map(|q| Value::Array(vec![num(q[0]), num(q[1])])).collect()));
+        node.params.insert(bends_key.clone(), Value::Array(b.into_iter().map(num).collect()));
+        Some(())
+    };
+    let Some((&uid, rest)) = path.split_first() else { return false };
+    if rest.is_empty() {
+        let Some(node) = nodes.iter_mut().find(|n| n.node_uid == uid) else { return false };
+        return blend(node).is_some();
+    }
+    let Some(node) = nodes.iter_mut().find(|n| n.node_uid == uid) else { return false };
+    let Some(sg) = node.inline_subgraph.as_mut() else { return false };
+    let inner = &mut sg.graph.nodes;
+    blend_curve(inner, rest, pts_key, pts, bends, w)
 }
 
 /// What a layer's value for param `key` lands on over the graph's current
@@ -828,54 +921,82 @@ mod tests {
     }
 
     /// A layer curve that doesn't share the patch's dots morphs too: the layer's
-    /// shape is read off the patch's dot positions, so the drawn curve, the live
-    /// dot and the signal all slide over together instead of one jumping at half
-    /// way on. The bends morph the same way, read off the patch's positions along
-    /// the list.
+    /// A layer curve with a different number of dots and bends morphs exactly:
+    /// every dot of either curve is a dot of the blend, so the shape lands on the
+    /// patch's curve at 0 and the layer's - dots and bends - at 1, and between
+    /// them the blend samples exactly as the two curves' samples lerped.
     #[test]
     fn a_curve_morphs_when_the_layer_has_other_dots() {
         let pts = |v: Value| crate::graph::LayerOverride { path: vec![1], key: "points".into(), value: v, base: None };
         let bias = |v: Value| crate::graph::LayerOverride { path: vec![1], key: "biases".into(), value: v, base: None };
+        let own_p = serde_json::json!([[0.0, 0.0], [1.0, 1.0]]);
+        let own_b = serde_json::json!([0.0]);
+        let lay_p = serde_json::json!([[0.0, 0.0], [0.5, 1.0], [1.0, 1.0]]);
+        let lay_b = serde_json::json!([0.4, -0.4]);
+        let parse = |v: &Value| -> Vec<[f32; 2]> {
+            v.as_array().unwrap().iter().map(|q| {
+                let q = q.as_array().unwrap();
+                [q[0].as_f64().unwrap() as f32, q[1].as_f64().unwrap() as f32]
+            }).collect()
+        };
+        let nums = |v: &Value| -> Vec<f32> {
+            v.as_array().unwrap().iter().map(|b| b.as_f64().unwrap() as f32).collect()
+        };
+        let close = |a: &[f32], b: &[f32]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+        };
         let mut n = node(1, 1.0);
-        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [1.0, 1.0]]));
-        n.params.insert("biases".into(), serde_json::json!([0.0]));
+        n.params.insert("points".into(), own_p.clone());
+        n.params.insert("biases".into(), own_b.clone());
         let base = ProcessingGraph {
             nodes: vec![n],
             layers: vec![LayerSnap {
                 id: "a".into(),
-                // A layer curve with three dots against the patch's two: a bend
-                // up in the middle.
-                overrides: vec![pts(serde_json::json!([[0.0, 0.0], [0.5, 1.0], [1.0, 1.0]])), bias(serde_json::json!([0.4, -0.4]))],
+                overrides: vec![pts(lay_p.clone()), bias(lay_b.clone())],
                 ..Default::default()
             }],
             ..Default::default()
         };
-        let g = apply(&base, &[("a".into(), 0.5)]);
-        let got = g.nodes[0].params["points"].as_array().unwrap();
-        // The patch's x's stand, and the layer's curve read over them: 0.0 at 0.0,
-        // 1.0 at 1.0 - eased halfway, the dots stay put; a dot standing under the
-        // layer's bend moves.
-        assert_eq!(got[0].as_array().unwrap()[1].as_f64().unwrap(), 0.0, "the layer's curve at x=0");
-        assert_eq!(got[1].as_array().unwrap()[1].as_f64().unwrap(), 1.0, "at x=1");
+        // On: exactly the layer's - the target shape lands whole, dots and bends.
         let g = apply(&base, &[("a".into(), 1.0)]);
-        let got = g.nodes[0].params["points"].as_array().unwrap();
-        assert_eq!(got.len(), 2, "the patch's dots, not the layer's");
-        assert_eq!(got[0], serde_json::json!([0.0, 0.0]));
-        assert_eq!(got[1], serde_json::json!([1.0, 1.0]));
-        let bias = g.nodes[0].params["biases"].as_array().unwrap();
-        assert_eq!(bias.len(), 1, "the patch's bends keep their count");
-        // A patch with a dot under the layer's bend moves that dot: the morph is
-        // visible, not a swap.
+        assert_eq!(parse(&g.nodes[0].params["points"]), parse(&lay_p), "on: the layer's dots");
+        assert!(close(&nums(&g.nodes[0].params["biases"]), &nums(&lay_b)), "and its bends");
+        // Barely on: the patch's own shape still stands, read wherever the layer
+        // puts an extra dot.
+        let g = apply(&base, &[("a".into(), 0.01)]);
+        assert!(close(&nums(&g.nodes[0].params["biases"]), &[0.004, -0.004]), "the bends barely moved: {:?}", nums(&g.nodes[0].params["biases"]));
+        // Half way: both curves' dots stand, at heights lerped between the two
+        // curves' samples, and the bends morph with them.
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        let got = &g.nodes[0].params;
+        let bp = parse(&got["points"]);
+        let bb = nums(&got["biases"]);
+        assert_eq!(bp.len(), 3, "the dots of both curves");
+        assert_eq!(bp[1], [0.5, 0.75], "the layer's middle dot, at half its height");
+        assert!(close(&bb, &[0.2, -0.2]), "the bends morph: {bb:?}");
+        // And the blended shape samples as the two curves' samples lerped - the
+        // transition is the shape, not a resampled sketch of it.
+        let ap = parse(&own_p);
+        let cp = parse(&lay_p);
+        let ab = nums(&own_b);
+        let cb = nums(&lay_b);
+        for x in [0.05f32, 0.2, 0.35, 0.6, 0.8, 0.95] {
+            let want = crate::sample_curve(&ap, x, &ab) * 0.5 + crate::sample_curve(&cp, x, &cb) * 0.5;
+            let got = crate::sample_curve(&bp, x, &bb);
+            assert!((got - want).abs() < 1e-4, "at x={x}: blended {got} vs lerped samples {want}");
+        }
+        // A layer that shifts only the bends morphs them over the patch's dots.
         let mut n = node(1, 1.0);
-        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [0.5, 0.0], [1.0, 1.0]]));
+        n.params.insert("points".into(), own_p.clone());
+        n.params.insert("biases".into(), own_b);
         let base = ProcessingGraph {
             nodes: vec![n],
-            layers: vec![LayerSnap { id: "a".into(), overrides: vec![pts(serde_json::json!([[0.0, 0.0], [1.0, 1.0]]))], ..Default::default() }],
+            layers: vec![LayerSnap { id: "a".into(), overrides: vec![bias(serde_json::json!([0.6]))], ..Default::default() }],
             ..Default::default()
         };
-        let g = apply(&base, &[("a".into(), 1.0)]);
-        let got = g.nodes[0].params["points"].as_array().unwrap();
-        assert_eq!(got[1], serde_json::json!([0.5, 0.5]), "the middle dot rides the layer's curve up to it");
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        assert_eq!(parse(&g.nodes[0].params["points"]), parse(&own_p), "dots unmoved");
+        assert!(close(&nums(&g.nodes[0].params["biases"]), &[0.3]), "the bend at half: {:?}", nums(&g.nodes[0].params["biases"]));
         // A list of words stays binary, as it was.
         let mut n = node(1, 1.0);
         n.params.insert("labels".into(), serde_json::json!(["a", "b"]));

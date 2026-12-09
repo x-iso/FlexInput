@@ -68,13 +68,14 @@ All notable changes to FlexInput are documented here. This project adheres to
   the middle one — in the engine and in the preview alike. A curve's points and
   bends ease toward the layer's by the level, so a Response Curve and its overlay,
   and the live dot riding it, slide into the layer's shape as the input is pushed;
-  and a layer curve drawn from **a different number of dots** morphs too — the
-  layer's shape is read off the patch's dot positions, every patch dot keeping its
-  place and moving to where the layer's curve stands over it — instead of the
-  curve swapping at half way on while the dot jumped. A list is an absolute
-  setting in **modulation** mode too, so a modulating layer morphs its curve by the
-  level as it eases its numbers. An edit made on an eased
-  curve records the layer's full curve.
+  and a layer curve drawn from **a different number of dots and bends** morphs
+  exactly too — points and bends blend as one shape over the knots of both curves,
+  so the line is precisely the patch's curve at rest and precisely the layer's at
+  full, sampling as the two curves' samples lerped in between. The module's own
+  line stays the patch's shape and its dots stay draggable; the morph is the
+  layer's coloured line, and the live dot, trail and arrow ride it — on the
+  Response Curve, Two-Way, the envelope, the vector reshape and every shared curve
+  graph. An edit made on a curve stays the layer's absolute shape.
 
 - **AutoMap Batch Math.** A module shaped like the AutoMap Splitter — you `add pin`
   the signals to work on, each as a strip on its own socket, with the bus pin on the
@@ -169,7 +170,11 @@ All notable changes to FlexInput are documented here. This project adheres to
   straight from the patch's shape to the layer's at half. A list is not a number:
   a shift has no meaning for it, so its setting stays an absolute in modulation
   mode and eases by the level exactly as a plain layer's curve does — engine and
-  preview alike.
+  preview alike. And the morph itself was a sketch: reading the layer's heights
+  off the patch's dots flattened the bends the patch had no dot between. The
+  curve's points and bends now blend together over the knots of both curves
+  (`blend_curves`), so the transition is seamless and lands exactly on either
+  shape whatever its dots and bends.
 - **A modulation shift drifted when the patch's own value moved.** The shift is
   recorded with the base it was measured from — a param the node omits is measured
   from its module's default, 1.0 for Real World Scale. The preview, the fill band

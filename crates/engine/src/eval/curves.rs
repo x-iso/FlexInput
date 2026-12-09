@@ -70,6 +70,66 @@ pub fn curve_remove_point(pts: &mut Vec<[f32; 2]>, biases: &mut Vec<f32>, idx: u
     pts.remove(idx);
 }
 
+/// The bend of the segment of `pts`/`biases` covering `x0..x1`, carried onto that
+/// sub-segment as if the curve had a knot at each end of it: splitting a bent
+/// segment scales its bend by the square of the part taken (`curve_insert_point`
+/// keeps a curve's shape this way), so the sub-segment is exactly the same piece
+/// of curve. 0 where the piece lies outside the curve or across one of its knots.
+fn sub_bias(pts: &[[f32; 2]], biases: &[f32], x0: f32, x1: f32) -> f32 {
+    let seg = match pts.windows(2).position(|w| x0 >= w[0][0] - 1e-6 && x1 <= w[1][0] + 1e-6) {
+        Some(s) => s,
+        None => return 0.0,
+    };
+    let (xa, xb) = (pts[seg][0], pts[seg + 1][0]);
+    if (xb - xa).abs() < f32::EPSILON {
+        return 0.0;
+    }
+    let (t0, t1) = ((x0 - xa) / (xb - xa), (x1 - xa) / (xb - xa));
+    biases.get(seg).copied().unwrap_or(0.0) * (t1 - t0) * (t1 - t0)
+}
+
+/// The curve a layer's shape lands on over the patch's own at level `w`, in the
+/// graph's own representation: control points and one bend per segment.
+///
+/// Every dot of either curve is a dot of the blend, and on that shared set of
+/// knots each curve is exactly what it was (a piece of a bent segment is another
+/// bent segment, bend scaled by the square of the part - as `curve_insert_point`
+/// keeps a curve whole when a dot is dropped on it). A
+/// segment's blend of the two is then exact too: its ends are the two curves'
+/// samples lerped, and a sum of quadratics is a quadratic whose bend is the two
+/// bends lerped. So the transition is seamless and lands exactly on the patch's
+/// shape at 0 and the layer's at 1, whatever their dot counts and bends - unlike
+/// reading one curve's heights off the other's dots, which flattens bends the
+/// other curve doesn't have a dot on.
+///
+/// Two curves with the same number of dots blend dot for dot instead: no extra
+/// knots, and a dot morphs to the dot it answers to.
+pub fn blend_curves(a: &[[f32; 2]], ab: &[f32], b: &[[f32; 2]], bb: &[f32], w: f32) -> (Vec<[f32; 2]>, Vec<f32>) {
+    if w <= 0.0 || b.len() < 2 {
+        return (a.to_vec(), ab.to_vec());
+    }
+    if w >= 1.0 || a.len() < 2 {
+        return (b.to_vec(), bb.to_vec());
+    }
+    if a.len() == b.len() {
+        let lerp = |x: f32, y: f32| x + (y - x) * w;
+        let pts: Vec<[f32; 2]> = a.iter().zip(b).map(|(p, q)| [lerp(p[0], q[0]), lerp(p[1], q[1])]).collect();
+        let n = a.len() - 1;
+        let bends: Vec<f32> = (0..n).map(|i| lerp(ab.get(i).copied().unwrap_or(0.0), bb.get(i).copied().unwrap_or(0.0))).collect();
+        return (pts, bends);
+    }
+    let mut xs: Vec<f32> = a.iter().chain(b).map(|p| p[0]).collect();
+    xs.sort_by(|p, q| p.partial_cmp(q).unwrap_or(std::cmp::Ordering::Equal));
+    xs.dedup_by(|p, q| (*p - *q).abs() < 1e-6);
+    if xs.len() < 2 {
+        return (a.to_vec(), ab.to_vec());
+    }
+    let lerp = |x: f32, y: f32| x + (y - x) * w;
+    let pts: Vec<[f32; 2]> = xs.iter().map(|&x| [x, lerp(sample_curve(a, x, ab), sample_curve(b, x, bb))]).collect();
+    let bends: Vec<f32> = xs.windows(2).map(|xy| lerp(sub_bias(a, ab, xy[0], xy[1]), sub_bias(b, bb, xy[0], xy[1]))).collect();
+    (pts, bends)
+}
+
 pub fn apply_curve(
     x: f32, pts: &[[f32; 2]], biases: &[f32],
     absolute: bool, in_min: f32, in_max: f32, out_min: f32, out_max: f32, scale_t: f32,

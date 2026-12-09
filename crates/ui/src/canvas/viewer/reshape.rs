@@ -550,6 +550,11 @@ pub(crate) fn draw_reshape_curve_editor(
                     let x = i as f32 / 100.0;
                     c2s(x, sample_curve(lp, x, lb).clamp(y_lo, y_hi))
                 }).collect());
+            // The live marker rides the shape a layer morphs this curve into, when
+            // one does - the same line drawn over the graph.
+            let (mpts, mbiases) = crate::layers::curve_tint_keys(ui.ctx(), node_id.0, shown.0, shown.1, &pts, &biases)
+                .map(|(p, b, _)| (p, b))
+                .unwrap_or_else(|| (pts.clone(), biases.clone()));
 
             // Bias handles (Alt) — gain curve only.
             let alt_held = ui.input(|i| i.modifiers.alt);
@@ -616,7 +621,7 @@ pub(crate) fn draw_reshape_curve_editor(
             if let Some(v) = live_vec {
                 if v.length() > 1e-4 {
                     let a01 = reshape_angle01_ui(v.y.atan2(v.x), &symmetry);
-                    let y = sample_curve(&pts, a01, &biases).clamp(y_lo, y_hi);
+                    let y = sample_curve(&mpts, a01, &mbiases).clamp(y_lo, y_hi);
                     let head = if editing_gain { Color32::from_rgb(140, 255, 170) } else { Color32::from_rgb(150, 200, 255) };
                     painter.line_segment([c2s(a01, y_lo), c2s(a01, y_hi)],
                         egui::Stroke::new(0.75_f32, Color32::from_rgba_unmultiplied(head.r(), head.g(), head.b(), 90)));

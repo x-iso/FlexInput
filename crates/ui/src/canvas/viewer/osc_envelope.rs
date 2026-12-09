@@ -497,6 +497,14 @@ pub(crate) fn paint_envelope_curve_graph(
         }
     }
 
+    // A layer on screen morphing the envelope: the shape it lands on at its
+    // level, drawn over this one in its colour - and the shape the playhead and
+    // its trail ride below. The module's own line stays the patch's curve.
+    let morph = crate::layers::curve_tint(ui.ctx(), node_id.0, &new_points, &new_biases);
+    let (epts, ebias) = match &morph {
+        Some((p, b, _)) => (p.clone(), b.clone()),
+        None => (new_points.clone(), new_biases.clone()),
+    };
     // Curve — mid-gray so the colored trail stands out. In Hold+Bounce the curve
     // after the sustain point is inactive (the value is held flat through the
     // buffer), so dim it and draw the held horizontal path in the active color.
@@ -522,15 +530,17 @@ pub(crate) fn paint_envelope_curve_graph(
         if live.len() >= 2 {
             painter.add(egui::Shape::line(live, egui::Stroke::new(1.5_f32, main_col)));
         }
-        // A layer on screen changing the envelope: its curve over this one, in its colour.
-        crate::layers::paint_curve_overlays(ui.ctx(), &painter, node_id.0, &[("points", "biases", &new_points, &new_biases)],
-            |p, b| (0..=120).map(|i| {
+        // The layer's morphing curve, over this one in its colour.
+        if let Some((lp, lb, color)) = &morph {
+            let pts: Vec<egui::Pos2> = (0..=120).map(|i| {
                 let x = i as f32 / 120.0;
-                c2s(x, flexinput_engine::sample_curve(p, x, b).clamp(0.0, 1.0))
-            }).collect());
+                c2s(x, flexinput_engine::sample_curve(lp, x, lb).clamp(0.0, 1.0))
+            }).collect();
+            painter.add(egui::Shape::line(pts, egui::Stroke::new(2.0_f32, *color)));
+        }
         // Hold+Bounce: held horizontal path at the sustain value across the buffer.
         if buffer_mode {
-            let hold_y = flexinput_engine::sample_curve(&new_points, sustain_snapped, &new_biases).clamp(0.0, 1.0);
+            let hold_y = flexinput_engine::sample_curve(&epts, sustain_snapped, &ebias).clamp(0.0, 1.0);
             painter.line_segment(
                 [c2s(sustain_snapped, hold_y), c2s(1.0, hold_y)],
                 egui::Stroke::new(1.5_f32, main_col),
@@ -740,12 +750,12 @@ pub(crate) fn paint_envelope_curve_graph(
             let alpha = ((1.0 - age.clamp(0.0, 1.0)) * 200.0) as u8;
             let col   = Color32::from_rgba_unmultiplied(dot_col.r(), dot_col.g(), dot_col.b(), alpha);
             let steps = (((x1 - x0).abs() * 80.0) as usize).max(1);
-            let x0_y = sample_y(&new_points, &new_biases, x0);
+            let x0_y = sample_y(&epts, &ebias, x0);
             let mut prev = c2s(x0, x0_y);
             for s in 1..=steps {
                 let t  = s as f32 / steps as f32;
                 let ix = x0 + (x1 - x0) * t;
-                let iy = sample_y(&new_points, &new_biases, ix);
+                let iy = sample_y(&epts, &ebias, ix);
                 let next = c2s(ix, iy);
                 painter.line_segment([prev, next], egui::Stroke::new(1.5_f32, col));
                 prev = next;
@@ -753,7 +763,7 @@ pub(crate) fn paint_envelope_curve_graph(
         }
 
         // Live dot at current position (held flat past sustain in Hold+Bounce)
-        let ph_y = sample_y(&new_points, &new_biases, ph);
+        let ph_y = sample_y(&epts, &ebias, ph);
         painter.circle_filled(c2s(ph, ph_y), 3.5,
             Color32::from_rgba_unmultiplied(dot_col.r(), dot_col.g(), dot_col.b(), 220));
 

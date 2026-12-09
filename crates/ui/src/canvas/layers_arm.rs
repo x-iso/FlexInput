@@ -653,56 +653,15 @@ mod tests {
         assert_eq!(layers::mod_hints(&ctx, n.0)[0].1.landed, 1.0, "half the shift: one option");
     }
 
-    /// A layer's curve shows eased into the widget by the level, so the drawn curve
-    /// slides into the layer's shape; an edit made on the eased curve records the
-    /// layer's full curve, and the patch keeps its own.
+    /// A layer's curve is not written into the module: the module draws its own
+    /// shape and keeps its own dots to drag. The layer's change is drawn over it -
+    /// the shape it morphs toward by the level (`curve_tint`) - and the live dot
+    /// rides that line.
     #[test]
-    fn a_layer_curve_shows_eased_and_edits_at_full() {
+    fn a_layer_curve_is_drawn_over_the_module_not_in_it() {
         let ctx = eframe::egui::Context::default();
         let mut c = Canvas::default();
-        let curve = NodeData {
-            module_id: "module.response_curve".into(),
-            display_name: String::new(),
-            category: String::new(),
-            inputs: vec![PinDescriptor::new("in", SignalType::Float)],
-            outputs: vec![PinDescriptor::new("out", SignalType::Float)],
-            params: [("points".to_string(), serde_json::json!([[0.0, 0.0], [1.0, 1.0]]))].into_iter().collect(),
-            subpatch: None,
-            extra: Default::default(),
-        };
-        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), curve);
-        c.layers.push(Layer {
-            id: "aa".into(),
-            settings: vec![LayerSetting { path: vec![n.0], key: "points".into(), value: serde_json::json!([[0.0, 1.0], [1.0, 0.0]]), base: None }],
-            ..Default::default()
-        });
-        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
-        let node = c.snarl.get_node_mut(n).unwrap();
-        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("an eased curve to show");
-        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.5], [1.0, 0.5]]), "half way between");
-        // An edit made on the eased curve is the layer's at full.
-        node.params.insert("points".into(), serde_json::json!([[0.0, 0.6], [1.0, 0.5]]));
-        layers::hide_layer_values(&ctx, node, shown);
-        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.0], [1.0, 1.0]]), "the patch keeps its own");
-        for (layer, prefix, path, key, value) in layers::take_layer_edits(&ctx) {
-            c.edit_layer_value(&layer, &prefix, &path, &key, value);
-        }
-        let want = c.layers[0].settings[0].value.as_array().unwrap().clone();
-        assert_eq!(want[0][1].as_f64().unwrap(), 1.2, "0.6 at half in: the layer's 1.2");
-        assert_eq!(want[1][1].as_f64().unwrap(), 0.0, "0.5 at half in over the patch's 1.0: the layer's 0.0");
-    }
-
-    /// An analog layer over a response curve morphs the curve the graph draws and
-    /// the live dot rides - the widget's params carry the blend, and a layer curve
-    /// drawn from other dots morphs by reading the layer's shape off the patch's
-    /// positions - while the overlay stays the layer's target, so the gap between
-    /// the two says how far the layer is on and full on falls them together.
-    #[test]
-    fn an_analog_layer_morphs_a_response_curve() {
-        let ctx = eframe::egui::Context::default();
-        let mut c = Canvas::default();
-        let own = serde_json::json!([[0.0, 0.0], [0.5, 0.0], [1.0, 1.0]]);
-        let layer = serde_json::json!([[0.0, 0.0], [0.5, 1.0], [1.0, 1.0]]);
+        let own = serde_json::json!([[0.0, 0.0], [1.0, 1.0]]);
         let curve = NodeData {
             module_id: "module.response_curve".into(),
             display_name: String::new(),
@@ -714,37 +673,85 @@ mod tests {
             extra: Default::default(),
         };
         let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), curve);
-        // A layer curve with a bend at the same middle x: the morph moves that dot.
         c.layers.push(Layer {
             id: "aa".into(),
-            settings: vec![LayerSetting { path: vec![n.0], key: "points".into(), value: layer.clone(), base: None }],
+            settings: vec![LayerSetting { path: vec![n.0], key: "points".into(), value: serde_json::json!([[0.0, 1.0], [1.0, 0.0]]), base: None }],
             ..Default::default()
         });
-        let pts = |v: &Vec<serde_json::Value>| -> Vec<[f32; 2]> {
-            v.iter().map(|p| [p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32]).collect()
-        };
-        // Half way on: the widget's curve - what the graph draws and the dot rides
-        // - is half way between, and the overlay says where the layer is heading.
+        // Half way on: the module keeps its own curve, and the morph is the line
+        // halfway between.
         layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
         let node = c.snarl.get_node_mut(n).unwrap();
-        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("the eased curve to show");
-        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]]), "half way between, at the patch's dots");
-        let (lp, _, _) = layers::curve_tint(&ctx, n.0, &pts(node.params["points"].as_array().unwrap()), &[]).expect("the layer's curve");
-        assert_eq!(lp, pts(layer.as_array().unwrap()), "the overlay is the layer's target");
-        layers::hide_layer_values(&ctx, node, shown);
-        assert_eq!(node.params["points"], own, "the patch keeps its own");
-        // Full on: the morph lands on the layer's shape, and the overlay falls
-        // together with the graph.
-        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 1.0)], None));
-        let node = c.snarl.get_node_mut(n).unwrap();
-        layers::show_layer_values(&ctx, &[n.0], node);
-        assert_eq!(node.params["points"], layer, "the layer's curve at full");
+        assert!(layers::show_layer_values(&ctx, &[n.0], node).is_none(), "a curve is not written into the module");
+        assert_eq!(node.params["points"], own, "its own shape stands, dots and all, and stays editable");
+        let (lp, _, _) = layers::curve_tint(&ctx, n.0, &own_pts(&own), &[]).expect("the morph");
+        assert_eq!(lp, vec![[0.0, 0.5], [1.0, 0.5]], "half way between");
     }
 
-    /// A layer in modulation mode morphs a curve as well as a plain one: a list's
-    /// setting is absolute in that mode (a shift has no meaning for a curve), so
-    /// an analog modulation layer eases the curve by its level and the live values
-    /// ride it, instead of the numbers sliding while the curve swapped at half.
+    /// The coloured line morphs between the two shapes exactly: at full on it is
+    /// the layer's curve - its dots and its bends, however different from the
+    /// patch's - and barely on it is still the patch's own, sampling as the two
+    /// curves' samples lerped at every x in between.
+    #[test]
+    fn the_layer_line_morphs_exactly_between_the_shapes() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        // The patch: two dots and one bend. The layer: three dots and two bends.
+        let own = serde_json::json!([[0.0, 0.0], [1.0, 1.0]]);
+        let own_b = serde_json::json!([0.3]);
+        let layer = serde_json::json!([[0.0, 0.0], [0.5, 1.0], [1.0, 1.0]]);
+        let layer_b = serde_json::json!([0.5, -0.5]);
+        let curve = NodeData {
+            module_id: "module.response_curve".into(),
+            display_name: String::new(),
+            category: String::new(),
+            inputs: vec![PinDescriptor::new("in", SignalType::Float)],
+            outputs: vec![PinDescriptor::new("out", SignalType::Float)],
+            params: [("points".to_string(), own.clone()), ("biases".to_string(), own_b.clone())].into_iter().collect(),
+            subpatch: None,
+            extra: Default::default(),
+        };
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), curve);
+        c.layers.push(Layer {
+            id: "aa".into(),
+            settings: vec![
+                LayerSetting { path: vec![n.0], key: "points".into(), value: layer.clone(), base: None },
+                LayerSetting { path: vec![n.0], key: "biases".into(), value: layer_b.clone(), base: None },
+            ],
+            ..Default::default()
+        });
+        // Full on: the coloured line is exactly the layer's shape.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 1.0)], None));
+        let (lp, lb, _) = layers::curve_tint(&ctx, n.0, &own_pts(&own), &nums(&own_b)).expect("the layer's shape");
+        assert_eq!(lp, own_pts(&layer), "the layer's dots, whole");
+        assert_eq!(lb, nums(&layer_b), "and its bends");
+        // Barely on: still the patch's shape, read at the layer's extra dot too:
+        // the patch's bend lifts its middle to 0.8, and the layer's dot barely
+        // pulls at it.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.01)], None));
+        let (lp, lb, _) = layers::curve_tint(&ctx, n.0, &own_pts(&own), &nums(&own_b)).expect("nearly the patch's shape");
+        let at = |x: f32| lp.iter().position(|p| (p[0] - x).abs() < 1e-6).map(|i| lp[i][1]);
+        assert!((at(0.5).unwrap() - 0.802).abs() < 1e-3, "the layer's dot barely off the patch's bent curve: {lp:?}");
+        // The patch's one bend splits across the two new segments (a bent segment
+        // halved keeps a quarter of its bend each), and the layer's barely shows.
+        assert!((lb[0] - 0.0793).abs() < 1e-3 && (lb[1] - 0.0693).abs() < 1e-3, "the bends morph from the patch's: {lb:?}");
+        // Half way: both curves' dots stand, and the line samples as the two
+        // curves' samples lerped - the transition is the shape, not a sketch.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
+        let (lp, lb, _) = layers::curve_tint(&ctx, n.0, &own_pts(&own), &nums(&own_b)).expect("the morph");
+        assert_eq!(lp.len(), 3, "the dots of both curves");
+        let (ap, ab) = (own_pts(&own), nums(&own_b));
+        let (cp, cb) = (own_pts(&layer), nums(&layer_b));
+        for x in [0.05f32, 0.2, 0.35, 0.6, 0.8, 0.95] {
+            let want = flexinput_engine::sample_curve(&ap, x, &ab) * 0.5 + flexinput_engine::sample_curve(&cp, x, &cb) * 0.5;
+            let got = flexinput_engine::sample_curve(&lp, x, &lb);
+            assert!((got - want).abs() < 1e-4, "at x={x}: morph {got} vs lerped samples {want}");
+        }
+    }
+
+    /// A layer in modulation mode morphs a curve exactly like a plain one (a
+    /// list's setting is absolute there, a shift has no meaning for it), while
+    /// its numbers fade by the level as usual.
     #[test]
     fn a_modulation_layer_morphs_a_curve_like_a_plain_one() {
         let ctx = eframe::egui::Context::default();
@@ -773,9 +780,20 @@ mod tests {
         });
         layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
         let node = c.snarl.get_node_mut(n).unwrap();
-        layers::show_layer_values(&ctx, &[n.0], node).expect("the eased values to show");
-        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.5], [1.0, 0.5]]), "the curve half way in, like the number");
+        layers::show_layer_values(&ctx, &[n.0], node).expect("the eased number to show");
+        assert_eq!(node.params["points"], own, "the module's curve stands");
         assert!((node.params["rws"].as_f64().unwrap() - 1.51).abs() < 1e-9, "half the shift: 1.91 - 0.4");
+        let (lp, _, _) = layers::curve_tint(&ctx, n.0, &own_pts(&own), &[]).expect("the morph");
+        assert_eq!(lp, vec![[0.0, 0.5], [1.0, 0.5]], "the curve morphs half way, like the number");
+    }
+
+    /// A saved curve as control points, for the assertions.
+    fn own_pts(v: &serde_json::Value) -> Vec<[f32; 2]> {
+        v.as_array().unwrap().iter().map(|p| [p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32]).collect()
+    }
+
+    fn nums(v: &serde_json::Value) -> Vec<f32> {
+        v.as_array().unwrap().iter().map(|b| b.as_f64().unwrap() as f32).collect()
     }
 
     /// An analog layer part way on shows its values part way blended - live, at

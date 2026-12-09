@@ -401,6 +401,13 @@ pub(crate) fn show_response_curve_body(
 
                 // Live-position trails — trail_ms history, y always recomputed
                 // from the live curve so dragging control points leaves no streaks.
+                // With a layer morphing the shape, the dot and its trail ride that
+                // morphing curve - the coloured line drawn above - not the patch's own.
+                let live = crate::layers::curve_tint(ui.ctx(), node_id.0, &new_points, &new_biases);
+                let (lpt, lbi) = match &live {
+                    Some((p, b, _)) => (p.as_slice(), b.as_slice()),
+                    None => (new_points.as_slice(), new_biases.as_slice()),
+                };
                 let abs_max   = view.in_max.abs().max(f32::EPSILON);
                 let trail_dur = std::time::Duration::from_millis(trail_ms as u64);
                 let now       = std::time::Instant::now();
@@ -438,18 +445,18 @@ pub(crate) fn show_response_curve_body(
                         let alpha = ((1.0 - age.clamp(0.0, 1.0)) * 220.0) as u8;
                         let col   = Color32::from_rgba_unmultiplied(ch_col.r(), ch_col.g(), ch_col.b(), alpha);
                         let steps = (((x1 - x0).abs() / x_range * 80.0) as usize).max(1);
-                        let x0_y  = sample_curve(&new_points, x0, &new_biases).clamp(y_lo, y_hi);
+                        let x0_y  = sample_curve(lpt, x0, lbi).clamp(y_lo, y_hi);
                         let mut prev = c2s(x0, x0_y);
                         for s in 1..=steps {
                             let t  = s as f32 / steps as f32;
                             let ix = x0 + (x1 - x0) * t;
-                            let iy = sample_curve(&new_points, ix, &new_biases).clamp(y_lo, y_hi);
+                            let iy = sample_curve(lpt, ix, lbi).clamp(y_lo, y_hi);
                             let next = c2s(ix, iy);
                             painter.line_segment([prev, next], egui::Stroke::new(1.5_f32, col));
                             prev = next;
                         }
                     }
-                    let graph_y = sample_curve(&new_points, graph_x, &new_biases).clamp(y_lo, y_hi);
+                    let graph_y = sample_curve(lpt, graph_x, lbi).clamp(y_lo, y_hi);
                     let head_col = Color32::from_rgba_unmultiplied(ch_col.r(), ch_col.g(), ch_col.b(), 220);
                     painter.circle_filled(c2s(graph_x, graph_y), 3.5, head_col);
                 }
@@ -463,7 +470,7 @@ pub(crate) fn show_response_curve_body(
                 if show_grid_labels && !ui.input(|i| i.pointer.any_down()) {
                     if let Some(at) = graph_reading_pos(ui, rect, bg_resp.hover_pos()) {
                         paint_cursor_reading(&painter, rect, at, (x_lo, x_hi, y_lo, y_hi),
-                            |x| sample_curve(&new_points, x, &new_biases),
+                            |x| sample_curve(lpt, x, lbi),
                             |gx, gy| format!("{}  →  {}", view.value_in(gx), view.value_out(gy)));
                     }
                 }
@@ -915,7 +922,14 @@ pub(crate) fn show_vec_response_curve_body(
                     }
                 }
 
-                // Live-position trails (magnitude of Vec2 input → position on curve)
+                // Live-position trails (magnitude of Vec2 input → position on curve).
+                // With a layer morphing the shape, the dot and its trail ride that
+                // morphing curve - the coloured line drawn above - not the patch's own.
+                let live = crate::layers::curve_tint(ui.ctx(), node_id.0, &new_points, &new_biases);
+                let (lpt, lbi) = match &live {
+                    Some((p, b, _)) => (p.as_slice(), b.as_slice()),
+                    None => (new_points.as_slice(), new_biases.as_slice()),
+                };
                 let abs_max   = view.in_max.abs().max(f32::EPSILON);
                 let trail_dur = std::time::Duration::from_millis(trail_ms as u64);
                 let now       = std::time::Instant::now();
@@ -943,18 +957,18 @@ pub(crate) fn show_vec_response_curve_body(
                         let alpha = ((1.0 - age.clamp(0.0, 1.0)) * 220.0) as u8;
                         let col   = Color32::from_rgba_unmultiplied(ch_col.r(), ch_col.g(), ch_col.b(), alpha);
                         let steps = (((x1 - x0).abs() / x_range * 80.0) as usize).max(1);
-                        let x0_y  = sample_curve(&new_points, x0, &new_biases).clamp(y_lo, y_hi);
+                        let x0_y  = sample_curve(lpt, x0, lbi).clamp(y_lo, y_hi);
                         let mut prev = c2s(x0, x0_y);
                         for s in 1..=steps {
                             let t  = s as f32 / steps as f32;
                             let ix = x0 + (x1 - x0) * t;
-                            let iy = sample_curve(&new_points, ix, &new_biases).clamp(y_lo, y_hi);
+                            let iy = sample_curve(lpt, ix, lbi).clamp(y_lo, y_hi);
                             let next = c2s(ix, iy);
                             painter.line_segment([prev, next], egui::Stroke::new(1.5_f32, col));
                             prev = next;
                         }
                     }
-                    let graph_y = sample_curve(&new_points, graph_x, &new_biases).clamp(y_lo, y_hi);
+                    let graph_y = sample_curve(lpt, graph_x, lbi).clamp(y_lo, y_hi);
                     let head_col = Color32::from_rgba_unmultiplied(ch_col.r(), ch_col.g(), ch_col.b(), 220);
                     painter.circle_filled(c2s(graph_x, graph_y), 3.5, head_col);
                 }
@@ -963,7 +977,7 @@ pub(crate) fn show_vec_response_curve_body(
                 if show_grid_labels && !ui.input(|i| i.pointer.any_down()) {
                     if let Some(at) = graph_reading_pos(ui, rect, bg_resp.hover_pos()) {
                         paint_cursor_reading(&painter, rect, at, (x_lo, x_hi, y_lo, y_hi),
-                            |x| sample_curve(&new_points, x, &new_biases),
+                            |x| sample_curve(lpt, x, lbi),
                             |gx, gy| format!("{}  →  {}", view.value_in(gx), view.value_out(gy)));
                     }
                 }
@@ -1445,10 +1459,18 @@ pub(crate) fn show_twoway_response_curve_body(
                     }
                 }
 
-                // Live layer: band, raw tick, and the held point on the engine's lane.
+                // Live layer: band, raw tick, and the held point on the engine's
+                // lane - riding the shape the layer morphs that lane into, when
+                // one does.
                 let geom = TwowayGeom::from_params(rect, &node_data);
+                let live = |pk: &str, bk: &str, own_p: &[[f32; 2]], own_b: &[f32]| -> (Vec<[f32; 2]>, Vec<f32>) {
+                    crate::layers::curve_tint_keys(ui.ctx(), node_id.0, pk, bk, own_p, own_b)
+                        .map(|(p, b, _)| (p, b))
+                        .unwrap_or_else(|| (own_p.to_vec(), own_b.to_vec()))
+                };
+                let (lu, ld) = (live("points", "biases", &pts_up, &biases_up), live("points_dn", "biases_dn", &pts_dn, &biases_dn));
                 let has_active = paint_twoway_live(ui, &painter, &geom, node_id, &node_data,
-                    (&pts_up, &biases_up), (&pts_dn, &biases_dn),
+                    (&lu.0, &lu.1), (&ld.0, &ld.1),
                     hyst_lane.then_some((pts_hy.as_slice(), biases_hy.as_slice())), "twtrail",
                     |ch| MULTI_COLORS[ch % MULTI_COLORS.len()]);
                 if has_active { request_repaint_throttled(ui.ctx()); }
@@ -1990,10 +2012,17 @@ pub(crate) fn paint_twoway_curve_graph(
         }
     }
 
-    // Live layer: band, raw tick, and the held point on the engine's lane.
+    // Live layer: band, raw tick, and the held point on the engine's lane -
+    // riding the shape a layer morphs that lane into, when one does.
     let geom = TwowayGeom::from_params(rect, &node_data);
+    let live = |pk: &str, bk: &str, own_p: &[[f32; 2]], own_b: &[f32]| -> (Vec<[f32; 2]>, Vec<f32>) {
+        crate::layers::curve_tint_keys(ui.ctx(), node_id.0, pk, bk, own_p, own_b)
+            .map(|(p, b, _)| (p, b))
+            .unwrap_or_else(|| (own_p.to_vec(), own_b.to_vec()))
+    };
+    let (lu, ld) = (live("points", "biases", &pts_up, &biases_up), live("points_dn", "biases_dn", &pts_dn, &biases_dn));
     let has_active = paint_twoway_live(ui, &painter, &geom, node_id, &node_data,
-        (&pts_up, &biases_up), (&pts_dn, &biases_dn),
+        (&lu.0, &lu.1), (&ld.0, &ld.1),
         hyst_lane.then_some((pts_hy.as_slice(), biases_hy.as_slice())), "twtrail_pin",
         |ch| graph_channel_color(graph_ov, ch));
     if has_active { request_repaint_throttled(ui.ctx()); }

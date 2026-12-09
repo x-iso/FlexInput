@@ -424,18 +424,18 @@ Simplified preset-driven workflow:
   the body reads, and `draw_knob_mod_band` draws the shift from the dot along the
   arc (a dial) or the track (an h/v fader) in the layer's colour.
 - The preview blends like the engine (`Tint::blend` mirrors `blend_value`): floats
-  lerp, ints step through the whole values as the layer comes on (no half option),
-  and lists of numbers (a curve's points, bends) ease elementwise - morphing by
-  reading the layer's off the patch's positions when the two curves don't share
-  their dots (`tint_ease_values`, the mirror of the engine's `ease_values`). A list
-  is absolute in modulation mode (a shift means nothing for a curve), so it eases
-  there too. So the
-  graph line, the live dot riding the widget's `points` (which `show_layer_values`
-  fills with the blend), and the signal the engine runs all slide together as an
-  analog layer comes on; the overlay (`curve_tint_keys`) stays the layer's target
-  curve in its colour, so the gap between the graph and the overlay reads how far
-  the layer is on and full on falls the two together. An edit of an eased list is
-  run back (`tint_unblend_values`) to the layer's full value.
+  lerp, ints step through the whole values as the layer comes on (no half option).
+  A curve is not written into the module: the module draws its own shape and keeps
+  its own dots to drag, and the layer's change is drawn *over* it - the shape it
+  morphs toward by its level (`curve_tint_keys` → `blend_curves`), which the live
+  dot, trail and arrow ride (response, two-way, envelope, reshape and the shared
+  curve editor). `blend_curves` blends points and bends together on the knots of
+  both curves: a piece of a bent segment is another bent segment (bend scaled by
+  the square of the part, as `curve_insert_point` does), so the morph is exact at
+  both ends - the patch's shape at 0, the layer's dots and bends at 1 - and
+  samples as the two curves' samples lerped between, whatever their dot and bend
+  counts. A layer's curve edits (dragging a dot while armed, or the layer being
+  shown whole) stay the layer's absolute shape.
 - Pinned widgets for parameter access
 - Gamepad navigation optimized
 

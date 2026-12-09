@@ -825,16 +825,22 @@ pub(crate) fn paint_response_curve_graph(
                 egui::Stroke::new(1.5_f32, crate::settings::tinted_gray(200)));
         }
     }
-    // A layer on screen changing the curve: its curve over this one, in its colour.
-    if let Some((lp, lb, color)) = crate::layers::curve_tint(ui.ctx(), node_id.0, &new_points, &new_biases) {
+    // A layer on screen changing the curve: the shape it morphs toward, over this
+    // one in its colour - and ridden by the live dots below.
+    let live = crate::layers::curve_tint(ui.ctx(), node_id.0, &new_points, &new_biases);
+    let (lpt, lbi) = match &live {
+        Some((p, b, _)) => (p.clone(), b.clone()),
+        None => (new_points.clone(), new_biases.clone()),
+    };
+    if let Some((lp, lb, color)) = &live {
         let steps = 120usize;
         let pts: Vec<egui::Pos2> = (0..=steps)
             .map(|i| {
                 let x = x_lo + x_range * i as f32 / steps as f32;
-                c2s(x, sample_curve(&lp, x, &lb).clamp(y_lo, y_hi))
+                c2s(x, sample_curve(lp, x, lb).clamp(y_lo, y_hi))
             })
             .collect();
-        painter.add(egui::Shape::line(pts, egui::Stroke::new(2.0_f32, color)));
+        painter.add(egui::Shape::line(pts, egui::Stroke::new(2.0_f32, *color)));
     }
 
     let bias_id_tag = if is_vec { "vbias_h_only" } else { "bias_h_only" };
@@ -1022,18 +1028,18 @@ pub(crate) fn paint_response_curve_graph(
             let alpha = ((1.0 - age.clamp(0.0, 1.0)) * 220.0) as u8;
             let col   = Color32::from_rgba_unmultiplied(ch_col.r(), ch_col.g(), ch_col.b(), alpha);
             let steps = (((x1 - x0).abs() / x_range * 80.0) as usize).max(1);
-            let x0_y  = sample_curve(&new_points, x0, &new_biases).clamp(y_lo, y_hi);
+            let x0_y  = sample_curve(&lpt, x0, &lbi).clamp(y_lo, y_hi);
             let mut prev = c2s(x0, x0_y);
             for s in 1..=steps {
                 let t  = s as f32 / steps as f32;
                 let ix = x0 + (x1 - x0) * t;
-                let iy = sample_curve(&new_points, ix, &new_biases).clamp(y_lo, y_hi);
+                let iy = sample_curve(&lpt, ix, &lbi).clamp(y_lo, y_hi);
                 let next = c2s(ix, iy);
                 painter.line_segment([prev, next], egui::Stroke::new(1.5_f32, col));
                 prev = next;
             }
         }
-        let graph_y = sample_curve(&new_points, graph_x, &new_biases).clamp(y_lo, y_hi);
+        let graph_y = sample_curve(&lpt, graph_x, &lbi).clamp(y_lo, y_hi);
         let head_col = Color32::from_rgba_unmultiplied(ch_col.r(), ch_col.g(), ch_col.b(), 220);
         painter.circle_filled(c2s(graph_x, graph_y), 3.5, head_col);
     }

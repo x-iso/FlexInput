@@ -1462,21 +1462,13 @@ pub fn show_layer_values(ctx: &egui::Context, path: &[usize], node: &mut NodeDat
                 hints.push((t.key.clone(), ModHint { base: b, landed: e, color: t.color }));
             }
             continue;
-        } else if t.value.is_array() {
-            // A curve's points and bends: show the eased list, so the drawn curve
-            // and the value riding on it follow the layer as it comes on - in
-            // modulation mode too, where a list's setting is absolute. A param
-            // the node keeps none of shows the layer's too, at half way on - the
-            // engine switches it in there; anything else is left alone.
-            let shown = t.blend();
-            match node.params.get(&t.key) {
-                Some(v) if v.is_array() => shown,
-                // No param and no recorded base: the engine's blend is binary,
-                // so the layer's lands at half way on and nothing before it.
-                None if shown.is_array() && t.base.is_some() => shown,
-                None if t.value.is_array() && t.level >= 0.5 => shown,
-                _ => continue,
-            }
+        } else if t.value.is_array() || t.value.is_object() {
+            // A list (a curve's points, its bends, cards) is not shown in the
+            // module: the graph draws its own shape, and a layer morphing it is
+            // drawn *over* it in the layer's colour (`curve_tint_keys`), with the
+            // live dot riding that - the module's own dots stay where the patch
+            // put them and stay editable underneath the morph.
+            continue;
         } else {
             t.blend()
         };
@@ -1539,17 +1531,7 @@ pub fn hide_layer_values(ctx: &egui::Context, node: &mut NodeData, shown: Shown)
                 (Some(b), Some(n), _) if t.level > 0.02 && (t.modulation || t.level < 1.0) => {
                     Value::from(b + (n - b) / t.level as f64)
                 }
-                _ => {
-                    // An eased list (a curve's points) edited while shown part way
-                    // in: the layer's value is the list that lands on what the
-                    // control shows at full - the blend run backwards.
-                    match (own.as_ref().and_then(|v| v.as_array()), now.as_array(), t.value.as_array()) {
-                        (Some(o), Some(n), Some(_)) if t.level > 0.02 => {
-                            tint_unblend_values(o, n, t.level).map(Value::Array).unwrap_or(now)
-                        }
-                        _ => now,
-                    }
-                }
+                _ => now,
             }
         };
         // The layer no longer changes the param (`null`), and `null` is what it
@@ -1820,22 +1802,34 @@ pub fn curve_tint_keys(
     let find = |key: &str| (!key.is_empty()).then(|| list.iter().rev().find(|t| t.key == key && !t.armed)).flatten();
     let (pts_t, bias_t) = (find(points_key), find(biases_key));
     let color = pts_t.or(bias_t)?.color;
-    // The layer's curve, drawn over the graph in the layer's colour: where the
-    // layer is heading. The graph itself and the live dot ride the eased blend
-    // (the widget's params, `show_layer_values`), so the line over it says what
-    // the layer wants, and the distance between the two says how far it is on -
-    // and at full on they fall together.
-    let lp: Vec<[f32; 2]> = pts_t.and_then(|t| t.value.as_array())
-        .map(|a| a.iter().filter_map(|p| {
+    // The shape the layer morphs the graph into: the patch's own curve eased
+    // toward the layer's by how far the layer is on (`blend_curves` - shared
+    // knots, so it lands exactly on either shape at the ends whatever their dot
+    // and bend counts). Drawn in the layer's colour over the module's own line,
+    // and ridden by the live dot: the coloured line is where the signal goes, so
+    // a trigger half-pulled draws the curve half over and the dot sits on it.
+    let own_b = biases.to_vec();
+    let lp = pts_t.and_then(|t| curve_pts(&t.value)).unwrap_or_else(|| points.to_vec());
+    let lb = bias_t.and_then(|t| curve_bends(&t.value)).unwrap_or_else(|| own_b.clone());
+    let level = pts_t.or(bias_t).map(|t| t.level).unwrap_or(1.0);
+    let (bp, bb) = flexinput_engine::blend_curves(points, biases, &lp, &lb, level);
+    (bp.len() >= 2).then_some((bp, bb, color))
+}
+
+/// A layer's points param as control points.
+fn curve_pts(v: &Value) -> Option<Vec<[f32; 2]>> {
+    let a = v.as_array()?;
+    a.iter()
+        .map(|p| {
             let p = p.as_array()?;
             Some([p.first()?.as_f64()? as f32, p.get(1)?.as_f64()? as f32])
-        }).collect())
-        .unwrap_or_else(|| points.to_vec());
-    let mut lb: Vec<f32> = bias_t.and_then(|t| t.value.as_array())
-        .map(|a| a.iter().filter_map(|b| b.as_f64().map(|v| v as f32)).collect())
-        .unwrap_or_else(|| biases.to_vec());
-    lb.resize(lp.len().saturating_sub(1), 0.0);
-    (lp.len() >= 2).then_some((lp, lb, color))
+        })
+        .collect()
+}
+
+/// A layer's bends param, one per segment.
+fn curve_bends(v: &Value) -> Option<Vec<f32>> {
+    Some(v.as_array()?.iter().map(|b| b.as_f64().unwrap_or(0.0) as f32).collect())
 }
 
 /// Draw over a graph the curves layers on screen give it, each in its layer's colour: for
@@ -1951,19 +1945,6 @@ fn tint_ease_values(a: &[Value], b: &[Value], w: f32) -> Option<Vec<Value>> {
         nb[i0] + (nb[i1] - nb[i0]) * (t - i0 as f64)
     };
     Some(na.iter().enumerate().map(|(i, x)| Value::from(x + (at(i) - x) * w as f64)).collect())
-}
-
-/// The inverse of [`tint_lerp_values`]: the list that, eased from `a` by `w`, lands
-/// on `b` - the layer's value behind an edit of the eased list a control showed.
-fn tint_unblend_values(a: &[Value], b: &[Value], w: f32) -> Option<Vec<Value>> {
-    if a.is_empty() || a.len() != b.len() { return None; }
-    a.iter().zip(b).map(|(x, y)| tint_unblend_value(x, y, w)).collect()
-}
-
-fn tint_unblend_value(a: &Value, b: &Value, w: f32) -> Option<Value> {
-    if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) { return Some(Value::from(x + (y - x) / w as f64)); }
-    if let (Some(x), Some(y)) = (a.as_array(), b.as_array()) { return tint_unblend_values(x, y, w).map(Value::Array); }
-    None
 }
 
 /// Two values the same number, word, switch, list of them: numbers within a hair
@@ -2477,13 +2458,11 @@ mod tests {
         assert_eq!(step(1.0), Value::from(3i64), "on: the layer's");
         // A u64 (what a dropdown keeps) is read the same way.
         assert_eq!(tint(Value::from(0u64), Value::from(2u64), false, 0.5).blend(), Value::from(1i64));
-        // A curve's points ease, and the eased list runs back to the layer's.
+        // A curve's points ease toward the layer's by the level.
         let own = serde_json::json!([[0.0, 0.0], [1.0, 1.0]]);
         let layer_pts = serde_json::json!([[0.0, 1.0], [1.0, 0.0]]);
         let eased = tint(own.clone(), layer_pts.clone(), false, 0.5).blend();
         assert_eq!(eased, serde_json::json!([[0.0, 0.5], [1.0, 0.5]]), "half way between");
-        let back = tint_unblend_values(own.as_array().unwrap(), eased.as_array().unwrap(), 0.5).map(Value::Array).unwrap();
-        assert_eq!(back, layer_pts, "the blend run back");
         // A modulation shift on an int steps over the base.
         assert_eq!(tint(Value::from(1i64), Value::from(2i64), true, 0.5).blend(), Value::from(2i64), "1 + 2*0.5 = 2");
         // A layer curve with other dots morphs, read off the patch's positions:
