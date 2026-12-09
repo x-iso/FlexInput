@@ -1819,7 +1819,7 @@ impl CurveEnds {
     /// a Feedback Control's pad is a Switch pad) and the name it shows.
     fn note_feedback(&mut self, pin: &str, hint: Option<&str>, name: &str, switch: bool) {
         if self.target.is_none() {
-            if let Some(unit) = super::units::PinUnit::of_feedback_pin(pin, hint, switch) {
+            if let Some(unit) = super::units::PinUnit::of_feedback_pin(pin, super::units::FeedbackSide::Pad { hint, switch }) {
                 // The pad's own names carry their ranges in brackets; the name is before them.
                 let name = name.split(" (").next().unwrap_or(name).trim().to_string();
                 self.target = Some(super::units::PinTarget { unit, name });
@@ -1864,7 +1864,7 @@ fn feedback_source(snarl: &Snarl<NodeData>, src: OutPinId) -> Option<super::unit
         }
         _ => return None,
     };
-    let unit = super::units::PinUnit::of_feedback_pin(pin, None, false)?;
+    let unit = super::units::PinUnit::of_feedback_pin(pin, super::units::FeedbackSide::GameTap)?;
     Some(super::units::PinTarget { unit, name })
 }
 

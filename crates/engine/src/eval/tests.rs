@@ -4155,6 +4155,153 @@ mod trigger_tests {
         assert!((pad_value(&out, FB_DS, "rumble_strong") - 0.5).abs() < 0.01, "game rumble untouched");
     }
 
+    /// A Feedback Control node wired to tap the virtual pad's feedback, with
+    /// `inlet` driven by the Constant at index 1 of the same graph and the
+    /// override toggle as given. Its outputs are the AutoMap bus plus every tap.
+    fn fb_tap_node(uid: usize, source: &str, dest: &str, inlet: Option<&str>, override_game: bool) -> NodeSnap {
+        let mut fc = empty_node(uid, "module.feedback_control");
+        let inlets: Vec<&str> = automap::FEEDBACK_INLET_PINS.iter().map(|p| p.id).collect();
+        let outlets: Vec<&str> = automap::FEEDBACK_OUTLET_PINS.iter().map(|p| p.id).collect();
+        fc.params.insert("_fb_source_dev".into(), Value::String(source.into()));
+        fc.params.insert("_fb_dest_dev".into(), Value::String(dest.into()));
+        fc.params.insert("_fb_inlet_ids".into(), serde_json::json!(inlets));
+        fc.params.insert("_fb_outlet_ids".into(), serde_json::json!(outlets));
+        fc.params.insert("fb_override".into(), Value::Bool(override_game));
+        // Input 0 is the bus, taken from the node before it; the driven inlet reads
+        // the Constant, which must sit at index 1 of the same graph.
+        fc.input_sources = std::iter::once(Some((0, 0)))
+            .chain(inlets.iter().map(|p| (Some(*p) == inlet).then_some((1, 0))))
+            .collect();
+        fc.n_outputs = 1 + outlets.len();
+        fc
+    }
+
+    // Every feedback pin a virtual pad publishes is a Feedback Control outlet: the
+    // DualSense's LEDs, both adaptive triggers and the HD haptics it measures off
+    // the game's haptic waveform, not just its rumble and light bar. Tapping those
+    // is what lets a patch reshape a game's own haptics and hand them back.
+    #[test]
+    fn feedback_control_taps_every_feedback_pin_a_virtual_pad_publishes() {
+        let mut sigs = BusMap::default();
+        for (i, p) in automap::FEEDBACK_OUTLET_PINS.iter().enumerate() {
+            sigs.insert((FB_VIRT.to_string(), p.id.to_string()), Signal::Float(0.1 + i as f32 / 100.0));
+        }
+        let mut konst = empty_node(2, "module.constant");
+        konst.n_outputs = 1;
+        konst.params.insert("value".into(), Value::from(0.0));
+        let fc = fb_tap_node(3, FB_DS, FB_VIRT, None, false);
+        let sink = sink_node(4, FB_VIRT, FB_DS, false);
+        let out = fb_tick(vec![fb_pad(1, FB_DS, FB_DS_PINS, Some(FB_VIRT)), konst, fc, sink], &sigs);
+        let taps = out.last_outputs.get(&3).expect("the node's live outputs");
+        assert_eq!(taps.len(), 1 + automap::FEEDBACK_OUTLET_PINS.len());
+        for (i, p) in automap::FEEDBACK_OUTLET_PINS.iter().enumerate() {
+            let want = 0.1 + i as f32 / 100.0;
+            let got = taps[i + 1].map(|s| s.as_float()).unwrap_or(-1.0);
+            assert!((got - want).abs() < 1e-5, "{}: {want} -> {got}", p.id);
+        }
+    }
+
+    // A tap that reads nothing because the pad never published it stays absent,
+    // rather than a 0 that would hold a pad's actuator at silence.
+    #[test]
+    fn a_feedback_tap_the_pad_never_published_is_absent() {
+        let mut konst = empty_node(2, "module.constant");
+        konst.n_outputs = 1;
+        konst.params.insert("value".into(), Value::from(0.0));
+        let fc = fb_tap_node(3, FB_DS, FB_VIRT, None, false);
+        let sink = sink_node(4, FB_VIRT, FB_DS, false);
+        let out = fb_tick(vec![fb_pad(1, FB_DS, FB_DS_PINS, Some(FB_VIRT)), konst, fc, sink], &game_rumble(0.5));
+        let taps = out.last_outputs.get(&3).expect("the node's live outputs");
+        let at = |pin: &str| {
+            automap::FEEDBACK_OUTLET_PINS.iter().position(|p| p.id == pin).unwrap() + 1
+        };
+        assert!((taps[at("rumble_strong")].unwrap().as_float() - 0.5).abs() < 1e-5);
+        assert!(taps[at("trigger_r_mode")].is_none(), "a game that never drives the triggers taps nothing");
+    }
+
+    // The whole reason the module exists: inside a sub-patch, where device pins
+    // aren't reachable, an inlet still reaches the physical pad behind the boundary
+    // and an outlet still taps the game's feedback through it — here a virtual
+    // DualSense's adaptive-trigger request, tapped out and re-injected.
+    #[test]
+    fn feedback_control_reaches_both_ways_from_inside_a_sub_patch() {
+        // Inner graph: the pad's bus in at inlet 0; the tapped trigger strength out
+        // at outlet 1; the bus handed on at outlet 0; a Constant at 0.3 into the
+        // matching inlet.
+        let mut inner = ProcessingGraph { nodes: Vec::new(), ..Default::default() };
+        let mut inlet = empty_node(51, "subpatch.inlet");
+        inlet.params.insert("pin_index".into(), Value::from(0u64));
+        inlet.n_outputs = 1;
+        let mut konst = empty_node(52, "module.constant");
+        konst.n_outputs = 1;
+        konst.params.insert("value".into(), Value::from(0.3));
+        let fc = fb_tap_node(53, FB_DS, FB_VIRT, Some("trigger_r_strength"), true);
+        let mut bus_out = empty_node(54, "subpatch.outlet");
+        bus_out.input_sources = vec![Some((2, 0))]; // the module's AutoMap pass-through
+        let mut tap_out = empty_node(55, "subpatch.outlet");
+        tap_out.params.insert("pin_index".into(), Value::from(1u64));
+        let strength = 1 + automap::FEEDBACK_OUTLET_PINS.iter().position(|p| p.id == "trigger_r_strength").unwrap();
+        tap_out.input_sources = vec![Some((2, strength))];
+        inner.nodes = vec![inlet, konst, fc, bus_out, tap_out];
+
+        let mut sp = empty_node(5, "subpatch");
+        sp.n_outputs = 2;
+        sp.input_sources = vec![Some((0, 0))];
+        sp.inline_subgraph = Some(Box::new(crate::graph::InlineSubgraph {
+            graph: inner,
+            outlet_locs: vec![Some((3, 0)), Some((4, 0))],
+        }));
+
+        let mut sigs = game_rumble(0.5);
+        sigs.insert((FB_VIRT.to_string(), "trigger_r_strength".to_string()), Signal::Float(0.8));
+        // A DualSense with its adaptive triggers among the pad's haptic inputs.
+        let mut pins: Vec<&str> = FB_DS_PINS.to_vec();
+        pins.extend(automap::FEEDBACK_OUTLET_PINS.iter().map(|p| p.id)
+            .filter(|p| p.starts_with("trigger_")));
+        let sink = sink_node(4, FB_VIRT, FB_DS, false);
+        let out = fb_tick(vec![fb_pad(1, FB_DS, &pins, Some(FB_VIRT)), sp, sink], &sigs);
+
+        // Inlet: the Constant, one sub-patch deep, overrides the game's effect on
+        // the pad behind the boundary.
+        assert!((pad_value(&out, FB_DS, "trigger_r_strength") - 0.3).abs() < 1e-5,
+            "{}", pad_value(&out, FB_DS, "trigger_r_strength"));
+        // Outlet: the game's own request comes back out through the boundary.
+        let taps = out.last_outputs.get(&5).expect("the sub-patch's outputs");
+        assert!((taps[1].unwrap().as_float() - 0.8).abs() < 1e-5, "{}", taps[1].unwrap().as_float());
+    }
+
+    // A pitch handed in on the wide scale (`PITCH_HZ_PINS`, what a game's haptics are
+    // measured on) plays at that pitch on each pad's OWN frequency pin scale — a
+    // Switch Pro's table, a Steam Controller's wide grips, a DualSense held to its
+    // top — rather than being read as that pad's raw 0..1.
+    #[test]
+    fn a_pitch_handed_in_lands_on_each_pads_own_scale() {
+        use flexinput_core::automap::PitchScale;
+        let wanted = 800.0f32;
+        // The Feedback Control's inlet takes 0..1 on the wide scale, as every other
+        // pitch pin does; the module turns it into hertz on the way out.
+        let dialed = PitchScale::Wide.value(wanted);
+        let at = |dev: &str, pins: &[&str], pin: &str, scale: PitchScale| {
+            let mut konst = empty_node(2, "module.constant");
+            konst.n_outputs = 1;
+            konst.params.insert("value".into(), Value::from(dialed as f64));
+            let fc = fb_tap_node(3, dev, FB_VIRT, Some("hd_l_hz"), true);
+            let sink = sink_node(4, FB_VIRT, dev, false);
+            let out = fb_tick(vec![fb_pad(1, dev, pins, None), konst, fc, sink], &BusMap::default());
+            scale.hz(pad_value(&out, dev, pin))
+        };
+        let on_switch = at(FB_PAD, FB_SWITCH_PINS, "hd_l_freq", PitchScale::Switch);
+        assert!((on_switch - wanted).abs() < 1.0, "a Switch Pro plays {on_switch}");
+        let on_steam = at(FB_STEAM, FB_STEAM_PINS, "grip_l_freq", PitchScale::Wide);
+        assert!((on_steam - wanted).abs() < 1.0, "a Steam Controller's grip plays {on_steam}");
+        // Its top is 500 Hz: the pitch is held there rather than wrapped or lost.
+        let on_ds = at(FB_DS, FB_DS_PINS, "hd_l_freq", PitchScale::DualSense);
+        assert!((on_ds - PitchScale::DualSense.hz(1.0)).abs() < 1.0, "a DualSense tops out at {on_ds}");
+        // Same pitch, same pad as the game measured it: the handover and a tap agree.
+        let tapped = PitchScale::Wide.hz(dialed);
+        assert!((tapped - wanted).abs() < 1.0, "the tapped pitch stays {tapped}");
+    }
+
     /// A DualSense with adaptive triggers whose RIGHT trigger defaults to
     /// `RESISTANCE 2 5` (Calibration window).
     fn ds_with_default_trigger() -> NodeSnap {

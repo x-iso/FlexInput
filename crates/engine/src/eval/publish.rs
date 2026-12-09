@@ -189,6 +189,11 @@ pub(crate) fn combine_signals(a: Signal, b: Signal) -> Signal {
 /// pad's haptic channel and read outlet taps from the virtual destination's
 /// feedback. Shared by the top-level loop and `eval_subgraph`.
 ///
+/// Every inlet takes its pin's own 0..1 except the pitch handover
+/// (`automap::PITCH_HZ_PINS` — `hd_l_hz` & co), which takes 0..1 on the WIDE scale
+/// and is written to the channel in hertz, as Audio Stream Haptics writes it; the
+/// pad's feedback pass puts that pitch on its frequency pin's own scale.
+///
 /// Injection key: `("feedback_inject:{_fb_source_dev}", inlet_pin_id)` — added
 /// on top of the game's feedback — or, with the header's Override toggle
 /// (`fb_override`), `("feedback_override:{_fb_source_dev}", …)`, where each wired
@@ -226,6 +231,18 @@ pub(crate) fn feedback_control_publish(
                 if pin_id.is_empty() { continue; }
                 // inputs[i + 1] — skip the AutoMap bus at input[0].
                 if let Some(sig) = inputs.get(i + 1).and_then(|s| *s) {
+                    // The pitch handover is the one inlet that isn't a pin's own
+                    // 0..1: it carries a pitch on the WIDE scale, which the pad's
+                    // feedback pass puts on its frequency pin's scale in HERTZ
+                    // (`automap::PITCH_HZ_PINS`) — the channel Audio Stream Haptics
+                    // uses, and why a pitch tapped off a virtual pad and reshaped
+                    // here plays that pitch on a Switch Pro, a Steam Controller or a
+                    // DualSense alike, instead of being read as the pad's raw 0..1.
+                    let sig = if flexinput_core::automap::PITCH_HZ_PINS.iter().any(|(hz, _)| *hz == pin_id) {
+                        Signal::Float(flexinput_core::automap::PitchScale::Wide.hz(sig.as_float().clamp(0.0, 1.0)))
+                    } else {
+                        sig
+                    };
                     // Additive combine when several injectors hit the same pin
                     // on the same device (last-writer-wins would silently drop).
                     collector_sigs.merge_pin(&key, pin_id, sig, |cur| *cur = combine_signals(*cur, sig));

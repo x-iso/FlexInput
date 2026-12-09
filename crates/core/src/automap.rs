@@ -588,7 +588,10 @@ impl PitchScale {
 /// Pitches in Hz that a module hands a pad, each with the frequency pin it
 /// lands on: the pad's feedback pass puts the pitch on that pin's own scale
 /// ([`PitchScale::of_pin`]). Audio Stream Haptics sends its pitches this way, so
-/// whichever pad it drives plays the pitch it heard.
+/// whichever pad it drives plays the pitch it heard, and the tail of
+/// [`FEEDBACK_INLET_PINS`] exposes the same channel to a patch — there the wired
+/// value is 0..1 on the WIDE scale, which Feedback Control turns into hertz on the
+/// way to this channel.
 pub const PITCH_HZ_PINS: [(&str, &str); 6] = [
     ("hd_l_hz", "hd_l_freq"),
     ("hd_r_hz", "hd_r_freq"),
@@ -865,7 +868,14 @@ pub fn capacitive_mask_of<S: std::hash::BuildHasher>(
 /// haptic-input list — see the engine feedback pass / `resolve_feedback_pin`).
 ///
 /// Keep this in sync with `layouts.rs`; `feedback_inlet_union_covers_all_families`
-/// in `crates/devices` (or the core test below) guards against drift.
+/// in `crates/devices` (or the core test below) guards against drift. The last six
+/// entries are the exception: not device pins, but the wide-scale pitch handover of
+/// [`PITCH_HZ_PINS`] — guarded by `pitch_handover_pins_are_inlets` below.
+///
+/// ⭐ **Append-only**, like [`ALL_PINS`]: the network's feedback direction lays its
+/// slots out by this list's positions (`net::feedback_layout`), so a peer on another
+/// build decodes the common prefix — and a mid-list insertion breaks that between
+/// builds, showing up only as a layout-hash warning.
 pub const FEEDBACK_INLET_PINS: &[AutoMapPin] = &[
     // ── Classic rumble (XInput-compatible; every pad) ─────────────────────────
     AutoMapPin { id: "rumble_strong", display_name: "Rumble (strong)",         signal_type: SignalType::Float },
@@ -944,19 +954,81 @@ pub const FEEDBACK_INLET_PINS: &[AutoMapPin] = &[
     AutoMapPin { id: "grip2_l_freq", display_name: "Grip L: Freq (carrier 2)", signal_type: SignalType::Float },
     AutoMapPin { id: "grip2_r_amp",  display_name: "Grip R: Amp (carrier 2)",  signal_type: SignalType::Float },
     AutoMapPin { id: "grip2_r_freq", display_name: "Grip R: Freq (carrier 2)", signal_type: SignalType::Float },
+    // ── Pitch handed over on the wide scale ───────────────────────────────────
+    // Not device pins: these are `automap::PITCH_HZ_PINS`, the same channel Audio
+    // Stream Haptics uses. Each carries a pitch as 0..1 on the WIDE scale
+    // (`WIDE_HZ`, 40-2000 Hz) - the scale a game's haptics are measured on - and the
+    // pad's feedback pass puts it on its OWN frequency pin's scale: a Switch Pro's
+    // table to 1253 Hz, a Steam Controller's grips to 2000, a DualSense's or a Joy-Con
+    // 2's 80-500. So a pitch tapped off a virtual pad, shaped, and handed in here
+    // plays the pitch it was measured at, held to whatever the destination can do,
+    // rather than being read as that pad's raw 0..1.
+    AutoMapPin { id: "hd_l_hz",  display_name: "HD Rumble L: Pitch (Hz)", signal_type: SignalType::Float },
+    AutoMapPin { id: "hd_r_hz",  display_name: "HD Rumble R: Pitch (Hz)", signal_type: SignalType::Float },
+    AutoMapPin { id: "hd2_l_hz", display_name: "HD Rumble L: Pitch (HF, Hz)", signal_type: SignalType::Float },
+    AutoMapPin { id: "hd2_r_hz", display_name: "HD Rumble R: Pitch (HF, Hz)", signal_type: SignalType::Float },
+    AutoMapPin { id: "tp_l_hz",  display_name: "Trackpad L: Pitch (Hz)", signal_type: SignalType::Float },
+    AutoMapPin { id: "tp_r_hz",  display_name: "Trackpad R: Pitch (Hz)", signal_type: SignalType::Float },
 ];
 
-/// Basic feedback OUTPUT taps the game is requesting on the virtual destination
-/// device — exposed as outlets by the Feedback Control module. This is the
-/// subset that virtual source-pins actually publish via `poll_outputs`
-/// (`*_SOURCE_PINS` in `crates/virtual/src/layouts.rs`): classic rumble plus
-/// the DS4/DualSense light bar.
+/// Every feedback OUTPUT a virtual pad can publish — what the game is asking of
+/// it — exposed as outlets by the Feedback Control module. This is the union of
+/// the `*_SOURCE_PINS` lists in `crates/virtual/src/layouts.rs`, the pins
+/// `poll_outputs` publishes: classic rumble, the DS4/DualSense light bar, the
+/// DualSense's player / mic LEDs and both adaptive triggers, and the HD haptics
+/// a DualSense with USB audio measures from the waveform a game streams to it.
+///
+/// Tapping the whole set is what makes "reshape the game's own haptics and hand
+/// them back" possible from inside a sub-patch, where device pins aren't
+/// reachable: an outlet feeds the module's matching inlet, with any processing
+/// between. A tap on a pin the connected virtual pad doesn't publish simply
+/// outputs nothing.
+///
+/// ⭐ **Append-only.** A Feedback Control node's wires sit on these pins BY
+/// POSITION (as its inlets' do), so a new tap goes at the end and a mid-list
+/// insertion renumbers every saved patch's wires. Keep the first five as they
+/// are — `feedback_outlet_pins_are_append_only` guards that.
+///
+/// Keep in sync with `layouts.rs`; `feedback_outlet_union_covers_every_source_pin`
+/// in `crates/virtual` guards against a virtual pad gaining a source pin that
+/// the module can't tap.
 pub const FEEDBACK_OUTLET_PINS: &[AutoMapPin] = &[
+    // ── Classic rumble (XInput-compatible; every virtual pad) ─────────────────
     AutoMapPin { id: "rumble_strong", display_name: "Rumble (strong)", signal_type: SignalType::Float },
     AutoMapPin { id: "rumble_weak",   display_name: "Rumble (weak)",   signal_type: SignalType::Float },
+    // ── Light bar (DS4 / DualSense) ───────────────────────────────────────────
     AutoMapPin { id: "lightbar_r",    display_name: "Light Bar R",     signal_type: SignalType::Float },
     AutoMapPin { id: "lightbar_g",    display_name: "Light Bar G",     signal_type: SignalType::Float },
     AutoMapPin { id: "lightbar_b",    display_name: "Light Bar B",     signal_type: SignalType::Float },
+    // ── DualSense LEDs ────────────────────────────────────────────────────────
+    AutoMapPin { id: "player_led",    display_name: "Player LED",      signal_type: SignalType::Float },
+    AutoMapPin { id: "mic_led",       display_name: "Mic LED",         signal_type: SignalType::Float },
+    // ── DualSense adaptive triggers (the effect a game asked for, as the
+    //    `trigger_*` inputs take it: modes in sixths, zones /9, forces /7,
+    //    rates /255) ───────────────────────────────────────────────────────────
+    AutoMapPin { id: "trigger_r_mode",     display_name: "R.Trigger Mode",     signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_r_start",    display_name: "R.Trigger Start",    signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_r_end",      display_name: "R.Trigger End",      signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_r_strength", display_name: "R.Trigger Strength", signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_r_freq",     display_name: "R.Trigger Freq",     signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_r_strength2", display_name: "R.Trigger Strength 2", signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_r_period",   display_name: "R.Trigger Period",   signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_l_mode",     display_name: "L.Trigger Mode",     signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_l_start",    display_name: "L.Trigger Start",    signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_l_end",      display_name: "L.Trigger End",      signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_l_strength", display_name: "L.Trigger Strength", signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_l_freq",     display_name: "L.Trigger Freq",     signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_l_strength2", display_name: "L.Trigger Strength 2", signal_type: SignalType::Float },
+    AutoMapPin { id: "trigger_l_period",   display_name: "L.Trigger Period",   signal_type: SignalType::Float },
+    // ── HD haptics a DualSense with USB audio measures off the game's haptic
+    //    waveform (carrier 1). A tapped pitch is the GAME's, on the wide scale
+    //    (`WIDE_HZ`) — what the pad plays it on is the destination's business
+    //    (`PitchScale`), exactly as a wire from the virtual pad's pin to a
+    //    physical pad's would be.
+    AutoMapPin { id: "hd_l_amp",      display_name: "HD Rumble L: Amplitude",  signal_type: SignalType::Float },
+    AutoMapPin { id: "hd_l_freq",     display_name: "HD Rumble L: Frequency",  signal_type: SignalType::Float },
+    AutoMapPin { id: "hd_r_amp",      display_name: "HD Rumble R: Amplitude",  signal_type: SignalType::Float },
+    AutoMapPin { id: "hd_r_freq",     display_name: "HD Rumble R: Frequency",  signal_type: SignalType::Float },
 ];
 
 /// Canonical list of all gamepad signals that AutoMap covers.
@@ -1555,6 +1627,26 @@ mod tests {
         assert_eq!(feedback_group("rumble_strong"), feedback_group("hd2_r_freq"));
         assert_ne!(feedback_group("trigger_l_mode"), feedback_group("trigger_r_mode"));
         assert_eq!(feedback_group("left_stick"), None);
+    }
+
+    // The wide-scale pitch handover is a Feedback Control inlet for each of its
+    // pins, so a patch can hand a pitch the same way Audio Stream Haptics does:
+    // 0..1 on the wide scale in, the destination pad's own scale out. The engine
+    // reads these straight off its feedback channel, so a pin missing from the
+    // inlet list would be one no module could reach.
+    #[test]
+    fn pitch_handover_pins_are_inlets() {
+        for (hz_pin, freq_pin) in PITCH_HZ_PINS {
+            assert!(
+                FEEDBACK_INLET_PINS.iter().any(|p| p.id == hz_pin),
+                "{hz_pin} has no Feedback Control inlet"
+            );
+            assert!(
+                FEEDBACK_INLET_PINS.iter().any(|p| p.id == freq_pin),
+                "{hz_pin} hands over to {freq_pin}, which is not a pin of the same list"
+            );
+            assert!(feedback_group(hz_pin).is_some(), "{hz_pin} has no feedback group");
+        }
     }
 
     /// The four effects the trigger mode pin carried before it had seven keep

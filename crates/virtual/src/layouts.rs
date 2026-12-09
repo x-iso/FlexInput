@@ -58,8 +58,12 @@ pub static DUALSENSE_SOURCE_PINS: &[SourcePin] = &[
 
 /// A DualSense with USB audio adds the HD-rumble carrier it measures from the
 /// haptic waveform a game streams to it: per side, the actuator signal's level
-/// and its frequency (0 = 80 Hz, 1 = 500 Hz, as the physical pads' `hd_*`
-/// inputs take it).
+/// and its frequency. The pitch is on the WIDE scale (`automap::WIDE_HZ`, 40–2000
+/// Hz) — the band `haptic_pcm` searches — NOT the pad's own 80–500, so a higher-
+/// pitched pad downstream (a Switch Pro's table, a Steam Controller's grips) can
+/// play what the game actually sent instead of having it re-read on this pad's
+/// scale. What a game streams to a DualSense still sits in that pad's band, so in
+/// practice these pins land near 80–500 Hz however they are scaled.
 pub static DUALSENSE_USB_SOURCE_PINS: &[SourcePin] = &[
     op!("rumble_strong",      "Rumble Strong",            SignalType::Float),
     op!("rumble_weak",        "Rumble Weak",              SignalType::Float),
@@ -272,3 +276,55 @@ pub static DS4_SINK_PINS: &[SinkPin] = &[
     // Auto-map bus port — always last to avoid shifting existing pin indices.
     sp!("automap_in",    "Auto-Map",             SignalType::AutoMap),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flexinput_core::automap::FEEDBACK_OUTLET_PINS;
+
+    /// Every virtual pad's feedback source pins, by name.
+    const ALL_SOURCE_PINS: &[(&str, &[SourcePin])] = &[
+        ("XINPUT", XINPUT_SOURCE_PINS),
+        ("DS4", DS4_SOURCE_PINS),
+        ("DUALSENSE", DUALSENSE_SOURCE_PINS),
+        ("DUALSENSE_USB", DUALSENSE_USB_SOURCE_PINS),
+    ];
+
+    /// The Feedback Control module taps its outlets out of `FEEDBACK_OUTLET_PINS`
+    /// (core), which must be the union of what every virtual pad publishes here.
+    /// A source pin missing there is a game signal no sub-patch can reach — device
+    /// pins aren't visible inside one, which is the whole reason the module exists.
+    #[test]
+    fn feedback_outlet_union_covers_every_source_pin() {
+        let taps: std::collections::HashSet<&str> = FEEDBACK_OUTLET_PINS.iter().map(|p| p.id).collect();
+        for (pad, pins) in ALL_SOURCE_PINS {
+            for pin in *pins {
+                assert!(
+                    taps.contains(pin.id),
+                    "{pad} source pin `{}` has no Feedback Control outlet — add it to \
+                     FEEDBACK_OUTLET_PINS in crates/core/src/automap.rs",
+                    pin.id,
+                );
+            }
+        }
+        // And the other way: an outlet no virtual pad publishes would be a tap that
+        // can only ever read nothing.
+        let published: std::collections::HashSet<&str> = ALL_SOURCE_PINS
+            .iter().flat_map(|(_, pins)| pins.iter().map(|p| p.id)).collect();
+        for pin in FEEDBACK_OUTLET_PINS {
+            assert!(published.contains(pin.id), "{}", pin.id);
+        }
+    }
+
+    /// A Feedback Control node's wires sit on its outlet pins BY POSITION, so the
+    /// list only ever grows at the end: the taps it has always had stay put.
+    #[test]
+    fn feedback_outlet_pins_are_append_only() {
+        const FIRST_TAPS: [&str; 5] = [
+            "rumble_strong", "rumble_weak", "lightbar_r", "lightbar_g", "lightbar_b",
+        ];
+        for (i, id) in FIRST_TAPS.iter().enumerate() {
+            assert_eq!(FEEDBACK_OUTLET_PINS.get(i).map(|p| p.id), Some(*id), "outlet {i} moved");
+        }
+    }
+}

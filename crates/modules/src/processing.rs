@@ -796,10 +796,18 @@ impl Module for RemapperModule {
 //              target) and the downstream virtual destination (tap source).
 //   • inputs 1..N  — universal haptic union (FEEDBACK_INLET_PINS). Wired effect
 //              signals here inject backward along the bus into the physical pad;
-//              ports the connected pad lacks are silently dropped.
+//              ports the connected pad lacks are silently dropped. The six at the
+//              end are the pitch handover (PITCH_HZ_PINS): 0..1 on the wide scale,
+//              which the pad plays on its own frequency pin's scale.
 //   • output 0  "AutoMap" — bus pass-through.
-//   • outputs 1..M  — basic rumble/light taps (FEEDBACK_OUTLET_PINS) read from
-//              the downstream virtual destination's feedback source-pins.
+//   • outputs 1..M  — taps of what the game asks of the downstream virtual
+//              destination, one per FEEDBACK_OUTLET_PINS: rumble, light bar, the
+//              DualSense's LEDs, both adaptive triggers and the HD haptics a DualSense
+//              with USB audio measures off the game's haptic waveform. Read from that
+//              device's feedback source-pins; a pin it doesn't publish taps nothing.
+//              Tap one into the matching inlet (with any processing between) to
+//              reshape the game's own haptics — the only way to reach them from
+//              inside a sub-patch, where device pins aren't.
 //
 // process() returns empty — eval.rs injects inlets into collector_sigs and reads
 // outlet taps from dev_sigs, matching the AutoMap Splitter/Collector pattern.

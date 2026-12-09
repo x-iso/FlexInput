@@ -39,17 +39,32 @@ pub(crate) struct PinTarget {
     pub name: String,
 }
 
+/// Whose convention a feedback pin's 0-1 sits on.
+#[derive(Clone, Copy)]
+pub(crate) enum FeedbackSide<'a> {
+    /// A physical pad's own input. `hint` is the pad's name for the pin, which says
+    /// how it maps a frequency ("0=82Hz … 1=1253Hz" is the Switch table); `switch`
+    /// says the pad behind a Feedback Control is a Switch pad, for when there is no
+    /// hint.
+    Pad { hint: Option<&'a str>, switch: bool },
+    /// A Feedback Control's OUTLET tap: what a game asks of a virtual pad. A virtual
+    /// pad measures a game's pitch on the wide scale ([`flexinput_core::automap::
+    /// WIDE_HZ`]) whichever pad ends up playing it, so a tap's Hz reads there.
+    GameTap,
+}
+
 impl PinUnit {
-    /// The unit of feedback pin `pin`. `hint` is the pad's own name for the pin, which says
-    /// how it maps a frequency ("0=82Hz … 1=1253Hz" is the Switch table); `switch` says the
-    /// pad behind a Feedback Control is a Switch pad, for when there is no hint.
-    pub(crate) fn of_feedback_pin(pin: &str, hint: Option<&str>, switch: bool) -> Option<Self> {
-        let hd_scale = || match hint {
-            Some(h) if h.contains("1253") => PitchScale::Switch,
-            Some(h) if h.contains("2000Hz") => PitchScale::Wide,
-            Some(h) if h.contains("500Hz") => PitchScale::DualSense,
-            _ if switch => PitchScale::Switch,
-            _ => PitchScale::DualSense,
+    /// The unit of feedback pin `pin`, on `side` (see [`FeedbackSide`]).
+    pub(crate) fn of_feedback_pin(pin: &str, side: FeedbackSide<'_>) -> Option<Self> {
+        let hd_scale = || match side {
+            FeedbackSide::GameTap => PitchScale::Wide,
+            FeedbackSide::Pad { hint, switch } => match hint {
+                Some(h) if h.contains("1253") => PitchScale::Switch,
+                Some(h) if h.contains("2000Hz") => PitchScale::Wide,
+                Some(h) if h.contains("500Hz") => PitchScale::DualSense,
+                _ if switch => PitchScale::Switch,
+                _ => PitchScale::DualSense,
+            },
         };
         Some(match pin {
             "rumble_strong" | "rumble_weak" | "hd_rumble_l" | "hd_rumble_r" => PinUnit::Percent,
@@ -58,6 +73,9 @@ impl PinUnit {
             "mic_led" => PinUnit::MicLed,
             p if p.ends_with("_amp") => PinUnit::Decibels,
             p if p.starts_with("hd") && p.ends_with("_freq") => PinUnit::Hz(hd_scale()),
+            // The pitch handover (`automap::PITCH_HZ_PINS`): always the wide scale,
+            // since it is what the pad plays it on that varies.
+            p if p.ends_with("_hz") => PinUnit::Hz(PitchScale::Wide),
             p if p.starts_with("ds_") || p.starts_with("tp_") || p.starts_with("grip") => {
                 // Each its own pad's, whatever pad is behind.
                 PinUnit::Hz(PitchScale::of_pin(p, [])?)
@@ -161,28 +179,69 @@ mod tests {
     // The pins read in the units their pads' own names give them.
     #[test]
     fn feedback_pins_read_in_their_pads_units() {
-        let ds = PinUnit::of_feedback_pin("ds_l_freq", None, false).unwrap();
+        let pad = |hint, switch| FeedbackSide::Pad { hint, switch };
+        let ds = PinUnit::of_feedback_pin("ds_l_freq", pad(None, false)).unwrap();
         assert_eq!(ds.text(0.0), "80 Hz");
         assert_eq!(ds.text(1.0), "500 Hz");
-        let sw = PinUnit::of_feedback_pin("hd_l_freq", Some("HD Rumble: Frequency (0=82Hz 0.5=320Hz 1=1253Hz)"), false).unwrap();
+        let sw = PinUnit::of_feedback_pin("hd_l_freq", pad(Some("HD Rumble: Frequency (0=82Hz 0.5=320Hz 1=1253Hz)"), false)).unwrap();
         assert_eq!(sw.text(0.0), "82 Hz");
         assert_eq!(sw.text(0.5), "320 Hz");
         assert_eq!(sw.text(1.0), "1253 Hz");
-        let named = PinUnit::of_feedback_pin("hd_l_freq", Some("HD Haptic L: Frequency (0=80Hz 1=500Hz)"), true).unwrap();
+        let named = PinUnit::of_feedback_pin("hd_l_freq", pad(Some("HD Haptic L: Frequency (0=80Hz 1=500Hz)"), true)).unwrap();
         assert_eq!(named.text(1.0), "500 Hz", "the pad's own name wins over the guess");
         for pin in ["grip_l_freq", "grip2_r_freq", "tp_l_freq"] {
-            let steam = PinUnit::of_feedback_pin(pin, None, true).unwrap();
+            let steam = PinUnit::of_feedback_pin(pin, pad(None, true)).unwrap();
             assert_eq!((steam.text(0.0), steam.text(0.5), steam.text(1.0)),
                 ("40 Hz".into(), "283 Hz".into(), "2000 Hz".into()), "{pin}");
         }
-        let amp = PinUnit::of_feedback_pin("hd2_r_amp", None, false).unwrap();
+        let amp = PinUnit::of_feedback_pin("hd2_r_amp", pad(None, false)).unwrap();
         assert_eq!(amp.text(1.0), "0.0 dB");
         assert_eq!(amp.text(0.5), "-6.0 dB");
         assert_eq!(amp.text(0.0), "-∞ dB");
-        assert_eq!(PinUnit::of_feedback_pin("trigger_r_mode", None, false).unwrap().text(4.0 / 6.0), "click");
-        assert_eq!(PinUnit::of_feedback_pin("trigger_l_start", None, false).unwrap().text(1.0), "9");
-        assert_eq!(PinUnit::of_feedback_pin("lightbar_g", None, false).unwrap().text(1.0), "255");
-        assert!(PinUnit::of_feedback_pin("left_stick_x", None, false).is_none());
+        assert_eq!(PinUnit::of_feedback_pin("trigger_r_mode", pad(None, false)).unwrap().text(4.0 / 6.0), "click");
+        assert_eq!(PinUnit::of_feedback_pin("trigger_l_start", pad(None, false)).unwrap().text(1.0), "9");
+        assert_eq!(PinUnit::of_feedback_pin("lightbar_g", pad(None, false)).unwrap().text(1.0), "255");
+        assert!(PinUnit::of_feedback_pin("left_stick_x", pad(None, false)).is_none());
+    }
+
+    // The pitch handover pins read in hertz on the wide scale, whichever pad the
+    // pitch is meant for — a Knob on one shows the Hz the pad will try to play.
+    #[test]
+    fn a_pitch_handover_pin_reads_in_hertz() {
+        let pad = |hint, switch| FeedbackSide::Pad { hint, switch };
+        for pin in ["hd_l_hz", "hd_r_hz", "hd2_l_hz", "tp_r_hz"] {
+            let hz = PinUnit::of_feedback_pin(pin, pad(None, true)).unwrap();
+            assert_eq!(hz, PinUnit::Hz(PitchScale::Wide), "{pin}");
+            assert_eq!((hz.text(0.0), hz.text(1.0)), ("40 Hz".into(), "2000 Hz".into()), "{pin}");
+        }
+        // The same pitch, dialed on the handover and played by a Switch Pro on its
+        // own table: 800 Hz in, 800 Hz out.
+        let handover = PinUnit::of_feedback_pin("hd_l_hz", pad(None, false)).unwrap();
+        let on_a_switch = PinUnit::of_feedback_pin("hd_l_freq", pad(None, true)).unwrap();
+        let hz = handover.reading(0.766);
+        assert!((hz - 800.0).abs() < 1.0, "{hz}");
+        assert!((on_a_switch.reading(on_a_switch.from_reading(hz)) - 800.0).abs() < 1.0);
+    }
+
+    // A Feedback Control's OUTLET tap is what a game asks of a virtual pad, and a
+    // virtual pad measures a game's pitch on the wide scale, whichever pad the
+    // value is re-injected into — so a tapped pitch reads there, not on the
+    // destination pad's table.
+    #[test]
+    fn a_tapped_game_pitch_reads_on_the_wide_scale() {
+        let tap = PinUnit::of_feedback_pin("hd_l_freq", FeedbackSide::GameTap).unwrap();
+        assert_eq!((tap.text(0.0), tap.text(1.0)), ("40 Hz".into(), "2000 Hz".into()));
+        let pad = PinUnit::of_feedback_pin("hd_l_freq", FeedbackSide::Pad { hint: None, switch: true }).unwrap();
+        assert_eq!(pad.text(1.0), "1253 Hz", "the same pin on a Switch Pro's own table");
+        // Its strength and the DualSense's LEDs and triggers are the pad's own
+        // convention either way.
+        for pin in ["hd_l_amp", "player_led", "mic_led", "trigger_r_strength", "rumble_strong"] {
+            assert_eq!(
+                PinUnit::of_feedback_pin(pin, FeedbackSide::GameTap).map(|u| u.text(0.5)),
+                PinUnit::of_feedback_pin(pin, FeedbackSide::Pad { hint: None, switch: false }).map(|u| u.text(0.5)),
+                "{pin}"
+            );
+        }
     }
 
     // A reading goes back to the pin's value it came from, so a range written in Hz or dB

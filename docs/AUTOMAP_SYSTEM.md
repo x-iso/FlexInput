@@ -298,22 +298,69 @@ pub const FEEDBACK_INLET_PINS: &[AutoMapPin] = &[
 ```
 
 **Keep in sync with `layouts.rs`** - guarded by test `feedback_inlet_union_covers_all_families`.
+The last six entries are the exception to "every device pin": they are the pitch handover of
+`PITCH_HZ_PINS` (see below), guarded by `pitch_handover_pins_are_inlets` in core.
 
 ### Feedback Outlet Pins (`FEEDBACK_OUTLET_PINS`)
 
-The subset of feedback signals that virtual source-pins actually publish via `poll_outputs`:
+Every feedback OUTPUT a virtual pad publishes — the union of the `*_SOURCE_PINS` lists
+in `crates/virtual/src/layouts.rs`, which is what `poll_outputs` gives back — exposed as
+outlets by the Feedback Control module:
 
 ```rust
 pub const FEEDBACK_OUTLET_PINS: &[AutoMapPin] = &[
-    AutoMapPin { id: "rumble_strong", display_name: "Rumble (strong)", signal_type: SignalType::Float },
-    AutoMapPin { id: "rumble_weak",   display_name: "Rumble (weak)",   signal_type: SignalType::Float },
-    AutoMapPin { id: "lightbar_r",    display_name: "Light Bar R",     signal_type: SignalType::Float },
-    AutoMapPin { id: "lightbar_g",    display_name: "Light Bar G",     signal_type: SignalType::Float },
-    AutoMapPin { id: "lightbar_b",    display_name: "Light Bar B",     signal_type: SignalType::Float },
+    // Classic rumble (every virtual pad)
+    AutoMapPin { id: "rumble_strong", .. }, AutoMapPin { id: "rumble_weak", .. },
+    // Light bar (DS4 / DualSense)
+    AutoMapPin { id: "lightbar_r", .. }, AutoMapPin { id: "lightbar_g", .. }, AutoMapPin { id: "lightbar_b", .. },
+    // DualSense player / mic LEDs
+    AutoMapPin { id: "player_led", .. }, AutoMapPin { id: "mic_led", .. },
+    // Both adaptive triggers: effect, zones, forces, rate, period (7 pins each side)
+    AutoMapPin { id: "trigger_r_mode", .. }, // .. trigger_r_* , then the L side's
+    // HD haptics a DualSense with USB audio measures off the game's waveform
+    AutoMapPin { id: "hd_l_amp", .. }, AutoMapPin { id: "hd_l_freq", .. }, // .. and the R pair
 ];
 ```
 
-These are exposed as outlets by the Feedback Control module for user wiring.
+⭐ **Append-only**: a Feedback Control node's wires sit on these pins BY POSITION, so a new
+tap goes at the end and reordering one silently rewires every saved patch. A pin the
+connected virtual pad doesn't publish simply taps nothing (absent, not `0`).
+
+**Keep in sync with `layouts.rs`** — guarded by
+`feedback_outlet_union_covers_every_source_pin` in `crates/virtual`, which checks both that
+every published source pin is tapped and that no tap publishes nothing.
+
+#### Reshaping the game's own haptics
+
+An outlet tap feeds the module's matching inlet, with any processing between, which is how
+a patch changes a game's haptics before they reach the pad — and, inside a sub-patch, the
+ONLY way: device pins aren't reachable there. The stamps the engine reads
+(`_fb_source_dev`, `_fb_dest_dev`) are device ids rather than node uids, so the module
+reaches both pads identically at the top level and at any sub-patch depth.
+
+A tapped pitch (`hd_*_freq`) is the GAME's, on the wide scale (`WIDE_HZ`, 40–2000 Hz) —
+that is the band `haptic_pcm` searches and the scale a virtual pad reports a measured pitch
+on — and a Readout on the tap reads it there. A destination pad plays a pitch on its own
+scale (`PitchScale`): a DualSense's and a Joy-Con 2's 80–500 Hz, a Switch Pro's table to
+1253 Hz, a Steam Controller's grips and trackpads the wide 40–2000. Injecting onto a
+`*_freq` inlet writes that pin's **pad-native** value, exactly as a direct wire from the
+virtual pad's pin to the physical pad's input does, so a wide-scale tap re-injected there
+would be read on the wrong scale.
+
+#### The pitch handover (`PITCH_HZ_PINS`)
+
+To hand a pitch over so it plays at the pitch it was measured at, whichever pad receives it,
+use the handover inlets: `hd_l_hz`, `hd_r_hz`, `hd2_l_hz`, `hd2_r_hz`, `tp_l_hz`, `tp_r_hz`
+(`automap::PITCH_HZ_PINS`, the tail of `FEEDBACK_INLET_PINS`). Each takes 0..1 on the wide
+scale — the same number the tap carries, so a Knob or Response Curve between two of them
+stays in one scale — and lands on the matching `*_freq` pin at that pad's own scale, held to
+its ends. The engine writes the channel in hertz, which is how Audio Stream Haptics already
+sends its pitch; a Feedback Control converts its 0..1 inlet value wide→Hz on the way out
+(`feedback_control_publish`), and a networked pad gets the same treatment through
+`publish_recv_feedback_frames`. A pitch above the destination's top clamps to its top rather
+than wrapping: a game's waveform measured off a virtual DualSense sits in that pad's own
+80–500 Hz band, so a Switch Pro receiving it plays it true, but gains no octave the game
+never sent.
 
 ### Feedback Layers (`crates/engine/src/eval/feedback.rs`)
 

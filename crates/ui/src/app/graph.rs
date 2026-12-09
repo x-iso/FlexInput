@@ -1385,7 +1385,7 @@ fn feedback_upstreams(
 /// FORWARD from an output pin to the destination `device.sink`'s device_id,
 /// crossing sub-patch boundaries (out through outlets, in through inlets).
 /// Returns the first `device.sink` reached. Used by the Feedback Control node to
-/// locate the virtual destination whose rumble/light request its outlets tap.
+/// locate the virtual destination whose feedback request its outlets tap.
 pub(crate) fn find_automap_dest_sink_rec(
     snarl: &Snarl<NodeData>,
     dst: InPinId,
@@ -3836,5 +3836,74 @@ mod subpatch_bus_tests {
         let inner = &s.get_node(sp).unwrap().subpatch.as_ref().unwrap().snarl;
         let (key, _, _) = find_automap_device_rec(inner, OutPinId { node: sel, output: 0 }, Some(&frame)).unwrap();
         assert_eq!(key, format!("forksel:{ns}:0"));
+    }
+
+    /// A Feedback Control's stamps - the pad its inlets drive, the virtual pad its
+    /// outlets tap, and the pin lists they're wired against - are the same one
+    /// sub-patch deep as at the top level. The engine reads the device ids directly
+    /// (not a namespaced uid), so a module inside a sub-patch reaches both pads
+    /// through the boundary; that's what lets a patch tap a game's haptics, reshape
+    /// them and hand them back from inside a sub-patch, where device pins aren't
+    /// reachable at all.
+    #[test]
+    fn a_feedback_control_knows_both_pads_at_either_depth() {
+        use flexinput_core::automap::{FEEDBACK_INLET_PINS, FEEDBACK_OUTLET_PINS};
+        let fb_ins: Vec<SignalType> = std::iter::once(SignalType::AutoMap)
+            .chain(std::iter::repeat(SignalType::Float).take(FEEDBACK_INLET_PINS.len()))
+            .collect();
+        let fb_outs: Vec<SignalType> = std::iter::once(SignalType::AutoMap)
+            .chain(std::iter::repeat(SignalType::Float).take(FEEDBACK_OUTLET_PINS.len()))
+            .collect();
+        let fb = || node("module.feedback_control", &fb_ins, &fb_outs);
+        let outlet_ids: Vec<serde_json::Value> = FEEDBACK_OUTLET_PINS.iter()
+            .map(|p| serde_json::Value::String(p.id.to_string())).collect();
+        let inlet_ids: Vec<serde_json::Value> = FEEDBACK_INLET_PINS.iter()
+            .map(|p| serde_json::Value::String(p.id.to_string())).collect();
+
+        let check = |snap: &flexinput_engine::NodeSnap, at: &str| {
+            assert_eq!(snap.params.get("_fb_source_dev").and_then(|v| v.as_str()),
+                Some("gilrs:a:0"), "{at}: the pad its inlets drive");
+            assert_eq!(snap.params.get("_fb_dest_dev").and_then(|v| v.as_str()),
+                Some(VIRT), "{at}: the virtual pad its outlets tap");
+            assert_eq!(snap.params.get("_fb_outlet_ids").and_then(|v| v.as_array()),
+                Some(&outlet_ids), "{at}: every feedback pin a virtual pad publishes");
+            assert_eq!(snap.params.get("_fb_inlet_ids").and_then(|v| v.as_array()),
+                Some(&inlet_ids), "{at}: every pin it can drive, the wide-scale pitch handover included");
+        };
+        fn find_fb(nodes: &[flexinput_engine::NodeSnap]) -> Option<&flexinput_engine::NodeSnap> {
+            nodes.iter().find(|n| n.module_id == "module.feedback_control")
+        }
+
+        let p = egui::Pos2::ZERO;
+
+        // Top level: pad -> Feedback Control -> virtual pad.
+        let mut s: Snarl<NodeData> = Snarl::new();
+        let pad = s.insert_node(p, rumble_pad("gilrs:a:0"));
+        let control = s.insert_node(p, fb());
+        let virt = s.insert_node(p, virtual_pad(VIRT));
+        wire(&mut s, pad, 0, control, 0);
+        wire(&mut s, control, 0, virt, 0);
+        let (graph, _) = build_processing_graph(&s, Default::default());
+        check(find_fb(&graph.nodes).expect("the Feedback Control node"), "top level");
+
+        // The same three hops, the module one sub-patch deep.
+        let mut inner: Snarl<NodeData> = Snarl::new();
+        let i = inner.insert_node(p, inlet(0));
+        let c = inner.insert_node(p, fb());
+        let o = inner.insert_node(p, outlet());
+        wire(&mut inner, i, 0, c, 0);
+        wire(&mut inner, c, 0, o, 0);
+
+        let mut s: Snarl<NodeData> = Snarl::new();
+        let pad = s.insert_node(p, rumble_pad("gilrs:a:0"));
+        let sp = s.insert_node(p, sub_patch(inner, &[SignalType::AutoMap]));
+        let virt = s.insert_node(p, virtual_pad(VIRT));
+        wire(&mut s, pad, 0, sp, 0);
+        wire(&mut s, sp, 0, virt, 0);
+        let (graph, _) = build_processing_graph(&s, Default::default());
+        let nested = graph.nodes.iter().find(|n| n.module_id == "subpatch")
+            .and_then(|n| n.inline_subgraph.as_ref())
+            .expect("the inline sub-patch");
+        check(find_fb(&nested.graph.nodes).expect("the same node, nested"), "sub-patch");
     }
 }

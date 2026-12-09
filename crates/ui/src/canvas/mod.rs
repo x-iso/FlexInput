@@ -504,6 +504,7 @@ pub fn migrate_loaded_snarl(snarl: &mut Snarl<NodeData>) {
         clear_stuck_nav_arms(&mut node.value);
         migrate_mapping_cards(&mut node.value);
         extend_feedback_control_inlets(&mut node.value);
+        extend_feedback_control_outlets(&mut node.value);
         if let Some(sp) = node.value.subpatch.as_mut() {
             crate::canvas::node::repair_runaway_items(&mut sp.items);
             crate::canvas::node::repair_runaway_items(&mut sp.overlay_items);
@@ -1035,7 +1036,41 @@ mod migration_tests {
         for (pin, want) in node.inputs[1..].iter().zip(FEEDBACK_INLET_PINS) {
             assert_eq!(pin.name, want.display_name);
         }
-        assert_eq!(node.inputs.last().unwrap().name, "Grip R: Freq (carrier 2)");
+        assert_eq!(node.inputs.last().unwrap().name, "Trackpad R: Pitch (Hz)");
+    }
+
+    /// And the same for its outlets: a node saved when the only taps were rumble
+    /// and the light bar gains every feedback pin a virtual pad publishes.
+    #[test]
+    fn a_saved_feedback_control_gains_the_new_outlets() {
+        use flexinput_core::automap::FEEDBACK_OUTLET_PINS;
+        let mut node = NodeData {
+            module_id: "module.feedback_control".to_string(),
+            display_name: "Feedback Control".to_string(),
+            category: "AutoMap".to_string(),
+            inputs: vec![PinDescriptor::new("Device", SignalType::AutoMap)],
+            outputs: vec![
+                PinDescriptor::new("AutoMap", SignalType::AutoMap),
+                PinDescriptor::new("Rumble (strong)", SignalType::Float),
+                PinDescriptor::new("Rumble (weak)", SignalType::Float),
+                PinDescriptor::new("Light Bar R", SignalType::Float),
+                PinDescriptor::new("Light Bar G", SignalType::Float),
+                PinDescriptor::new("Light Bar B", SignalType::Float),
+            ],
+            params: HashMap::new(),
+            subpatch: None,
+            extra: Default::default(),
+        };
+        for _ in 0..2 {
+            extend_feedback_control_outlets(&mut node);
+            assert_eq!(node.outputs.len(), FEEDBACK_OUTLET_PINS.len() + 1);
+        }
+        // The five taps it had are untouched, in their original slots, wire and all.
+        for (pin, want) in node.outputs[1..].iter().zip(FEEDBACK_OUTLET_PINS) {
+            assert_eq!(pin.name, want.display_name);
+        }
+        assert_eq!(node.outputs[1].name, "Rumble (strong)");
+        assert_eq!(node.outputs.last().unwrap().name, "HD Rumble R: Frequency");
     }
 
     /// A Steam Controller node saved when its grips took a DualSense's `hd*` pins:
@@ -3652,6 +3687,19 @@ fn extend_feedback_control_inlets(node: &mut NodeData) {
     }
     for pin in FEEDBACK_INLET_PINS.iter().skip(node.inputs.len() - 1) {
         node.inputs.push(PinDescriptor::new(pin.display_name, pin.signal_type).optional());
+    }
+}
+
+/// The same for its outlets: output `i + 1` is `FEEDBACK_OUTLET_PINS[i]`, so the
+/// taps a virtual pad gained (a DualSense's LEDs, adaptive triggers and measured
+/// HD haptics) go on the end and the saved patch's wires stay where they were.
+fn extend_feedback_control_outlets(node: &mut NodeData) {
+    use flexinput_core::automap::FEEDBACK_OUTLET_PINS;
+    if node.module_id != "module.feedback_control" || node.outputs.is_empty() {
+        return;
+    }
+    for pin in FEEDBACK_OUTLET_PINS.iter().skip(node.outputs.len() - 1) {
+        node.outputs.push(PinDescriptor::new(pin.display_name, pin.signal_type));
     }
 }
 

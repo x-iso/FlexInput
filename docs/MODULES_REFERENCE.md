@@ -1286,7 +1286,21 @@ pub struct ModuleDescriptor {
 - **Inputs:** 
   - Input 0: Source AutoMap bus (AutoMap type)
   - Inputs 1..N: one per feedback pin (`FEEDBACK_INLET_PINS`), optional
-- **Outputs:** AutoMap pass-through + the game's basic feedback taps (`FEEDBACK_OUTLET_PINS`)
+- **Pitch scales:** a `*_freq` inlet takes that pad's own 0..1 (a DualSense's or a Joy-Con
+  2's 80–500 Hz, a Switch Pro's table to 1253 Hz, a Steam Controller's 40–2000). The
+  handover inlets `hd_l_hz`, `hd_r_hz`, `hd2_l_hz`, `hd2_r_hz`, `tp_l_hz`, `tp_r_hz` take
+  the pitch as 0..1 on the wide scale — what a virtual pad measures a game on — and the pad
+  plays it on its own scale, held to its ends. Use those for tap → shape → re-inject.
+- **Outputs:** AutoMap pass-through + one tap per feedback pin a virtual pad
+  publishes (`FEEDBACK_OUTLET_PINS`): rumble, light bar, the DualSense's player
+  and mic LEDs, both adaptive triggers and the HD haptics a DualSense with USB
+  audio measures off the game's waveform. A pin that pad doesn't publish taps
+  nothing.
+- **Reshaping the game's haptics:** a tap feeds the module's matching inlet with
+  anything between — a Response Curve for a different amplitude or frequency
+  response, a Knob, math. With **override** on, that kind of feedback is the
+  patch's alone; off, it adds to the game's. Works the same at the top level and
+  inside a sub-patch, where this is the only route to a game's feedback at all.
 - **Parameters:**
   - `fb_override: bool` (header toggle "Override game feedback", default off) —
     off: wired values ADD to the game's feedback; on: each wired kind of

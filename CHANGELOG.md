@@ -17,6 +17,32 @@ All notable changes to FlexInput are documented here. This project adheres to
   the module, so it shows on the bus past a 3DOF; RWS Aim's Rotation default is
   unchanged.
 
+- **Feedback Control taps every feedback pin a virtual pad publishes.** Its outlets
+  were rumble and the light bar alone, so a DualSense's player and mic LEDs, both
+  adaptive triggers, and the HD haptics it measures off the haptic waveform a game
+  streams to it, could only be reached by wiring the virtual pad's own pins - which
+  is nowhere inside a sub-patch, where there are no device pins. Every pin a virtual
+  pad publishes is now a tap, so a game's haptics can be tapped, reshaped (a
+  Response Curve for a different amplitude or frequency response, a Knob, math) and
+  handed back through the matching inlet, at the top level or at any sub-patch
+  depth. A tap on a pin the connected pad never publishes stays absent rather than
+  a `0` that would hold an actuator quiet, and a Readout on a tapped pitch reads it
+  on the wide scale the virtual pad measured it on, not on the destination pad's
+  table. A saved node gains the new outlets after its own, so its wires stay put.
+
+- **Feedback Control: pitch inlets that land on the pad's own scale.** Injecting a
+  pitch on a `*_freq` inlet writes that pad's raw 0..1 - 80-500 Hz on a DualSense or a
+  Joy-Con 2, its frequency table to 1253 Hz on a Switch Pro, 40-2000 Hz on a Steam
+  Controller - so a pitch tapped off a virtual pad and fed straight back would be read
+  on the wrong scale. The module now carries the channel Audio Stream Haptics already
+  uses: **HD Rumble L/R: Pitch (Hz)**, its HF carrier's and the trackpads'. Each takes
+  the pitch on the wide scale, the number the tap carries and what a Knob or Curve
+  between them reads, and the pad plays it on its own scale, held to its ends. So a
+  game's haptic tapped at 800 Hz, shaped, and handed in there plays 800 Hz on a Switch
+  Pro or a Steam Controller's grips, and tops out at 500 on a DualSense, whose
+  actuator cannot go higher - what a Switch Pro gains is the pitch as measured, not an
+  octave the game never streamed.
+
 ## [0.18.6] - 2026-12-07
 
 ### Added
