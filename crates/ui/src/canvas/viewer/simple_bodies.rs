@@ -1226,6 +1226,21 @@ pub(crate) fn show_dropdown_body(
         if row_move != 0 { to_move = Some((row_from, row_move)); }
     }
 
+    // A modulation layer over the list: the option the module was set to stays the
+    // one drawn, and the shift runs as a line from that row to the row it lands on,
+    // the landed option outlined in the layer's colour - the change drawn from the
+    // value it starts at, the same idiom a dial uses.
+    if let Some(h) = crate::layers::mod_hints(ui.ctx(), node_id.0).into_iter().find(|(k, _)| k == "selected_index").map(|(_, h)| h) {
+        if !options.is_empty() {
+            let row_of = |i: f64| row_rect(i.round().max(0.0).min(options.len() as f64 - 1.0) as usize + 1);
+            let (rb, re) = (row_of(h.base), row_of(h.landed));
+            let painter = ui.painter();
+            let x = rb.left() + 8.0;
+            painter.line_segment([egui::pos2(x, rb.center().y), egui::pos2(x, re.center().y)], egui::Stroke::new(2.0_f32, h.color));
+            painter.circle_filled(egui::pos2(x, re.center().y), 3.0, h.color);
+            crate::layers::dash_round_rect(painter, re.expand(1.0), 4.0, egui::Stroke::new(1.5_f32, h.color), 5.0, 3.5, crate::layers::dash_phase(ui.ctx()));
+        }
+    }
 
     // The move lands when the finger leaves, at wherever the held row was being held.
     if drag.active && !ui.input(|i| i.pointer.any_down()) && drag.held != drag.current {
@@ -4062,7 +4077,7 @@ pub(crate) fn show_sample_hold_body(
 
 /// What shape the knob's face takes at the size it's been given.
 #[derive(Clone, Copy, PartialEq)]
-enum Shape {
+pub(crate) enum Shape {
     HFader,
     VFader,
     Dial,
@@ -4278,6 +4293,14 @@ pub(crate) fn show_knob_body(node_id: NodeId, ui: &mut egui::Ui, snarl: &mut Sna
     // for both it and the Uni/Bi switch.
     resp.on_hover_text(format!("{name}\u{a0}\u{a0}{:.3}", v));
 
+    // A modulation layer over this dial: the dot stays where the patch sets it, and
+    // the shift is drawn as a line from that dot to where it lands.
+    if let Some(h) = crate::layers::mod_hints(ui.ctx(), node_id.0).into_iter().find(|(k, _)| k == "value").map(|(_, h)| h) {
+        let tb = ((h.base - lo as f64) / (hi as f64 - lo as f64)).clamp(0.0, 1.0) as f32;
+        let te = ((h.landed - lo as f64) / (hi as f64 - lo as f64)).clamp(0.0, 1.0) as f32;
+        draw_knob_mod_band(&painter, rect, tb, te, shape, h.color);
+    }
+
     register_exposable_element(ui, node_id, "value", rect);
     if value_changed {
         if let Some(node) = snarl.get_node_mut(node_id) {
@@ -4472,6 +4495,48 @@ pub(crate) fn draw_knob_v_fader_styled(
 
     let r = if active { 7.0 } else { 5.0 };
     painter.circle_filled(egui::pos2(rect.center().x, handle_y), r, paint.handle(active));
+}
+
+/// A modulation shift over a knob: the line the shift draws, from the value the
+/// patch owns (`tb`) to where the shift lands (`te`), in the layer's colour -
+/// drawn on the same geometry the control itself uses: the value arc's radius on
+/// a dial, the track on a fader. The control's own dot stays at the patch's
+/// value, so the change reads as a shift from it, not as the dial being turned.
+pub(crate) fn draw_knob_mod_band(painter: &egui::Painter, rect: egui::Rect, tb: f32, te: f32, shape: Shape, color: Color32) {
+    if (te - tb).abs() < 0.004 {
+        return;
+    }
+    let stroke = egui::Stroke::new(4.0_f32, color);
+    match shape {
+        Shape::Dial => {
+            let center = rect.center();
+            let radius = (rect.width().min(rect.height()) * 0.5 - 4.0).max(10.0);
+            let track_r = radius * 0.72;
+            let n = 32usize;
+            let pts: Vec<egui::Pos2> = (0..=n).map(|i| {
+                let a = knob_angle_rad(tb + (i as f32 / n as f32) * (te - tb));
+                egui::pos2(center.x + track_r * a.cos(), center.y + track_r * a.sin())
+            }).collect();
+            painter.add(egui::Shape::line(pts, stroke));
+            let a = knob_angle_rad(te);
+            painter.circle_filled(egui::pos2(center.x + track_r * a.cos(), center.y + track_r * a.sin()), 3.0, color);
+        }
+        Shape::HFader => {
+            let track = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width() - 16.0, 6.0));
+            let (xb, xe) = (track.left() + tb * track.width(), track.left() + te * track.width());
+            let fill = egui::Rect::from_min_max(egui::pos2(xb.min(xe), track.top()), egui::pos2(xb.max(xe), track.bottom()));
+            painter.rect_filled(fill, 2.0, color);
+            painter.circle_filled(egui::pos2(xe, track.center().y), 4.0, color);
+        }
+        Shape::VFader => {
+            let track = egui::Rect::from_center_size(rect.center(), egui::vec2(6.0, rect.height() - 16.0));
+            // t=1 is the top of the track, as the fader draws it.
+            let (yb, ye) = (track.bottom() - tb * track.height(), track.bottom() - te * track.height());
+            let fill = egui::Rect::from_min_max(egui::pos2(track.left(), yb.min(ye)), egui::pos2(track.right(), yb.max(ye)));
+            painter.rect_filled(fill, 2.0, color);
+            painter.circle_filled(egui::pos2(track.center().x, ye), 4.0, color);
+        }
+    }
 }
 
 // ── clear_unused helper ───────────────────────────────────────────────────────

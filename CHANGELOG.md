@@ -21,6 +21,61 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Added
 
+- **Layers: analog activation.** A mapping card in **Analog** press mode that
+  targets a layer's **Hold** pin (`layer:{id}`) now carries the live deflection of
+  its input — a stick, a trigger — onto the pin, and the layer *blends in* by how
+  far that input is pushed: half the pull gives a layer half of every numeric
+  setting it changes (gyro speed, deadzone, sensitivity, …), sliding back as the
+  input returns, instead of the layer snapping on at a fixed threshold. The
+  **Toggle** / **On** / **Off** pins stay digital (a press latches, a nudge does
+  not), and a setting that isn't a number — a switch, a word, a curve, a card
+  list — flips with the layer at half way on. A pad walking at a trigger's half
+  pull, a layer of aim smoothing that deepens as the trigger sinks: all analog
+  now. The canvas **previews the blend live**: a module shows its value part way
+  changed at the level the engine runs with, and the engine publishes each
+  layer's live level (`active_layer_levels`) so the screen keeps step with the
+  signal; an edit made on the blended value records the layer's value at full.
+- **Layers: modulation mode.** A layer can shift the patch's own values instead of
+  replacing them. Right-click a chip › **Modulation mode** and its chip wears a
+  `Δ`: every numeric setting becomes the *shift* from the patch's value — `gain +
+  2` where it read `gain = 2` — and an Analog-mode card holding it blends the
+  shift in by how far it is pushed, so a layer can *modulate* a setting up and
+  down by how hard you press. Enabling the mode converts the settings against
+  the patch's own values and keeps the absolute values on the layer, so turning
+  it off puts them back. A param the node omits (it stands at its module's
+  default) takes its shift against that default, recorded on the setting, so the
+  engine lands on the number the preview shows. Editing a modulation layer shows
+  the value the shift lands on, so it feels like editing the real thing; the
+  patch's own settings are never touched, and a saved layer carries its shifts.
+  A modulation layer draws **dashed** — its chip, the module frame, and the
+  controls it changes — and its dashes march while it is on or being edited. A
+  tinted control carries a **mod fill**: a strip along its bottom edge with the
+  patch's own value marked where it stands and the layer's blend filled in to
+  where it lands (a wide range maps logarithmically, as the widget draws it), and
+  a **delta chip** (`-0.8`) showing the change; on hover both the control and the
+  module's badge read where the value stands and where the layer lands it —
+  "rws 1 → 0.2 (-0.8)". The fill, the dashed frame and the chip all ride the
+  control's **value**, not its label: a labelled pill frames its number and its
+  name keeps the theme's colour.
+- **A modulation shift on a knob draws from the dot it shifts.** The dial is not
+  turned: its handle stays at the value the patch sets, and the layer's shift is
+  drawn as a line in the layer's colour running **from that dot to where it
+  lands** — along the value arc of a dial, along the track of a horizontal or
+  vertical fader. The delta chip says the change; the dot says where it started.
+- **Analog blends land like the widgets read them.** An int setting (a dropdown
+  choice, a JSM tab) has no half state, so a layer coming on steps it through the
+  whole values toward the layer's — a fifth in picks the first option, half in
+  the middle one — in the engine and in the preview alike. A curve's points and
+  bends ease toward the layer's by the level, so a Response Curve and its overlay,
+  and the live dot riding it, slide into the layer's shape as the input is pushed;
+  and a layer curve drawn from **a different number of dots** morphs too — the
+  layer's shape is read off the patch's dot positions, every patch dot keeping its
+  place and moving to where the layer's curve stands over it — instead of the
+  curve swapping at half way on while the dot jumped. A list is an absolute
+  setting in **modulation** mode too, so a modulating layer morphs its curve by the
+  level as it eases its numbers. An edit made on an eased
+  curve records the layer's full curve.
+
 - **AutoMap Batch Math.** A module shaped like the AutoMap Splitter — you `add pin`
   the signals to work on, each as a strip on its own socket, with the bus pin on the
   header and the same MIDI…/Clear row — that applies arithmetic across all of them at
@@ -107,6 +162,29 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Fixed
 
+- **An analog layer in modulation mode swapped its curve at half way on.** The
+  blend of a list — a Response Curve's points, its bends — was gated on the layer
+  *not* being a modulation layer, and a modulation layer eases its numbers while
+  the curve (and the live dot riding it, and the signal it processes) jumped
+  straight from the patch's shape to the layer's at half. A list is not a number:
+  a shift has no meaning for it, so its setting stays an absolute in modulation
+  mode and eases by the level exactly as a plain layer's curve does — engine and
+  preview alike.
+- **A modulation shift drifted when the patch's own value moved.** The shift is
+  recorded with the base it was measured from — a param the node omits is measured
+  from its module's default, 1.0 for Real World Scale. The preview, the fill band
+  and the delta chip read the shift against *that recorded base*, while the engine,
+  arming and closing a layer read it against **the value that is there now**. Set
+  RWS to 1.91 after a shift of `-0.8` was taken off the default and the control
+  showed `0.2` (base 1.0 − 0.8) where the camera ran `1.11`; touching that
+  control, or closing the layer after editing others, re-measured the shift off
+  1.91 and stored `-1.71` — and every cycle moved the shift by the gap between the
+  stale base and the live value, so the drift kept reappearing. All three now take
+  the base the engine's `blend_value` takes: the node's own value, the recorded
+  base for a param the node omits, and the module's default. Arming a modulation
+  layer also lands an omitted param on `base + shift` rather than the bare shift,
+  so closing it re-measures the shift it holds; and a control echoing the value it
+  was shown back is recognised as no edit through the blend's float rounding.
 - **Manual calibration did nothing on a pad with a live warm-up profile,**
   and deleting that profile left its offsets stuck on the pad. The model's
   offset replaces the node's static `gyro_offset` in the patch's output,

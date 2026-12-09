@@ -54,7 +54,7 @@ impl Canvas {
             redo: std::mem::take(&mut self.redo_stack),
             scope: scope.clone(),
         };
-        layers::put_settings(&mut self.snarl, scope.prefix(), &layer.settings);
+        layers::put_settings(&mut self.snarl, scope.prefix(), &layer.settings, layer.modulation);
         self.armed = Some(Box::new(armed));
         self.mutation_gen = self.mutation_gen.wrapping_add(1);
         self.sync_committed_fingerprint();
@@ -66,7 +66,12 @@ impl Canvas {
     pub fn disarm_layer(&mut self) {
         let Some(armed) = self.armed.take() else { return };
         let ArmedLayer { scope, id, baseline, before, undo, redo } = *armed;
-        let settings = layers::changed_settings(&self.snarl, scope.prefix(), &baseline);
+        // A modulation layer records its changes as shifts from the patch's own
+        // values, so editing it feels like editing the values themselves.
+        let modulation = layers::layers_in(&self.layers, &self.snarl, &scope)
+            .and_then(|ls| ls.iter().find(|l| l.id == id))
+            .is_some_and(|l| l.modulation);
+        let settings = layers::changed_settings(&self.snarl, scope.prefix(), &baseline, modulation);
         let views = layers::card_list_views(&self.snarl, &baseline);
         layers::restore_baseline(&mut self.snarl, &baseline);
         // Cards that switch layers are the patch's, whichever layer is being edited: one
@@ -98,7 +103,10 @@ impl Canvas {
                 layers::restore_baseline(&mut s, &a.baseline);
                 // A sub-patch's layer is in the canvas: with what it has so far.
                 if a.scope != LayerScope::Patch {
-                    let settings = layers::changed_settings(&self.snarl, a.scope.prefix(), &a.baseline);
+                    let modulation = layers::layers_in(&self.layers, &self.snarl, &a.scope)
+                        .and_then(|ls| ls.iter().find(|l| l.id == a.id))
+                        .is_some_and(|l| l.modulation);
+                    let settings = layers::changed_settings(&self.snarl, a.scope.prefix(), &a.baseline, modulation);
                     let mut none = Vec::new();
                     if let Some(l) = layers::layers_in_mut(&mut none, &mut s, &a.scope)
                         .and_then(|ls| ls.iter_mut().find(|l| l.id == a.id))
@@ -117,33 +125,43 @@ impl Canvas {
         let mut out = self.layers.clone();
         if let Some(a) = self.armed.as_ref().filter(|a| a.scope == LayerScope::Patch) {
             if let Some(l) = out.iter_mut().find(|l| l.id == a.id) {
-                l.settings = layers::changed_settings(&self.snarl, &[], &a.baseline);
+                l.settings = layers::changed_settings(&self.snarl, &[], &a.baseline, l.modulation);
             }
         }
         out
     }
 
     /// What the layers on screen change, to tint: the ones on (`active`, in the
-    /// order they came on), the one a chip previews, and the one being edited on
-    /// top - its changes so far.
-    pub fn layer_tints(&self, active: &[String], preview: Option<&str>) -> layers::LayerTints {
+    /// order they came on, with their analog `levels`), the one a chip previews,
+    /// and the one being edited on top - its changes so far. A shown layer's
+    /// values blend by its live level, so a module previews a trigger
+    /// half-pulled at half its change.
+    pub fn layer_tints(&self, active: &[String], levels: &[(String, f32)], preview: Option<&str>) -> layers::LayerTints {
         let mut tints = layers::LayerTints::default();
         let all = layers::all_layers(&self.layers, &self.snarl);
         let armed = self.armed.as_ref().map(|a| a.id.as_str());
+        let empty: HashMap<Vec<usize>, HashMap<String, Value>> = HashMap::new();
         let shown = active.iter().map(String::as_str)
             .chain(preview)
             .filter(|id| Some(*id) != armed);
         for id in shown {
             if let Some((scope, _, index, l)) = all.iter().find(|(_, _, _, l)| l.id == id) {
                 let color = layers::layer_color(l, *index);
-                tints.add(&self.snarl, scope.prefix(), &l.id, &layers::layer_label(l), color, &l.settings, false);
+                // A layer a card holds blends by its live level; a chip previewing
+                // one that is not on shows it whole.
+                let level = if active.contains(&id.to_string()) {
+                    levels.iter().find(|(i, _)| i == id).map(|(_, v)| *v).unwrap_or(1.0)
+                } else {
+                    1.0
+                };
+                tints.add(&self.snarl, scope.prefix(), &l.id, &layers::layer_label(l), color, &l.settings, false, l.modulation, level, &empty);
             }
         }
         if let Some(a) = self.armed.as_ref() {
             if let Some((_, _, index, l)) = all.iter().find(|(_, _, _, l)| l.id == a.id) {
-                let changes = layers::changed_settings(&self.snarl, a.scope.prefix(), &a.baseline);
+                let changes = layers::changed_settings(&self.snarl, a.scope.prefix(), &a.baseline, l.modulation);
                 let color = layers::layer_color(l, *index);
-                tints.add(&self.snarl, a.scope.prefix(), &l.id, &layers::layer_label(l), color, &changes, true);
+                tints.add(&self.snarl, a.scope.prefix(), &l.id, &layers::layer_label(l), color, &changes, true, l.modulation, 1.0, &a.baseline);
             }
         }
         tints
@@ -155,6 +173,20 @@ impl Canvas {
     pub fn edit_layer_value(&mut self, layer_id: &str, prefix: &[usize], path: &[usize], key: &str, value: serde_json::Value) {
         let scope = if prefix.is_empty() { LayerScope::Patch } else { LayerScope::SubPatch(prefix.to_vec()) };
         let Some(rel) = path.strip_prefix(prefix) else { return };
+        // The module's own value for the param - its default when the node omits
+        // it - is the base: a modulation layer stores the shift from it, and any
+        // layer's analog blend starts from it.
+        let modulation = layers::layers_in(&self.layers, &self.snarl, &scope)
+            .and_then(|ls| ls.iter().find(|l| l.id == layer_id))
+            .is_some_and(|l| l.modulation);
+        let base = layers::node_at(&self.snarl, path).and_then(|n| layers::base_of(n, key));
+        let (value, base) = if modulation && !value.is_null() {
+            let shift = layers::shift_of(base.as_ref(), &value);
+            (shift, base.filter(|b| *b != value))
+        } else {
+            let base = base.filter(|b| *b != value);
+            (value, base)
+        };
         let Some(l) = layers::layers_in_mut(&mut self.layers, &mut self.snarl, &scope)
             .and_then(|ls| ls.iter_mut().find(|l| l.id == layer_id))
         else {
@@ -165,9 +197,9 @@ impl Canvas {
             // `null`: the layer no longer changes it.
             (Some(i), true) => { l.settings.remove(i); }
             (None, true) => return,
-            (Some(i), false) if l.settings[i].value == value => return,
-            (Some(i), false) => l.settings[i].value = value,
-            (None, false) => l.settings.push(layers::LayerSetting { path: rel.to_vec(), key: key.to_string(), value }),
+            (Some(i), false) if l.settings[i].value == value && l.settings[i].base == base => return,
+            (Some(i), false) => { l.settings[i].value = value; l.settings[i].base = base; }
+            (None, false) => l.settings.push(layers::LayerSetting { path: rel.to_vec(), key: key.to_string(), value, base }),
         }
         self.mutation_gen = self.mutation_gen.wrapping_add(1);
     }
@@ -190,7 +222,7 @@ impl Canvas {
             match self.armed.as_ref().filter(|a| a.id == l.id && a.scope == *scope) {
                 Some(a) => {
                     let now = layers::Layer {
-                        settings: layers::changed_settings(&self.snarl, scope.prefix(), &a.baseline),
+                        settings: layers::changed_settings(&self.snarl, scope.prefix(), &a.baseline, l.modulation),
                         ..l.clone()
                     };
                     layers::describe(&now, scope.prefix(), &self.snarl)
@@ -232,6 +264,18 @@ impl Canvas {
                     .and_then(|ls| ls.iter_mut().find(|l| l.id == id))
                 {
                     l.icon = icon;
+                }
+            }
+            LayerAct::SetModulation { id, on } => {
+                // The shifts are taken against the patch's own settings, not
+                // what the canvas shows while a layer is armed. Scoped so the
+                // borrow of the canvas ends before the mutable one below.
+                let top = self.base_snarl().into_owned();
+                let prefix = scope.prefix().to_vec();
+                if let Some(l) = layers::layers_in_mut(&mut self.layers, &mut self.snarl, &scope)
+                    .and_then(|ls| ls.iter_mut().find(|l| l.id == id))
+                {
+                    layers::toggle_modulation(l, &top, &prefix, on);
                 }
             }
             LayerAct::Clear(id) => {
@@ -290,6 +334,137 @@ mod tests {
         s.get_node(n).unwrap().params["gain"].as_f64().unwrap()
     }
 
+    fn knob_node(v: f64) -> NodeData {
+        NodeData {
+            module_id: "module.knob".into(),
+            display_name: String::new(),
+            category: String::new(),
+            inputs: vec![PinDescriptor::new("in", SignalType::Float)],
+            outputs: vec![PinDescriptor::new("out", SignalType::Float)],
+            params: [("value".to_string(), Value::from(v))].into_iter().collect(),
+            subpatch: None,
+            extra: Default::default(),
+        }
+    }
+
+    /// The base a shift blends from is the value that is there now, as the
+    /// engine's `blend_value` has it: the patch's RWS moved to 1.91 after the
+    /// shift of -0.8 was taken over the default 1.0, and a preview computed from
+    /// the stale recorded base landed on 0.2 - where the engine lands on 1.11.
+    /// A control that echoes what it shows then records `0.2 - 1.91 = -1.71`
+    /// as the new shift: the drift. Blending from the live value keeps the
+    /// preview, the armed canvas, and the engine on the same number.
+    #[test]
+    fn a_shift_blends_from_the_value_that_is_there_now() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let mut rws = crate::canvas::node::NodeData::from(
+            &flexinput_modules::all_modules().into_iter().map(|r| r.descriptor).find(|d| d.id == "processing.rws").expect("registered"),
+        );
+        // The patch set RWS to 1.91: the node carries the param now.
+        rws.params.insert("rws".into(), Value::from(1.91));
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), rws);
+        c.layers.push(Layer {
+            id: "aa".into(),
+            modulation: true,
+            // The shift and the base it was taken from, recorded when the node
+            // still omitted the param.
+            settings: vec![LayerSetting { path: vec![n.0], key: "rws".into(), value: Value::from(-0.8), base: Some(Value::from(1.0)) }],
+            ..Default::default()
+        });
+        let t = c.layer_tints(&["aa".into()], &[], None);
+        let tint = &t.node(&[n.0]).unwrap().1[0];
+        assert_eq!(tint.base.as_ref().and_then(|v| v.as_f64()), Some(1.91), "the node's own value, not the stale recorded base");
+        assert!((tint.blend().as_f64().unwrap() - 1.11).abs() < 1e-9, "where the engine lands");
+        assert_eq!(tint.shift_label().as_deref(), Some("-0.8"), "and the shift it adds reads the same");
+        // The round trip that drifted: the control shows the blend, and gives the
+        // same number back. The shift is measured off the node's own 1.91, so it
+        // is the shift it already holds - and no edit lands on the layer.
+        layers::publish_tints(&ctx, t);
+        let node = c.snarl.get_node_mut(n).unwrap();
+        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("the blend to show");
+        assert!((node.params["rws"].as_f64().unwrap() - 1.11).abs() < 1e-9);
+        node.params.insert("rws".into(), Value::from(1.11));
+        layers::hide_layer_values(&ctx, node, shown);
+        assert!(layers::take_layer_edits(&ctx).is_empty(), "echoing the shown value is no edit: the shift can't drift");
+        assert_eq!(node.params["rws"], Value::from(1.91), "the patch keeps its own");
+    }
+
+    /// Arming and closing a modulation layer is stable: the armed canvas lands on
+    /// the same number the preview showed, and closing with nothing edited
+    /// re-measures the same shift - against the node's own value, and (for a
+    /// param the node omits) the recorded base - never off the bare shift.
+    #[test]
+    fn arming_a_modulation_layer_never_drifts_its_shift() {
+        let mut c = Canvas::default();
+        let mut rws = crate::canvas::node::NodeData::from(
+            &flexinput_modules::all_modules().into_iter().map(|r| r.descriptor).find(|d| d.id == "processing.rws").expect("registered"),
+        );
+        rws.params.insert("rws".into(), Value::from(1.91));
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), rws);
+        c.layers.push(Layer {
+            id: "aa".into(),
+            modulation: true,
+            settings: vec![LayerSetting { path: vec![n.0], key: "rws".into(), value: Value::from(-0.8), base: Some(Value::from(1.0)) }],
+            ..Default::default()
+        });
+        c.arm_layer(LayerScope::Patch, "aa");
+        assert!((c.snarl.get_node(n).unwrap().params["rws"].as_f64().unwrap() - 1.11).abs() < 1e-9, "the armed canvas lands where the preview does");
+        c.disarm_layer();
+        assert_eq!(c.layers[0].settings[0].value, Value::from(-0.8), "closing with nothing edited: the same shift");
+        assert_eq!(c.snarl.get_node(n).unwrap().params["rws"], Value::from(1.91), "the patch keeps its own");
+        // A second cycle: the shift re-measured off the base the armed canvas
+        // landed on is the shift it holds; the drift added (recorded base - own
+        // value) to the shift every cycle.
+        c.arm_layer(LayerScope::Patch, "aa");
+        c.disarm_layer();
+        assert_eq!(c.layers[0].settings[0].value, Value::from(-0.8), "no drift after another cycle");
+    }
+
+    /// A shift on a param the node omits keeps the recorded base as the number
+    /// it starts from - and arming it lands on the same number, not the bare
+    /// shift.
+    #[test]
+    fn a_shift_on_an_omitted_param_keeps_its_recorded_base() {
+        let mut c = Canvas::default();
+        let mut rws = crate::canvas::node::NodeData::from(
+            &flexinput_modules::all_modules().into_iter().map(|r| r.descriptor).find(|d| d.id == "processing.rws").expect("registered"),
+        );
+        rws.params.remove("rws");
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), rws);
+        c.layers.push(Layer {
+            id: "aa".into(),
+            modulation: true,
+            settings: vec![LayerSetting { path: vec![n.0], key: "rws".into(), value: Value::from(-0.8), base: Some(Value::from(1.0)) }],
+            ..Default::default()
+        });
+        let t = c.layer_tints(&["aa".into()], &[], None);
+        let tint = &t.node(&[n.0]).unwrap().1[0];
+        assert_eq!(tint.base.as_ref().and_then(|v| v.as_f64()), Some(1.0), "the recorded base: the node has no value of its own");
+        assert!((tint.blend().as_f64().unwrap() - 0.2).abs() < 1e-9);
+        c.arm_layer(LayerScope::Patch, "aa");
+        assert!((c.snarl.get_node(n).unwrap().params["rws"].as_f64().unwrap() - 0.2).abs() < 1e-9, "the armed canvas lands on the preview, not the bare shift");
+        c.disarm_layer();
+        assert_eq!(c.layers[0].settings[0].value, Value::from(-0.8), "the shift closes unchanged");
+        assert!(c.snarl.get_node(n).unwrap().params.get("rws").is_none(), "the param the node omitted is omitted again");
+    }
+
+    fn dropdown_node(at: u64) -> NodeData {
+        NodeData {
+            module_id: "module.dropdown".into(),
+            display_name: String::new(),
+            category: String::new(),
+            inputs: vec![PinDescriptor::new("shift", SignalType::Float).optional()],
+            outputs: vec![PinDescriptor::new("out", SignalType::Any)],
+            params: [
+                ("options".to_string(), serde_json::json!(["Alpha", "Beta", "Gamma", "Delta"])),
+                ("selected_index".to_string(), Value::from(at)),
+            ].into_iter().collect(),
+            subpatch: None,
+            extra: Default::default(),
+        }
+    }
+
     /// Editing a layer: its settings show while armed, what changes is the layer's,
     /// a save meanwhile gets the patch's own, and the patch gets them back after.
     #[test]
@@ -299,7 +474,7 @@ mod tests {
         c.layers.push(Layer {
             id: "aa".into(),
             name: "Aim".into(),
-            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) }],
+            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) , base: None}],
             ..Default::default()
         });
         c.arm_layer(LayerScope::Patch, "aa");
@@ -309,7 +484,7 @@ mod tests {
         assert_eq!(c.saved_layers()[0].settings[0].value, Value::from(0.25), "and the layer as it is so far");
         c.disarm_layer();
         assert_eq!(gain(&c, &c.snarl, n), 1.0, "the patch's own setting is back");
-        assert_eq!(c.layers[0].settings, vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.25) }]);
+        assert_eq!(c.layers[0].settings, vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.25), base: Some(Value::from(1.0)) }]);
         assert!(c.undo_stack.is_empty(), "editing a layer is no step of the patch's");
     }
 
@@ -322,19 +497,19 @@ mod tests {
         c.layers.push(Layer {
             id: "aa".into(),
             name: "Aim".into(),
-            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) }],
+            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) , base: None}],
             color: Some([10, 20, 30]),
             ..Default::default()
         });
-        assert!(c.layer_tints(&[], None).nodes.is_empty(), "off: nothing to tint");
-        let t = c.layer_tints(&["aa".into()], None);
+        assert!(c.layer_tints(&[], &[], None).nodes.is_empty(), "off: nothing to tint");
+        let t = c.layer_tints(&["aa".into()], &[], None);
         let (module, list) = t.node(&[n.0]).expect("the module it changes");
         assert_eq!(module, "math.multiply");
         assert_eq!((list[0].key.as_str(), list[0].color), ("gain", eframe::egui::Color32::from_rgb(10, 20, 30)));
-        assert!(c.layer_tints(&[], Some("aa")).node(&[n.0]).is_some(), "a chip under the pointer previews it");
+        assert!(c.layer_tints(&[], &[], Some("aa")).node(&[n.0]).is_some(), "a chip under the pointer previews it");
         c.arm_layer(LayerScope::Patch, "aa");
         c.snarl.get_node_mut(n).unwrap().params.insert("gain".into(), Value::from(0.25));
-        let t = c.layer_tints(&[], None);
+        let t = c.layer_tints(&[], &[], None);
         assert_eq!(t.node(&[n.0]).unwrap().1[0].value, Value::from(0.25), "being edited: as it is now");
         assert_eq!(c.layer_details(&LayerScope::Patch), vec![vec![" › gain: 0.25".to_string()]]);
     }
@@ -348,10 +523,10 @@ mod tests {
         let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), gain_node(1.0));
         c.layers.push(Layer {
             id: "aa".into(),
-            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) }],
+            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) , base: None}],
             ..Default::default()
         });
-        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], None));
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[], None));
         let node = c.snarl.get_node_mut(n).unwrap();
         let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("a value to show");
         assert_eq!(node.params["gain"], Value::from(0.5), "drawn with the layer's value");
@@ -362,6 +537,358 @@ mod tests {
             c.edit_layer_value(&layer, &prefix, &path, &key, value);
         }
         assert_eq!(c.layers[0].settings[0].value, Value::from(0.75), "the edit is the layer's");
+    }
+
+    /// A modulation shift on a param the node omits (the module's default) is
+    /// taken against that default, not the bare value: the RWS scale at 1.0
+    /// moved to 0.2 is a shift of -0.8, and the badge reads "1 → 0.2 (-0.8)".
+    #[test]
+    fn a_shift_on_a_defaulted_param_is_taken_against_the_default() {
+        let p = eframe::egui::pos2(0.0, 0.0);
+        let mut c = Canvas::default();
+        let mut rws = crate::canvas::node::NodeData::from(
+            &flexinput_modules::all_modules().into_iter().map(|r| r.descriptor).find(|d| d.id == "processing.rws").expect("registered"),
+        );
+        // The node leaves `rws` out: a node keeps no param at its module's
+        // default, and the RWS engine reads `params.get("rws").unwrap_or(1.0)`.
+        rws.params.remove("rws");
+        let n = c.snarl.insert_node(p, rws);
+        c.layers.push(Layer {
+            id: "aa".into(),
+            name: "Layer 1".into(),
+            settings: vec![LayerSetting { path: vec![n.0], key: "rws".into(), value: Value::from(0.2), ..Default::default() }],
+            ..Default::default()
+        });
+        // The preview blends from the default: the layer lands on 0.2.
+        let t = c.layer_tints(&["aa".into()], &[], None);
+        let tint = &t.node(&[n.0]).unwrap().1[0];
+        assert_eq!(tint.base, Some(Value::from(1.0)), "the table's default rides as the base");
+        assert!((tint.blend().as_f64().unwrap() - 0.2).abs() < 1e-9);
+        assert_eq!(layers::tint_line(tint), "Layer 1: rws = 0.2", "an absolute layer sets the value");
+        // Turning modulation on turns 0.2 into a shift of -0.8 over the default,
+        // and the badge reads the change - not the landed number.
+        c.layer_act(LayerScope::Patch, LayerAct::SetModulation { id: "aa".into(), on: true });
+        let s = &c.layers[0].settings[0];
+        assert_eq!(s.value, Value::from(-0.8), "0.2 over the default 1: a shift of -0.8");
+        assert_eq!(s.base, Some(Value::from(1.0)));
+        let t = c.layer_tints(&["aa".into()], &[], None);
+        let tint = &t.node(&[n.0]).unwrap().1[0];
+        assert_eq!(tint.blend().as_f64().unwrap(), 1.0 + -0.8, "the same base the shift was taken from");
+        assert_eq!(layers::tint_line(tint), "Layer 1: rws 1 → 0.2 (-0.8)");
+        assert_eq!(tint.shift_label().as_deref(), Some("-0.8"));
+    }
+
+    /// A modulation shift on a dial: the knob keeps its own value (its dot is
+    /// where the patch sets it) and the shift is handed to the widget as a hint -
+    /// the base and where it lands - for it to draw the line from the dot.
+    #[test]
+    fn a_shift_on_a_dial_lands_on_a_hint_not_on_the_knob() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), knob_node(0.4));
+        c.layers.push(Layer {
+            id: "aa".into(),
+            modulation: true,
+            settings: vec![LayerSetting { path: vec![n.0], key: "value".into(), value: Value::from(0.3), base: Some(Value::from(0.4)) }],
+            ..Default::default()
+        });
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        assert!(layers::show_layer_values(&ctx, &[n.0], node).is_none(), "the dial shows its own value");
+        assert_eq!(node.params["value"], Value::from(0.4), "the dial is not turned");
+        let hints = layers::mod_hints(&ctx, n.0);
+        assert_eq!(hints.len(), 1, "the widget gets the shift to draw");
+        assert_eq!(hints[0].0, "value");
+        assert_eq!(hints[0].1.base, 0.4);
+        assert!((hints[0].1.landed - 0.7).abs() < 1e-9, "0.4 + 0.3");
+        // Part way on, the line runs part way: the landed end fades in with the level.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        layers::show_layer_values(&ctx, &[n.0], node);
+        let h = &layers::mod_hints(&ctx, n.0)[0].1;
+        assert!((h.landed - 0.55).abs() < 1e-9, "half the shift from the dot");
+        // A plain (absolute) layer is different: it does set the value the dial shows.
+        let mut c2 = Canvas::default();
+        let m = c2.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), knob_node(0.4));
+        c2.layers.push(Layer {
+            id: "bb".into(),
+            settings: vec![LayerSetting { path: vec![m.0], key: "value".into(), value: Value::from(0.8), base: None }],
+            ..Default::default()
+        });
+        layers::publish_tints(&ctx, c2.layer_tints(&["bb".into()], &[], None));
+        let node = c2.snarl.get_node_mut(m).unwrap();
+        let shown = layers::show_layer_values(&ctx, &[m.0], node).expect("an absolute value to show");
+        assert_eq!(node.params["value"], Value::from(0.8), "an absolute layer turns the dial");
+        layers::hide_layer_values(&ctx, node, shown);
+        assert_eq!(node.params["value"], Value::from(0.4), "the patch's own is back");
+    }
+
+    /// A modulation shift on a list: the option the module was set to stays drawn,
+    /// and the shift is handed to the widget as a hint - the base option and the
+    /// one it lands on - for it to mark the line between the two.
+    #[test]
+    fn a_shift_on_a_list_lands_on_a_hint_not_on_the_option() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), dropdown_node(0));
+        c.layers.push(Layer {
+            id: "aa".into(),
+            modulation: true,
+            settings: vec![LayerSetting { path: vec![n.0], key: "selected_index".into(), value: Value::from(2i64), base: Some(Value::from(0i64)) }],
+            ..Default::default()
+        });
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        assert!(layers::show_layer_values(&ctx, &[n.0], node).is_none(), "the list shows its own option");
+        assert_eq!(node.params["selected_index"], Value::from(0u64), "the list is not moved");
+        let hints = layers::mod_hints(&ctx, n.0);
+        assert_eq!(hints.len(), 1, "the widget gets the shift to draw");
+        assert_eq!(hints[0].0, "selected_index");
+        assert_eq!(hints[0].1.base, 0.0);
+        assert_eq!(hints[0].1.landed, 2.0, "option 0 with a shift of two: option 2");
+        // Half on, the line has travelled one option: ints step, they do not half.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        layers::show_layer_values(&ctx, &[n.0], node);
+        assert_eq!(layers::mod_hints(&ctx, n.0)[0].1.landed, 1.0, "half the shift: one option");
+    }
+
+    /// A layer's curve shows eased into the widget by the level, so the drawn curve
+    /// slides into the layer's shape; an edit made on the eased curve records the
+    /// layer's full curve, and the patch keeps its own.
+    #[test]
+    fn a_layer_curve_shows_eased_and_edits_at_full() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let curve = NodeData {
+            module_id: "module.response_curve".into(),
+            display_name: String::new(),
+            category: String::new(),
+            inputs: vec![PinDescriptor::new("in", SignalType::Float)],
+            outputs: vec![PinDescriptor::new("out", SignalType::Float)],
+            params: [("points".to_string(), serde_json::json!([[0.0, 0.0], [1.0, 1.0]]))].into_iter().collect(),
+            subpatch: None,
+            extra: Default::default(),
+        };
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), curve);
+        c.layers.push(Layer {
+            id: "aa".into(),
+            settings: vec![LayerSetting { path: vec![n.0], key: "points".into(), value: serde_json::json!([[0.0, 1.0], [1.0, 0.0]]), base: None }],
+            ..Default::default()
+        });
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("an eased curve to show");
+        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.5], [1.0, 0.5]]), "half way between");
+        // An edit made on the eased curve is the layer's at full.
+        node.params.insert("points".into(), serde_json::json!([[0.0, 0.6], [1.0, 0.5]]));
+        layers::hide_layer_values(&ctx, node, shown);
+        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.0], [1.0, 1.0]]), "the patch keeps its own");
+        for (layer, prefix, path, key, value) in layers::take_layer_edits(&ctx) {
+            c.edit_layer_value(&layer, &prefix, &path, &key, value);
+        }
+        let want = c.layers[0].settings[0].value.as_array().unwrap().clone();
+        assert_eq!(want[0][1].as_f64().unwrap(), 1.2, "0.6 at half in: the layer's 1.2");
+        assert_eq!(want[1][1].as_f64().unwrap(), 0.0, "0.5 at half in over the patch's 1.0: the layer's 0.0");
+    }
+
+    /// An analog layer over a response curve morphs the curve the graph draws and
+    /// the live dot rides - the widget's params carry the blend, and a layer curve
+    /// drawn from other dots morphs by reading the layer's shape off the patch's
+    /// positions - while the overlay stays the layer's target, so the gap between
+    /// the two says how far the layer is on and full on falls them together.
+    #[test]
+    fn an_analog_layer_morphs_a_response_curve() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let own = serde_json::json!([[0.0, 0.0], [0.5, 0.0], [1.0, 1.0]]);
+        let layer = serde_json::json!([[0.0, 0.0], [0.5, 1.0], [1.0, 1.0]]);
+        let curve = NodeData {
+            module_id: "module.response_curve".into(),
+            display_name: String::new(),
+            category: String::new(),
+            inputs: vec![PinDescriptor::new("in", SignalType::Float)],
+            outputs: vec![PinDescriptor::new("out", SignalType::Float)],
+            params: [("points".to_string(), own.clone())].into_iter().collect(),
+            subpatch: None,
+            extra: Default::default(),
+        };
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), curve);
+        // A layer curve with a bend at the same middle x: the morph moves that dot.
+        c.layers.push(Layer {
+            id: "aa".into(),
+            settings: vec![LayerSetting { path: vec![n.0], key: "points".into(), value: layer.clone(), base: None }],
+            ..Default::default()
+        });
+        let pts = |v: &Vec<serde_json::Value>| -> Vec<[f32; 2]> {
+            v.iter().map(|p| [p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32]).collect()
+        };
+        // Half way on: the widget's curve - what the graph draws and the dot rides
+        // - is half way between, and the overlay says where the layer is heading.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("the eased curve to show");
+        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]]), "half way between, at the patch's dots");
+        let (lp, _, _) = layers::curve_tint(&ctx, n.0, &pts(node.params["points"].as_array().unwrap()), &[]).expect("the layer's curve");
+        assert_eq!(lp, pts(layer.as_array().unwrap()), "the overlay is the layer's target");
+        layers::hide_layer_values(&ctx, node, shown);
+        assert_eq!(node.params["points"], own, "the patch keeps its own");
+        // Full on: the morph lands on the layer's shape, and the overlay falls
+        // together with the graph.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 1.0)], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        layers::show_layer_values(&ctx, &[n.0], node);
+        assert_eq!(node.params["points"], layer, "the layer's curve at full");
+    }
+
+    /// A layer in modulation mode morphs a curve as well as a plain one: a list's
+    /// setting is absolute in that mode (a shift has no meaning for a curve), so
+    /// an analog modulation layer eases the curve by its level and the live values
+    /// ride it, instead of the numbers sliding while the curve swapped at half.
+    #[test]
+    fn a_modulation_layer_morphs_a_curve_like_a_plain_one() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let own = serde_json::json!([[0.0, 0.0], [1.0, 1.0]]);
+        let curve = NodeData {
+            module_id: "module.response_curve".into(),
+            display_name: String::new(),
+            category: String::new(),
+            inputs: vec![PinDescriptor::new("in", SignalType::Float)],
+            outputs: vec![PinDescriptor::new("out", SignalType::Float)],
+            params: [("points".to_string(), own.clone()), ("rws".to_string(), Value::from(1.91))]
+                .into_iter().collect(),
+            subpatch: None,
+            extra: Default::default(),
+        };
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), curve);
+        c.layers.push(Layer {
+            id: "aa".into(),
+            modulation: true,
+            settings: vec![
+                LayerSetting { path: vec![n.0], key: "points".into(), value: serde_json::json!([[0.0, 1.0], [1.0, 0.0]]), base: None },
+                LayerSetting { path: vec![n.0], key: "rws".into(), value: Value::from(-0.8), base: Some(Value::from(1.91)) },
+            ],
+            ..Default::default()
+        });
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        layers::show_layer_values(&ctx, &[n.0], node).expect("the eased values to show");
+        assert_eq!(node.params["points"], serde_json::json!([[0.0, 0.5], [1.0, 0.5]]), "the curve half way in, like the number");
+        assert!((node.params["rws"].as_f64().unwrap() - 1.51).abs() < 1e-9, "half the shift: 1.91 - 0.4");
+    }
+
+    /// An analog layer part way on shows its values part way blended - live, at
+    /// the level the engine reports - and an edit made on the blended value
+    /// records the layer's full value.
+    #[test]
+    fn an_analog_layer_blends_its_values_live() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), gain_node(1.0));
+        c.layers.push(Layer {
+            id: "aa".into(),
+            name: "Aim".into(),
+            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(3.0) , base: None}],
+            ..Default::default()
+        });
+        // Half way on: the tint carries the level and the control shows the blend.
+        let t = c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None);
+        let tint = &t.node(&[n.0]).unwrap().1[0];
+        assert_eq!(tint.level, 0.5, "the level rides through");
+        assert_eq!(tint.blend(), Value::from(2.0), "1 + (3 - 1) * 0.5");
+        layers::publish_tints(&ctx, t);
+        let node = c.snarl.get_node_mut(n).unwrap();
+        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("a blended value");
+        assert_eq!(node.params["gain"].as_f64().unwrap(), 2.0, "drawn half in");
+        // An edit made on the blended value is the layer's full value at 1.0.
+        node.params.insert("gain".into(), Value::from(2.5));
+        layers::hide_layer_values(&ctx, node, shown);
+        for (layer, prefix, path, key, value) in layers::take_layer_edits(&ctx) {
+            c.edit_layer_value(&layer, &prefix, &path, &key, value);
+        }
+        assert_eq!(c.layers[0].settings[0].value, Value::from(4.0), "2.5 at half in: the layer's 4.0");
+        assert_eq!(gain(&c, &c.snarl, n), 1.0, "the patch keeps its own");
+        // A preview (a chip under the pointer) is full: the layer shown whole.
+        let t = c.layer_tints(&[], &[("aa".into(), 0.5)], Some("aa"));
+        assert_eq!(t.node(&[n.0]).unwrap().1[0].level, 1.0, "a preview is full, not half");
+    }
+
+    /// A modulation layer part way on: the control shows the shift scaled by
+    /// the level, and an edit there records the full shift.
+    #[test]
+    fn a_modulation_layer_blends_its_shift_live() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), gain_node(1.0));
+        c.layers.push(Layer {
+            id: "aa".into(),
+            name: "Aim".into(),
+            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(2.0) , base: None}],
+            modulation: true,
+            ..Default::default()
+        });
+        let t = c.layer_tints(&["aa".into()], &[("aa".into(), 0.5)], None);
+        let tint = &t.node(&[n.0]).unwrap().1[0];
+        assert_eq!(tint.blend(), Value::from(2.0), "1 + 2 * 0.5");
+        assert_eq!(tint.shift_label().as_deref(), Some("+1"), "half of +2 is live");
+        layers::publish_tints(&ctx, t);
+        let node = c.snarl.get_node_mut(n).unwrap();
+        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("a blended value");
+        node.params.insert("gain".into(), Value::from(3.0));
+        layers::hide_layer_values(&ctx, node, shown);
+        for (layer, prefix, path, key, value) in layers::take_layer_edits(&ctx) {
+            c.edit_layer_value(&layer, &prefix, &path, &key, value);
+        }
+        // 3.0 shown at half in: the full shift is (3 - 1) / 0.5 = 4.
+        assert_eq!(c.layers[0].settings[0].value, Value::from(4.0));
+    }
+
+    /// A modulation layer on shows the value its shift lands on over the module's
+    /// own, and an edit made there goes back to the layer as a shift; the patch
+    /// keeps its own. Enabling and disabling the mode converts in place.
+    #[test]
+    fn a_modulation_layer_shows_what_it_shifts_to() {
+        let ctx = eframe::egui::Context::default();
+        let mut c = Canvas::default();
+        let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), gain_node(1.0));
+        c.layers.push(Layer {
+            id: "aa".into(),
+            name: "Aim".into(),
+            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) , base: None}],
+            ..Default::default()
+        });
+        // Enabling: 0.5 over the patch's own 1.0 is a shift of -0.5, and the
+        // absolute stays on the layer.
+        c.layer_act(LayerScope::Patch, LayerAct::SetModulation { id: "aa".into(), on: true });
+        assert!(c.layers[0].modulation);
+        assert_eq!(c.layers[0].settings[0].value, Value::from(-0.5));
+        assert_eq!(c.layers[0].abs_settings[0].value, Value::from(0.5));
+        // Arming: the canvas shows the landed value; a change is recorded as a shift.
+        c.arm_layer(LayerScope::Patch, "aa");
+        assert_eq!(gain(&c, &c.snarl, n), 0.5, "1 + (-0.5)");
+        c.snarl.get_node_mut(n).unwrap().params.insert("gain".into(), Value::from(0.25));
+        c.disarm_layer();
+        assert_eq!(c.layers[0].settings[0].value, Value::from(-0.75), "0.25 over 1: a shift of -0.75");
+        assert_eq!(gain(&c, &c.snarl, n), 1.0, "the patch keeps its own");
+        // The layer on: the control shows the landed value; an edit there is the
+        // layer's shift, not the patch's value.
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[], None));
+        let node = c.snarl.get_node_mut(n).unwrap();
+        let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("a value to show");
+        assert_eq!(node.params["gain"], Value::from(0.25), "1 + (-0.75)");
+        node.params.insert("gain".into(), Value::from(0.75));
+        layers::hide_layer_values(&ctx, node, shown);
+        assert_eq!(gain(&c, &c.snarl, n), 1.0, "the patch keeps its own");
+        for (layer, prefix, path, key, value) in layers::take_layer_edits(&ctx) {
+            c.edit_layer_value(&layer, &prefix, &path, &key, value);
+        }
+        assert_eq!(c.layers[0].settings[0].value, Value::from(-0.25), "0.75 over 1: a shift of -0.25");
+        // Disabling: the absolutes come back, and the layer is plain again.
+        c.layer_act(LayerScope::Patch, LayerAct::SetModulation { id: "aa".into(), on: false });
+        assert!(!c.layers[0].modulation);
+        assert_eq!(c.layers[0].settings[0].value, Value::from(0.5));
+        assert!(c.layers[0].abs_settings.is_empty());
     }
 
     fn remapper(cards: serde_json::Value) -> NodeData {
@@ -407,7 +934,7 @@ mod tests {
         assert_eq!(diff["$removed"], json!([ids[1].clone()]));
         assert_eq!(diff["$cards"].as_array().unwrap().len(), 2, "one changed, one added");
         // On: the module shows the layer's cards.
-        layers::publish_tints(&ctx, c.layer_tints(&[lid.clone()], None));
+        layers::publish_tints(&ctx, c.layer_tints(&[lid.clone()], &[], None));
         let node = c.snarl.get_node_mut(n).unwrap();
         let shown = layers::show_layer_values(&ctx, &[n.0], node).expect("cards to show");
         let view = node.params["mappings"].clone();
@@ -455,10 +982,11 @@ mod tests {
                 path: vec![n.0],
                 key: "mappings".into(),
                 value: json!({ "$cards": [layered.clone()], "$removed": [] }),
+                base: None,
             }],
             ..Default::default()
         });
-        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], None));
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[], None));
         let (color, own) = layers::card_curve_tint(&ctx, n.0, "mappings", layered.as_object().unwrap())
             .expect("the layer changes this card");
         assert_eq!(color, eframe::egui::Color32::from_rgb(1, 2, 3));
@@ -474,10 +1002,10 @@ mod tests {
         let n = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), gain_node(1.0));
         c.layers.push(Layer {
             id: "aa".into(),
-            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) }],
+            settings: vec![LayerSetting { path: vec![n.0], key: "gain".into(), value: Value::from(0.5) , base: None}],
             ..Default::default()
         });
-        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], None));
+        layers::publish_tints(&ctx, c.layer_tints(&["aa".into()], &[], None));
         let shown = layers::show_all_layer_values(&ctx, &mut c.snarl);
         assert_eq!(gain(&c, &c.snarl, n), 0.5, "nav sees the layer's value");
         assert_eq!(gain(&c, &c.undo_clone(), n), 1.0, "an undo step the patch's");

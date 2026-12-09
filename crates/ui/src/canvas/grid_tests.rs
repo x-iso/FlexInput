@@ -4710,10 +4710,10 @@ fn shoot_modules() {
                     .map(|k| {
                         let (key, value) = k.split_once('=').map_or((k, None), |(k, v)| (k, Some(v)));
                         let value = value.and_then(|v| serde_json::from_str(v).ok()).unwrap_or(serde_json::Value::from(0.5));
-                        crate::layers::LayerSetting { path: vec![ids[0].0], key: key.trim().into(), value }
+                        crate::layers::LayerSetting { path: vec![ids[0].0], key: key.trim().into(), value, base: None }
                     })
                     .collect();
-                tints.add(&rig.canvas.snarl, &[], "aa", "🎯 Aim", egui::Color32::from_rgb(236, 150, 54), &settings, false);
+                tints.add(&rig.canvas.snarl, &[], "aa", "🎯 Aim", egui::Color32::from_rgb(236, 150, 54), &settings, false, false, 1.0, &Default::default());
                 crate::layers::publish_tints(&rig.ctx, tints);
             }
             // `SHOOT_CARD_OPEN=mappings:0` opens that card's response-curve section.

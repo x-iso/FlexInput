@@ -27,6 +27,9 @@ pub struct LayerSnap {
     /// What its pins carry (`flexinput_core::layers`).
     pub id: String,
     pub overrides: Vec<LayerOverride>,
+    /// Modulation mode: each numeric override is a *shift* to add to the value
+    /// beneath it, not a value to replace it with (`crate::layers::apply`).
+    pub modulation: bool,
 }
 
 /// One setting a layer changes: param `key` of the node `path` leads to - a
@@ -35,7 +38,13 @@ pub struct LayerSnap {
 pub struct LayerOverride {
     pub path: Vec<usize>,
     pub key: String,
+    /// The absolute value, or - in modulation mode - the shift added to what is
+    /// beneath.
     pub value: Value,
+    /// The param's own value when the layer was recorded: the base a modulation
+    /// shift adds to when the graph's node omits the param (a node keeps no
+    /// param at its module's default, and a shift has to start somewhere).
+    pub base: Option<Value>,
 }
 
 impl ProcessingGraph {

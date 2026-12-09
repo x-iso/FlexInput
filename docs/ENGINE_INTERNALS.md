@@ -86,25 +86,53 @@ self.proc_graph.store(Arc::new(graph_snap));  // ArcSwap publish
 
 ### Layers (`crates/engine/src/layers.rs`)
 
-A layer is a set of param overrides (`ProcessingGraph.layers`: `LayerSnap { id, overrides }`,
-each override a node-uid path from the top, a key and a value). Switching one can't wait for
-the UI, which republishes only on change and slowly while frozen behind a game, so the
-processing thread does it:
+A layer is a set of param overrides (`ProcessingGraph.layers`: `LayerSnap { id, overrides,
+modulation }`, each override a node-uid path from the top, a key, a value, and the `base` the
+value's shift was taken against). Switching one can't wait for the UI, which republishes only
+on change and slowly while frozen behind a game, so the processing thread does it:
 
 - Cards target `layer:{id}` (held), `layer:{id}_toggle`, `_on`, `_off`
   (`flexinput_core::layers`). They publish them into the macro namespace like a Macro Output
   port (`is_macro_style_target`), and the end-of-tick carry block copies them into
-  `TickOutput.layer_pins`.
+  `TickOutput.layer_pins` as `(pin, magnitude)`.
 - `LayerRuntime` keeps a `LayerStack` (Steam's stacking: the layer on last is at the end and
   wins) and, while any layer with overrides is on, an *effective* graph: the published graph
   cloned with the layers' overrides written in order (`layers::apply`), with fresh caches, so
   pad settings such as gyro speed follow. `NodeState` is keyed by uid, so swapping it restarts
   nothing.
+- **Analog activation.** A layer the stack carries is a `(id, level)` pair: 1.0 for a latched
+  press, and for a held `layer:{id}` pin the card's live magnitude, quantised to 1/64ths so a
+  sliding trigger rebuilds the graph at most 64 times across its travel. `apply` blends every
+  numeric setting toward the layer's value by that level. The blend matches how the widget reads
+  the value: a float lerps; an int (a dropdown choice, a tab index) has no half state and steps
+  through the whole values between the patch's and the layer's as the level rises; a list of
+  numbers (a curve's points, its bends) eases elementwise, so the drawn curve moves with the
+  blend - and a list that doesn't share its length morphs (`ease_values`): the layer's curve is
+  read off the patch's dot positions (its bends off the patch's positions along the list), so a
+  curve drawn from other dots slides over instead of swapping at half way on, and the live dot
+  riding the curve moves with it; anything else - a switch, a word, a card list - flips with the
+  layer at half way on. A Toggle / On / Off pin is digital: it latches on a press at half way on,
+  not on a nudge.
+- **Modulation mode.** `LayerSnap.modulation` makes every numeric override a shift added to the
+  value beneath it (`gain + 2`) instead of a replacement; the analog level scales the shift. A
+  list is not a number: a curve's points and bends stay an **absolute** setting in that mode (a
+  shift on a curve is nothing a module can read) and ease by the level exactly as a plain layer's
+  do - gating the list blend on `!modulation` is what made an analog modulation layer swap its
+  curve at half way on while its numbers slid. A
+  node keeps no param at its module's default, so an override whose param the graph omits
+  blends from its recorded `base` (the default, captured when the shift was taken) — the
+  engine lands on the same number the UI previewed. The base is read in that order
+  everywhere, UI included (`layers::shift_base`): the node's value, the recorded base, the
+  module's default. Preferring the recorded base over a node's own value that has moved
+  since is what let a preview land where the engine does not and the shift get re-measured
+  off the live value, and drift.
 - `wake()` at each wakeup takes the UI's requests (`request_layer`, a chip clicked) and
   rebuilds the effective graph when the published one changed; `after_tick()` reads the tick's
   pins and rebuilds when the stack changed. The tick after a swap runs with
   `same_input = false`, since the pad preprocessing depends on the graph.
-- `active_layers()` publishes the stack for the UI's chips.
+- `active_layers()` publishes the stack for the UI's chips, and
+  `active_layer_levels()` publishes each layer's level with it, so the UI previews a blend
+  with the same weights the graph runs with.
 
 ### I/O Thread (Device Polling)
 

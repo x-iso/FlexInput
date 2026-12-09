@@ -16,6 +16,11 @@
 //! Cards publish them into the macro namespace (`macros::SIGS_NS`); the engine
 //! reads them at the end of each tick. The id is a random stable token like a
 //! macro port's, so renaming a layer never breaks a card.
+//!
+//! A card in Analog press mode passes the live magnitude of its input (a stick,
+//! a trigger) onto the pin, and the engine runs the layer's numeric settings at
+//! that level - blending between the patch's own value and the layer's - instead
+//! of hard-switching at a threshold. See `flexinput_engine::layers`.
 
 /// What every layer pin starts with.
 pub const PREFIX: &str = "layer:";

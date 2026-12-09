@@ -9,6 +9,18 @@
 //!
 //! Stacking is Steam Input's: the layer turned on last wins a setting two layers
 //! change, and turning it off shows the one beneath again.
+//!
+//! Two ways a layer's settings reach the graph go beyond Steam's:
+//!
+//! - **Analog activation.** A card in Analog mode passes the live deflection of
+//!   its input (a stick, a trigger) onto the layer's Hold pin, and the layer
+//!   blends in by that level: half the pull gives half the change to every
+//!   numeric setting, and letting go slides it back. The Toggle / On / Off
+//!   pins stay digital.
+//! - **Modulation mode.** A layer in modulation mode *shifts* the values
+//!   beneath it (`gain + 2`) instead of replacing them, and a layer being
+//!   turned on keeps the absolute values it had, so turning the mode off
+//!   restores them.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, RwLock};
@@ -20,6 +32,10 @@ use crate::graph::{NodeSnap, ProcessingGraph};
 
 static REQUESTS: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
 static ACTIVE: RwLock<Option<Arc<Vec<String>>>> = RwLock::new(None);
+/// The same layers with their analog levels, for the UI to preview a blend
+/// with: the ids, and each layer's level (1.0 latched, the analog card's
+/// magnitude for a held layer). `publish_active` keeps the two in step.
+static ACTIVE_LEVELS: RwLock<Option<Arc<Vec<(String, f32)>>>> = RwLock::new(None);
 
 /// Turn layer `id` on or off from outside the graph: a layer chip clicked in the
 /// UI. Taken by the engine's next wakeup, as a press of its On / Off pin would be.
@@ -34,30 +50,64 @@ pub fn active_layers() -> Arc<Vec<String>> {
     ACTIVE.read().ok().and_then(|a| a.clone()).unwrap_or_default()
 }
 
+/// The layers on right now, each with its level: 1.0 for a latched press, and
+/// the live magnitude of the Analog-mode card holding it. The UI blends the
+/// values a layer shows by it, so a module previews a trigger half-pulled at
+/// half its change (`Canvas::layer_tints`, `show_layer_values`).
+pub fn active_layer_levels() -> Arc<Vec<(String, f32)>> {
+    ACTIVE_LEVELS.read().ok().and_then(|a| a.clone()).unwrap_or_default()
+}
+
 fn take_requests() -> Vec<(String, bool)> {
     REQUESTS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
 }
 
-fn publish_active(order: &[String]) {
+fn publish_active(order: &[(String, f32)]) {
     if let Ok(mut a) = ACTIVE.write() {
+        *a = Some(Arc::new(order.iter().map(|(id, _)| id.clone()).collect()));
+    }
+    if let Ok(mut a) = ACTIVE_LEVELS.write() {
         *a = Some(Arc::new(order.to_vec()));
     }
 }
 
-/// Which layers are on, and in what order they came on.
+/// Analog activation quantization: a held layer's level is rounded to
+/// 1/64ths, so a trigger sliding changes the applied graph at most 64
+/// times across its travel instead of every single tick.
+const ANALOG_STEPS: f32 = 64.0;
+/// Below one step the layer counts as off: a released pin carries nothing,
+/// and a nudge under 1/64 (the card's curve and deadzone shape what reaches
+/// here) is not a press.
+const ANALOG_EPS: f32 = 1.0 / ANALOG_STEPS;
+
+fn analog_level(v: f32) -> f32 {
+    (v.abs() * ANALOG_STEPS).round() / ANALOG_STEPS
+}
+
+/// Which layers are on, in the order they came on, each with its level:
+/// 1.0 for a latched press (Toggle, On, the UI), the analog pin's magnitude
+/// for a layer a card holds - the weight [`apply`] blends its numeric
+/// settings toward by. The layer on last is at the end and wins.
 #[derive(Default, Debug)]
 pub(crate) struct LayerStack {
-    /// On, oldest first: the last one's settings win.
-    order: Vec<String>,
+    order: Vec<(String, f32)>,
     /// Turned on by a press (On, Toggle, the UI) until turned off again.
     latched: HashSet<String>,
-    /// The layer pins cards held last tick, for telling a press from a hold.
+    /// The layer pins cards held (at press level) last tick, for telling a
+    /// press from a hold.
     prev: HashSet<String>,
 }
 
 impl LayerStack {
-    pub(crate) fn order(&self) -> &[String] {
+    pub(crate) fn order(&self) -> &[(String, f32)] {
         &self.order
+    }
+
+    /// The ids on, oldest first: what the UI's chips show. (The runtime
+    /// publishes them itself; tests read them here.)
+    #[cfg(test)]
+    pub(crate) fn ids(&self) -> Vec<String> {
+        self.order.iter().map(|(id, _)| id.clone()).collect()
     }
 
     /// The UI's requests (a chip clicked): latch each layer on or off, as a press
@@ -74,15 +124,15 @@ impl LayerStack {
         for (id, on) in requests {
             if *on {
                 self.latched.insert(id.clone());
-                if !self.order.contains(id) {
-                    self.order.push(id.clone());
+                if !self.order.iter().any(|(o, _)| o == id) {
+                    self.order.push((id.clone(), 1.0));
                     changed = true;
                 }
             } else {
                 self.latched.remove(id);
                 if !held.contains(&id.as_str()) {
                     let before = self.order.len();
-                    self.order.retain(|o| o != id);
+                    self.order.retain(|o| &o.0 != id);
                     changed |= self.order.len() != before;
                 }
             }
@@ -90,24 +140,45 @@ impl LayerStack {
         changed
     }
 
-    /// Take this tick's layer pins (asserted: at least half way on). Returns
-    /// whether the layers on changed.
+    /// Take this tick's layer pins, each with its magnitude. A layer a card
+    /// *holds* (`layer:{id}`) comes on by how far the card's input is pushed:
+    /// an Analog-mode card passes the stick's or trigger's deflection, and the
+    /// layer blends in by that level instead of snapping at a threshold. The
+    /// Toggle / On / Off pins stay digital - a press, not a nudge, is what
+    /// latches them. Returns whether the layers on changed.
     pub(crate) fn update(&mut self, pins: &[(String, f32)]) -> bool {
-        let mut now: Vec<&str> = pins.iter()
-            .filter(|(_, v)| v.abs() >= 0.5)
-            .map(|(p, _)| p.as_str())
-            .collect();
-        // A stable order, so layers pressed on in the same tick stack the same
-        // way every time.
-        now.sort_unstable();
-        now.dedup();
-        let mut held: Vec<&str> = Vec::new();
+        // (pin, id, level): a stable order, so layers pressed on in the same
+        // tick stack the same way every time. `asserted` is every pin at press
+        // level (half way on), the record of last tick's presses that tells a
+        // press from a hold - for the latching pins and for the UI's requests.
+        let mut held: Vec<(&str, &str, f32)> = Vec::new();
+        let mut asserted: Vec<&str> = Vec::new();
+        for (p, v) in pins {
+            let Some((id, action)) = parse_layer_pin(p) else { continue };
+            match action {
+                LayerAction::Hold => {
+                    let level = analog_level(*v);
+                    if level >= ANALOG_EPS {
+                        held.push((p.as_str(), id, level.min(1.0)));
+                        if v.abs() >= 0.5 {
+                            asserted.push(p.as_str());
+                        }
+                    }
+                }
+                _ => if v.abs() >= 0.5 {
+                    asserted.push(p.as_str());
+                },
+            }
+        }
+        held.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        held.dedup_by_key(|h| h.1);
+        asserted.sort_unstable();
+        asserted.dedup();
         let mut came_on: Vec<&str> = Vec::new();
-        for &pin in &now {
+        for &pin in &asserted {
             let Some((id, action)) = parse_layer_pin(pin) else { continue };
             let pressed = !self.prev.contains(pin);
             match action {
-                LayerAction::Hold => held.push(id),
                 LayerAction::Toggle if pressed => {
                     if !self.latched.remove(id) {
                         self.latched.insert(id.to_string());
@@ -124,33 +195,67 @@ impl LayerStack {
                 _ => {}
             }
         }
-        self.prev = now.iter().map(|p| p.to_string()).collect();
+        self.prev = asserted.iter().map(|p| p.to_string()).collect();
 
-        let before = self.order.len();
+        let held_ids: Vec<(&str, f32)> = held.iter().map(|(_, id, l)| (*id, *l)).collect();
         let latched = &self.latched;
-        let is_on = |id: &str| latched.contains(id) || held.contains(&id);
-        self.order.retain(|id| is_on(id));
-        let mut changed = self.order.len() != before;
-        // Held layers come on in pin order, then the presses in order.
-        for id in held.iter().chain(came_on.iter()) {
-            if is_on(id) && !self.order.iter().any(|o| o.as_str() == *id) {
-                self.order.push(id.to_string());
-                changed = true;
+        let level_of = |id: &str| -> f32 {
+            if latched.contains(id) {
+                1.0
+            } else {
+                held_ids.iter()
+                    .filter(|(h, _)| *h == id)
+                    .map(|(_, l)| *l)
+                    .fold(0.0_f32, f32::max)
+            }
+        };
+        // The layers already on keep their place (the Steam stacking) with
+        // their levels refreshed; then the held layers in pin order, then the
+        // presses in order, at the end.
+        let before = std::mem::take(&mut self.order);
+        let mut new: Vec<(String, f32)> = Vec::new();
+        for (id, _) in before.clone() {
+            let l = level_of(&id);
+            if l > 0.0 {
+                new.push((id, l));
             }
         }
-        changed
+        for (id, _) in &held_ids {
+            if !new.iter().any(|(o, _)| o == id) {
+                new.push((id.to_string(), level_of(id)));
+            }
+        }
+        for id in &came_on {
+            if !new.iter().any(|(o, _)| o == id) {
+                new.push((id.to_string(), level_of(id)));
+            }
+        }
+        self.order = new;
+        self.order != before
     }
 }
 
-/// `base` with the settings of the layers in `order` (oldest first) written over
-/// it: the graph a tick runs while they are on. Layers the graph has no entry for
-/// (a layer being edited, a tab's layer after switching tabs) change nothing.
-pub(crate) fn apply(base: &ProcessingGraph, order: &[String]) -> ProcessingGraph {
+/// `base` with the settings of the layers in `order` (oldest first, each with
+/// its level) written over it: the graph a tick runs while they are on. Layers
+/// the graph has no entry for (a layer being edited, a tab's layer after
+/// switching tabs) change nothing.
+///
+/// A numeric setting is *blended*: the layer's level - how far the card
+/// holding it is pushed - moves the value from what is beneath the layer
+/// toward the layer's, so a trigger half-pulled gives a layer half its gyro
+/// speed, and letting go slides it back. A layer in modulation mode adds its
+/// shift to what is beneath it (and the level scales that shift); a
+/// non-numeric setting (a switch, a word, a curve, a card list) cannot be
+/// blended, so it flips with the layer at half way on.
+pub(crate) fn apply(base: &ProcessingGraph, order: &[(String, f32)]) -> ProcessingGraph {
     let mut nodes = base.nodes.clone();
-    for id in order {
+    for (id, w) in order {
+        if *w <= 0.0 {
+            continue;
+        }
         let Some(layer) = base.layers.iter().find(|l| &l.id == id) else { continue };
         for o in &layer.overrides {
-            set_param(&mut nodes, &o.path, &o.key, &o.value);
+            blend_param(&mut nodes, &o.path, &o.key, &o.value, o.base.as_ref(), layer.modulation, *w);
         }
     }
     // Fresh caches: a pad's settings (gyro speed, deadzone) are among what a
@@ -158,21 +263,144 @@ pub(crate) fn apply(base: &ProcessingGraph, order: &[String]) -> ProcessingGraph
     ProcessingGraph { nodes, layers: base.layers.clone(), ..Default::default() }
 }
 
-fn set_param(nodes: &mut [NodeSnap], path: &[usize], key: &str, value: &Value) -> bool {
+/// What a layer's value for param `key` lands on over the graph's current
+/// value: `modulation` makes a numeric `value` a shift to add, else the value
+/// to take; `w` (0..=1) is how far the layer is on, and blends toward that.
+/// `base` is the param's own value as the layer recorded it: a node keeps no
+/// param at its module's default, so a shift added to an omitted param starts
+/// from there.
+///
+/// A float blends by the level. An int (a tab index, a dropdown choice) steps
+/// through the whole values between the patch's own and the layer's as the
+/// level rises - it has no half state, but a trigger pulled further picks the
+/// next one. A list (a curve's points, its bends) is an absolute value in either
+/// mode - a shift has no meaning for a list - and eases elementwise toward the
+/// layer's, so the drawn curve and the value riding it move with the blend.
+/// Anything else - a switch, a word - is the layer's at half way on.
+fn blend_value(cur: Option<&Value>, value: &Value, base: Option<&Value>, modulation: bool, w: f32) -> Value {
+    if let (Some(c), Some(t)) = (
+        cur.filter(|v| v.is_f64()).and_then(|v| v.as_f64()).or_else(|| base.filter(|v| v.is_f64()).and_then(|v| v.as_f64())),
+        value.as_f64(),
+    ) {
+        let full = if modulation { c + t } else { t };
+        return Value::from(if w >= 1.0 { full } else { c + (full - c) * w as f64 });
+    }
+    if let (Some(c), Some(t)) = (int_of(cur).or_else(|| int_of(base)), int_of(Some(value))) {
+        let full = if modulation { c.wrapping_add(t) } else { t };
+        return Value::from(if w >= 1.0 { full } else { (c as f64 + (full - c) as f64 * w as f64).round() as i64 });
+    }
+    // A list eases in either mode: modulation is about numbers, and the UI keeps
+    // a list's setting absolute (a shift on a curve is nothing the module can
+    // read). Gating this on `!modulation` is what made an analog modulation layer
+    // swap its curve at half way on while its numbers slid.
+    let ca = cur.and_then(|v| v.as_array()).or_else(|| base.and_then(|v| v.as_array()));
+    if let (Some(ca), Some(va)) = (ca, value.as_array()) {
+        if let Some(out) = lerp_values(ca, va, w) {
+            return Value::Array(out);
+        }
+        // Lists that don't share their shape: a curve's points eased by
+        // reading the layer's curve off the patch's dot positions, and a
+        // list of numbers (a curve's bends) by reading it off the patch's
+        // positions along the list. Both morph; neither flips at half.
+        if let Some(out) = ease_values(ca, va, w) {
+            return Value::Array(out);
+        }
+    }
+    // Everything else (a switch, a word): binary at half way on.
+    if w >= 0.5 { value.clone() } else { cur.cloned().unwrap_or(Value::Null) }
+}
+
+/// An integer the graph holds as i64 or u64, widened.
+fn int_of(v: Option<&Value>) -> Option<i64> {
+    v.filter(|x| x.is_i64() || x.is_u64()).and_then(|x| x.as_i64().or_else(|| x.as_u64().map(|u| u as i64)))
+}
+
+/// Two equal-length number lists eased by `w`: every number, and every number
+/// inside every sublist (a curve's `[[x, y], …]` points). `None` when they
+/// aren't lists of numbers of the same length - the caller goes binary.
+fn lerp_values(a: &[Value], b: &[Value], w: f32) -> Option<Vec<Value>> {
+    if a.is_empty() || a.len() != b.len() {
+        return None;
+    }
+    a.iter().zip(b).map(|(x, y)| lerp_value(x, y, w)).collect()
+}
+
+fn lerp_value(a: &Value, b: &Value, w: f32) -> Option<Value> {
+    if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) {
+        return Some(Value::from(x + (y - x) * w as f64));
+    }
+    if let (Some(x), Some(y)) = (a.as_array(), b.as_array()) {
+        return lerp_values(x, y, w).map(Value::Array);
+    }
+    None
+}
+
+/// Two lists that don't share their length, eased by `w`: a curve's points
+/// (`[[x, y], …]`) morph with the layer's shape read off the patch's dot
+/// positions - every dot keeps its x and moves in y to where the layer's curve
+/// stands over it - and a plain list of numbers (a curve's bends) morphs with
+/// the layer's read off the same positions along the list. `None` for lists
+/// that aren't made of numbers - a card list, a list of words - which stay
+/// binary.
+fn ease_values(a: &[Value], b: &[Value], w: f32) -> Option<Vec<Value>> {
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    let pairs = |v: &[Value]| -> Option<Vec<[f64; 2]>> {
+        (v.len() >= 2).then(|| ()).and_then(|_| {
+            v.iter().map(|p| {
+                let p = p.as_array()?;
+                Some([p.first()?.as_f64()?, p.get(1)?.as_f64()?])
+            }).collect()
+        })
+    };
+    if let (Some(pa), Some(pb)) = (pairs(a), pairs(b)) {
+        // Piecewise-linear over the layer's points: its shape, read at the
+        // patch's x's. Outside its span the curve stands at its end, as the
+        // engine's own sampling does.
+        let at = |x: f64| -> f64 {
+            if x <= pb[0][0] { return pb[0][1]; }
+            if x >= pb[pb.len() - 1][0] { return pb[pb.len() - 1][1]; }
+            let i = pb.partition_point(|p| p[0] <= x).saturating_sub(1).min(pb.len() - 2);
+            let (p0, p1) = (pb[i], pb[i + 1]);
+            let t = (x - p0[0]) / (p1[0] - p0[0]).max(1e-9);
+            p0[1] + (p1[1] - p0[1]) * t
+        };
+        return Some(pa.iter().map(|p| Value::Array(vec![Value::from(p[0]), Value::from(p[1] + (at(p[0]) - p[1]) * w as f64)])).collect());
+    }
+    // A plain number list: read the layer's off the patch's positions along it.
+    let nums = |v: &[Value]| -> Option<Vec<f64>> { v.iter().map(|x| x.as_f64()).collect() };
+    let (na, nb) = (nums(a)?, nums(b)?);
+    let at = |i: usize| -> f64 {
+        if nb.len() == 1 || na.len() == 1 { return nb[0]; }
+        let t = i as f64 * (nb.len() - 1) as f64 / (na.len() - 1) as f64;
+        let i0 = t.floor() as usize;
+        let i1 = (i0 + 1).min(nb.len() - 1);
+        let f = t - i0 as f64;
+        nb[i0] + (nb[i1] - nb[i0]) * f
+    };
+    Some(na.iter().enumerate().map(|(i, x)| Value::from(x + (at(i) - x) * w as f64)).collect())
+}
+
+fn blend_param(nodes: &mut [NodeSnap], path: &[usize], key: &str, value: &Value, base: Option<&Value>, modulation: bool, w: f32) -> bool {
     let Some((&uid, rest)) = path.split_first() else { return false };
     let Some(node) = nodes.iter_mut().find(|n| n.node_uid == uid) else { return false };
     if rest.is_empty() {
-        // A card list keeps the patch's cards that switch layers.
-        let value = if flexinput_core::layers::is_card_list(key) {
-            flexinput_core::layers::merge_cards(node.params.get(key), value)
-        } else {
-            value.clone()
-        };
-        node.params.insert(key.to_string(), value);
+        if flexinput_core::layers::is_card_list(key) {
+            // A card list is not a number: it switches with the layer at half
+            // way on, and keeps the patch's cards that switch layers.
+            if w >= 0.5 {
+                let merged = flexinput_core::layers::merge_cards(node.params.get(key), value);
+                node.params.insert(key.to_string(), merged);
+            }
+            return true;
+        }
+        let new = blend_value(node.params.get(key), value, base, modulation, w);
+        node.params.insert(key.to_string(), new);
         return true;
     }
     let Some(sg) = node.inline_subgraph.as_mut() else { return false };
-    let changed = set_param(&mut sg.graph.nodes, rest, key, value);
+    let changed = blend_param(&mut sg.graph.nodes, rest, key, value, base, modulation, w);
     if changed {
         let inner = std::mem::take(&mut sg.graph);
         sg.graph = ProcessingGraph { nodes: inner.nodes, layers: inner.layers, ..Default::default() };
@@ -205,10 +433,10 @@ impl LayerRuntime {
         }
     }
 
-    /// After a tick, with the layer pins its cards held. Returns whether the graph
-    /// the next tick runs changed.
+    /// After a tick, with the layer pins its cards held, each with its level.
+    /// Returns whether the graph the next tick runs changed.
     pub(crate) fn after_tick(&mut self, pins: &[(String, f32)], base: &Arc<ProcessingGraph>) -> bool {
-        if pins.is_empty() && self.stack.prev.is_empty() {
+        if pins.is_empty() && self.stack.prev.is_empty() && self.stack.order.is_empty() {
             return false; // no card has touched a layer: the common case, for free
         }
         if !self.stack.update(pins) {
@@ -221,7 +449,7 @@ impl LayerRuntime {
 
     fn rebuild(&mut self, base: &Arc<ProcessingGraph>) {
         self.base = Some(base.clone());
-        let applies = self.stack.order().iter().any(|id| base.layers.iter().any(|l| &l.id == id));
+        let applies = self.stack.order().iter().any(|(id, _)| base.layers.iter().any(|l| &l.id == id));
         self.effective = applies.then(|| Arc::new(apply(base, self.stack.order())));
     }
 
@@ -246,10 +474,42 @@ mod tests {
         let mut s = LayerStack::default();
         let hold = layer_pin("a", LayerAction::Hold);
         assert!(s.update(&pins(&[&hold])));
-        assert_eq!(s.order(), ["a"]);
+        assert_eq!(s.ids(), ["a"]);
         assert!(!s.update(&pins(&[&hold])), "still held");
         assert!(s.update(&[]));
-        assert!(s.order().is_empty());
+        assert!(s.ids().is_empty());
+    }
+
+    /// A card in Analog mode passes the live deflection of its input onto the
+    /// layer's Hold pin: the layer comes on by how far the stick is pushed,
+    /// and its level rides down as the stick returns.
+    #[test]
+    fn a_held_layer_rides_the_analog_level_of_its_card() {
+        let mut s = LayerStack::default();
+        let hold = layer_pin("a", LayerAction::Hold);
+        // Nothing on the pin: no layer on.
+        assert!(!s.update(&[(hold.clone(), 0.0)]), "no layer on for nothing");
+        s.update(&[(hold.clone(), 0.5)]);
+        assert_eq!(s.ids(), ["a"]);
+        assert_eq!(s.order()[0].1, 0.5, "half way on");
+        s.update(&[(hold.clone(), 0.75)]);
+        assert_eq!(s.order()[0].1, 0.75, "further");
+        s.update(&[(hold.clone(), 0.0)]);
+        assert!(s.ids().is_empty(), "the stick is back: the layer is off");
+    }
+
+    /// A Toggle / On / Off pin is digital: an analog nudge below half is not a
+    /// press, so a stick pushed a little does not latch a layer.
+    #[test]
+    fn a_toggle_pin_needs_a_press_not_a_nudge() {
+        let mut s = LayerStack::default();
+        let t = layer_pin("a", LayerAction::Toggle);
+        s.update(&[(t.clone(), 0.4)]);
+        assert!(s.ids().is_empty(), "under half is not a press");
+        s.update(&[(t.clone(), 1.0)]);
+        s.update(&[]);
+        assert_eq!(s.ids(), ["a"], "a full press latches it, at full level");
+        assert_eq!(s.order()[0].1, 1.0);
     }
 
     #[test]
@@ -259,14 +519,14 @@ mod tests {
         s.update(&pins(&[&t]));
         s.update(&pins(&[&t])); // still the same press
         s.update(&[]);
-        assert_eq!(s.order(), ["a"], "on after the first press");
+        assert_eq!(s.ids(), ["a"], "on after the first press");
         s.update(&pins(&[&t]));
-        assert!(s.order().is_empty(), "off after the second");
+        assert!(s.ids().is_empty(), "off after the second");
         s.update(&pins(&[&layer_pin("b", LayerAction::On)]));
         s.update(&[]);
-        assert_eq!(s.order(), ["b"]);
+        assert_eq!(s.ids(), ["b"]);
         s.update(&pins(&[&layer_pin("b", LayerAction::Off)]));
-        assert!(s.order().is_empty());
+        assert!(s.ids().is_empty());
     }
 
     /// Steam's stacking: the layer on last is at the end, and wins.
@@ -275,10 +535,10 @@ mod tests {
         let mut s = LayerStack::default();
         s.request(&[("a".into(), true)]);
         s.request(&[("b".into(), true)]);
-        assert_eq!(s.order(), ["a", "b"]);
+        assert_eq!(s.ids(), ["a", "b"]);
         s.request(&[("a".into(), false)]);
         s.request(&[("a".into(), true)]);
-        assert_eq!(s.order(), ["b", "a"]);
+        assert_eq!(s.ids(), ["b", "a"]);
     }
 
     /// A chip clicked while a card holds a Toggle: the press isn't seen again, and
@@ -288,14 +548,14 @@ mod tests {
         let mut s = LayerStack::default();
         let t = layer_pin("a", LayerAction::Toggle);
         s.update(&pins(&[&t]));
-        assert_eq!(s.order(), ["a"]);
+        assert_eq!(s.ids(), ["a"]);
         s.request(&[("b".into(), true)]);
         s.update(&pins(&[&t]));
-        assert_eq!(s.order(), ["a", "b"], "the held Toggle isn't a second press");
+        assert_eq!(s.ids(), ["a", "b"], "the held Toggle isn't a second press");
         let hold = layer_pin("c", LayerAction::Hold);
         s.update(&pins(&[&t, &hold]));
         s.request(&[("c".into(), false)]);
-        assert!(s.order().contains(&"c".to_string()), "held by a card, it stays on");
+        assert!(s.ids().contains(&"c".to_string()), "held by a card, it stays on");
     }
 
     fn node(uid: usize, gain: f64) -> NodeSnap {
@@ -321,12 +581,12 @@ mod tests {
             graph: ProcessingGraph::new(vec![node(3, 1.0)]),
             outlet_locs: Vec::new(),
         }));
-        let set = |path: Vec<usize>, v: f64| crate::graph::LayerOverride { path, key: "gain".into(), value: Value::from(v) };
+        let set = |path: Vec<usize>, v: f64| crate::graph::LayerOverride { path, key: "gain".into(), value: Value::from(v), base: None };
         let base = ProcessingGraph {
             nodes: vec![node(1, 1.0), sub],
             layers: vec![
-                LayerSnap { id: "a".into(), overrides: vec![set(vec![1], 0.5), set(vec![7, 3], 2.0)] },
-                LayerSnap { id: "b".into(), overrides: vec![set(vec![1], 3.0)] },
+                LayerSnap { id: "a".into(), overrides: vec![set(vec![1], 0.5), set(vec![7, 3], 2.0)], ..Default::default() },
+                LayerSnap { id: "b".into(), overrides: vec![set(vec![1], 3.0)], ..Default::default() },
             ],
             ..Default::default()
         };
@@ -342,13 +602,322 @@ mod tests {
             }
             n.unwrap().params["gain"].as_f64().unwrap()
         };
-        let g = apply(&base, &["a".into(), "b".into()]);
+        let on = |ids: &[&str]| -> Vec<(String, f32)> {
+            ids.iter().map(|i| (i.to_string(), 1.0)).collect()
+        };
+        let g = apply(&base, &on(&["a", "b"]));
         assert_eq!(gain(&g, &[1]), 3.0, "the later layer wins");
         assert_eq!(gain(&g, &[7, 3]), 2.0, "inside the sub-patch");
-        let g = apply(&base, &["b".into(), "a".into()]);
+        let g = apply(&base, &on(&["b", "a"]));
         assert_eq!(gain(&g, &[1]), 0.5);
         assert_eq!(gain(&base, &[1]), 1.0, "the patch's own graph is untouched");
-        let g = apply(&base, &["gone".into()]);
+        let g = apply(&base, &on(&["gone"]));
         assert_eq!(gain(&g, &[1]), 1.0);
+    }
+
+    /// The runtime, end to end: a card in Analog mode holding a layer's pin
+    /// part way on blends the graph by that level, rides up and back down as
+    /// the input moves, and leaves the patch's own graph when released.
+    #[test]
+    fn the_runtime_blends_a_held_layer_by_its_level() {
+        let base = Arc::new(ProcessingGraph {
+            nodes: vec![node(1, 1.0)],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                overrides: vec![crate::graph::LayerOverride { path: vec![1], key: "gain".into(), value: Value::from(3.0), base: None }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let mut rt = LayerRuntime::default();
+        let hold = layer_pin("a", LayerAction::Hold);
+        let gain = |rt: &LayerRuntime| rt.graph(&base).nodes[0].params["gain"].as_f64().unwrap();
+        assert!(rt.after_tick(&[(hold.clone(), 0.5)], &base), "a new layer on: the graph changed");
+        assert_eq!(gain(&rt), 2.0, "1 + (3 - 1) * 0.5");
+        rt.after_tick(&[(hold.clone(), 1.0)], &base);
+        assert_eq!(gain(&rt), 3.0, "full");
+        rt.after_tick(&[(hold.clone(), 0.25)], &base);
+        assert_eq!(gain(&rt), 1.5, "back down");
+        assert!(!rt.after_tick(&[(hold.clone(), 0.25)], &base), "the same level: nothing to do");
+        rt.after_tick(&[], &base);
+        assert_eq!(gain(&rt), 1.0, "released: the patch's own");
+    }
+
+    /// Analog activation: a layer a card holds at half way on moves each numeric
+    /// setting half of the way from the patch's own value toward the layer's, and
+    /// a setting that isn't a number switches at half way on.
+    #[test]
+    fn an_analog_layer_blends_its_numbers_in() {
+        let set = |path: Vec<usize>, key: &str, v: Value| crate::graph::LayerOverride { path, key: key.into(), value: v, base: None };
+        let mut one = node(1, 1.0);
+        one.params.insert("mode".into(), Value::String("slow".into()));
+        let base = ProcessingGraph {
+            nodes: vec![one],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                overrides: vec![
+                    set(vec![1], "gain", Value::from(3.0)),
+                    set(vec![1], "mode", Value::String("fast".into())),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        assert_eq!(g.nodes[0].params["gain"].as_f64().unwrap(), 2.0, "1 + (3 - 1) * 0.5");
+        assert_eq!(g.nodes[0].params["mode"], Value::String("fast".into()), "a word switches at half");
+        let g = apply(&base, &[("a".into(), 0.25)]);
+        assert_eq!(g.nodes[0].params["gain"].as_f64().unwrap(), 1.5);
+        assert_eq!(g.nodes[0].params["mode"], Value::String("slow".into()), "under half, the patch's");
+        // An int (a tab index, a count) has no half state: it steps through the
+        // whole values between the patch's and the layer's as the layer comes on.
+        let mut int_node = node(1, 1.0);
+        int_node.params.insert("gain".into(), Value::from(1i64));
+        let base = ProcessingGraph {
+            nodes: vec![int_node],
+            layers: vec![LayerSnap { id: "a".into(), overrides: vec![set(vec![1], "gain", Value::from(3i64))], ..Default::default() }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        assert_eq!(g.nodes[0].params["gain"], Value::from(3i64), "on: the layer's");
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        assert_eq!(g.nodes[0].params["gain"], Value::from(2i64), "half way: the step between");
+        let g = apply(&base, &[("a".into(), 0.1)]);
+        assert_eq!(g.nodes[0].params["gain"], Value::from(1i64), "barely on: the patch's");
+    }
+
+    /// Modulation mode: a numeric setting is a shift added to what is beneath
+    /// the layer - and the analog level scales that shift, so a layer in
+    /// modulation mode fades its shift in as the trigger is pulled.
+    #[test]
+    fn a_modulation_layer_adds_its_shifts() {
+        let set = |path: Vec<usize>, v: f64| crate::graph::LayerOverride { path, key: "gain".into(), value: Value::from(v), base: None };
+        let base = ProcessingGraph {
+            nodes: vec![node(1, 1.0)],
+            layers: vec![LayerSnap { id: "a".into(), overrides: vec![set(vec![1], 2.0)], modulation: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        assert_eq!(gain_of(&g, 1), 3.0, "1 + 2, not 2");
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        assert_eq!(gain_of(&g, 1), 2.0, "half the shift: 1 + 2 * 0.5");
+        // A shift can take a value below its start.
+        let base = ProcessingGraph {
+            nodes: vec![node(1, 1.0)],
+            layers: vec![LayerSnap { id: "a".into(), overrides: vec![set(vec![1], -1.5)], modulation: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        assert_eq!(gain_of(&g, 1), -0.5);
+        // An int steps through the whole values as the trigger rises: a dropdown
+        // option 0 pushed toward 3 lands on 1, 2, 3 part way in.
+        let int_base = ProcessingGraph {
+            nodes: vec![node(1, 1.0)],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                overrides: vec![crate::graph::LayerOverride { path: vec![1], key: "gain".into(), value: Value::from(2i64), base: None }],
+                modulation: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut n = node(1, 1.0);
+        n.params.insert("gain".into(), Value::from(1i64));
+        let int_base = ProcessingGraph { nodes: vec![n], ..int_base };
+        let g = apply(&int_base, &[("a".into(), 1.0)]);
+        assert_eq!(g.nodes[0].params["gain"], Value::from(3i64), "1 + 2");
+        let g = apply(&int_base, &[("a".into(), 0.25)]);
+        assert_eq!(g.nodes[0].params["gain"], Value::from(2i64), "a quarter in: one step of the two");
+        let g = apply(&int_base, &[("a".into(), 0.0)]);
+        assert_eq!(g.nodes[0].params["gain"], Value::from(1i64), "off: the patch's own");
+    }
+
+    /// A shift adds to the value that is there now, not to the base recorded
+    /// when it was taken: the patch moved `gain` to 1.91 after the shift of
+    /// -0.8 was measured from the default 1.0, and the layer lands on 1.11. The
+    /// recorded base is the fallback for a param the graph omits - the number
+    /// the module runs on when it stores none - not an override of a value the
+    /// node has. Blending from it first is what let a preview land somewhere
+    /// the engine does not, and the shift get re-measured against the live
+    /// value and drift.
+    #[test]
+    fn a_shift_adds_to_the_value_that_is_there_now() {
+        let ov = |base: Option<Value>| crate::graph::LayerOverride { path: vec![1], key: "gain".into(), value: Value::from(-0.8), base };
+        let mut n = node(1, 1.91);
+        let base = ProcessingGraph {
+            nodes: vec![n.clone()],
+            layers: vec![LayerSnap { id: "a".into(), overrides: vec![ov(Some(Value::from(1.0)))], modulation: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        assert!((gain_of(&g, 1) - 1.11).abs() < 1e-9, "1.91 - 0.8, not the stale base's 1.0 - 0.8");
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        assert!((gain_of(&g, 1) - 1.51).abs() < 1e-9, "half the shift off the live value");
+        // With no param to speak of, the recorded base is what it starts from.
+        n.params.remove("gain");
+        let base = ProcessingGraph {
+            nodes: vec![n],
+            layers: base.layers,
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        assert!((g.nodes[0].params["gain"].as_f64().unwrap() - 0.2).abs() < 1e-9, "the recorded base is the fallback");
+    }
+
+    /// A curve's points ease toward the layer's by the analog level, so the drawn
+    /// curve and the value riding it move with the blend.
+    #[test]
+    fn a_curve_eases_toward_the_layer_by_the_level() {
+        let set = |v: Value| crate::graph::LayerOverride { path: vec![1], key: "points".into(), value: v, base: None };
+        let mut n = node(1, 1.0);
+        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [1.0, 1.0]]));
+        let base = ProcessingGraph {
+            nodes: vec![n],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                overrides: vec![set(serde_json::json!([[0.0, 1.0], [1.0, 0.0]]))],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        let pts = g.nodes[0].params["points"].as_array().unwrap();
+        let y0 = pts[0].as_array().unwrap()[1].as_f64().unwrap();
+        assert!((y0 - 0.5).abs() < 1e-6, "half way from 0.0 toward 1.0: {y0}");
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        assert_eq!(g.nodes[0].params["points"], serde_json::json!([[0.0, 1.0], [1.0, 0.0]]), "the layer's own at full");
+    }
+
+    /// A list is an absolute value in modulation mode too - a shift has no
+    /// meaning for a curve, and the UI keeps such a setting absolute - so an
+    /// analog layer in modulation mode eases the curve by its level, the same as
+    /// a plain layer. Gating the blend on `!modulation` swapped the curve at half
+    /// way on while the layer's numbers slid, and the live values jumped with it.
+    #[test]
+    fn a_modulation_layer_eases_its_curve_by_the_level() {
+        let mut n = node(1, 1.0);
+        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [1.0, 1.0]]));
+        let base = ProcessingGraph {
+            nodes: vec![n],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                modulation: true,
+                overrides: vec![crate::graph::LayerOverride { path: vec![1], key: "points".into(), value: serde_json::json!([[0.0, 1.0], [1.0, 0.0]]), base: None }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        assert_eq!(g.nodes[0].params["points"], serde_json::json!([[0.0, 0.5], [1.0, 0.5]]), "half way between, like a number in modulation mode");
+        // A morph across dot counts rides the level too.
+        let mut n = node(1, 1.0);
+        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [0.5, 0.0], [1.0, 1.0]]));
+        let base = ProcessingGraph {
+            nodes: vec![n],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                modulation: true,
+                overrides: vec![crate::graph::LayerOverride { path: vec![1], key: "points".into(), value: serde_json::json!([[0.0, 0.0], [1.0, 1.0]]), base: None }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        let got = g.nodes[0].params["points"].as_array().unwrap();
+        assert_eq!(got[1], serde_json::json!([0.5, 0.25]), "the middle dot rides half way up the layer's curve");
+    }
+
+    /// A layer curve that doesn't share the patch's dots morphs too: the layer's
+    /// shape is read off the patch's dot positions, so the drawn curve, the live
+    /// dot and the signal all slide over together instead of one jumping at half
+    /// way on. The bends morph the same way, read off the patch's positions along
+    /// the list.
+    #[test]
+    fn a_curve_morphs_when_the_layer_has_other_dots() {
+        let pts = |v: Value| crate::graph::LayerOverride { path: vec![1], key: "points".into(), value: v, base: None };
+        let bias = |v: Value| crate::graph::LayerOverride { path: vec![1], key: "biases".into(), value: v, base: None };
+        let mut n = node(1, 1.0);
+        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [1.0, 1.0]]));
+        n.params.insert("biases".into(), serde_json::json!([0.0]));
+        let base = ProcessingGraph {
+            nodes: vec![n],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                // A layer curve with three dots against the patch's two: a bend
+                // up in the middle.
+                overrides: vec![pts(serde_json::json!([[0.0, 0.0], [0.5, 1.0], [1.0, 1.0]])), bias(serde_json::json!([0.4, -0.4]))],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        let got = g.nodes[0].params["points"].as_array().unwrap();
+        // The patch's x's stand, and the layer's curve read over them: 0.0 at 0.0,
+        // 1.0 at 1.0 - eased halfway, the dots stay put; a dot standing under the
+        // layer's bend moves.
+        assert_eq!(got[0].as_array().unwrap()[1].as_f64().unwrap(), 0.0, "the layer's curve at x=0");
+        assert_eq!(got[1].as_array().unwrap()[1].as_f64().unwrap(), 1.0, "at x=1");
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        let got = g.nodes[0].params["points"].as_array().unwrap();
+        assert_eq!(got.len(), 2, "the patch's dots, not the layer's");
+        assert_eq!(got[0], serde_json::json!([0.0, 0.0]));
+        assert_eq!(got[1], serde_json::json!([1.0, 1.0]));
+        let bias = g.nodes[0].params["biases"].as_array().unwrap();
+        assert_eq!(bias.len(), 1, "the patch's bends keep their count");
+        // A patch with a dot under the layer's bend moves that dot: the morph is
+        // visible, not a swap.
+        let mut n = node(1, 1.0);
+        n.params.insert("points".into(), serde_json::json!([[0.0, 0.0], [0.5, 0.0], [1.0, 1.0]]));
+        let base = ProcessingGraph {
+            nodes: vec![n],
+            layers: vec![LayerSnap { id: "a".into(), overrides: vec![pts(serde_json::json!([[0.0, 0.0], [1.0, 1.0]]))], ..Default::default() }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        let got = g.nodes[0].params["points"].as_array().unwrap();
+        assert_eq!(got[1], serde_json::json!([0.5, 0.5]), "the middle dot rides the layer's curve up to it");
+        // A list of words stays binary, as it was.
+        let mut n = node(1, 1.0);
+        n.params.insert("labels".into(), serde_json::json!(["a", "b"]));
+        let base = ProcessingGraph {
+            nodes: vec![n],
+            layers: vec![LayerSnap { id: "a".into(), overrides: vec![crate::graph::LayerOverride { path: vec![1], key: "labels".into(), value: serde_json::json!(["a", "b", "c"]), base: None }], ..Default::default() }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 0.4)]);
+        assert_eq!(g.nodes[0].params["labels"], serde_json::json!(["a", "b"]), "a word list is no morph");
+    }
+
+    /// A shift on a param the node omits - a node keeps no param at its module's
+    /// default - blends from the base recorded on the override, landing on the
+    /// number the UI preview showed. RWS's `rws` at its default 1.0, shifted by
+    /// -0.8, gives 0.2.
+    #[test]
+    fn a_shift_on_an_omitted_param_adds_to_the_recorded_base() {
+        let mut one = node(1, 1.0);
+        one.params.remove("gain"); // the node omits it, standing at its default
+        let base = ProcessingGraph {
+            nodes: vec![one],
+            layers: vec![LayerSnap {
+                id: "a".into(),
+                overrides: vec![crate::graph::LayerOverride {
+                    path: vec![1],
+                    key: "gain".into(),
+                    value: Value::from(-0.8),
+                    base: Some(Value::from(1.0)),
+                }],
+                modulation: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let g = apply(&base, &[("a".into(), 1.0)]);
+        assert!((g.nodes[0].params["gain"].as_f64().unwrap() - 0.2).abs() < 1e-9, "1 + (-0.8)");
+        let g = apply(&base, &[("a".into(), 0.5)]);
+        assert!((g.nodes[0].params["gain"].as_f64().unwrap() - 0.6).abs() < 1e-9, "1 + (-0.8) * 0.5");
+    }
+
+    fn gain_of(g: &ProcessingGraph, uid: usize) -> f64 {
+        g.nodes.iter().find(|n| n.node_uid == uid).unwrap().params["gain"].as_f64().unwrap()
     }
 }

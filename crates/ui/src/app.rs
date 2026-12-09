@@ -55,8 +55,9 @@ mod threads;
 
 pub(crate) use chrome::*;
 pub(crate) use config_route::*;
-/// The pinned elements' field table, for a Style 2 pin to draw them from (`pin_style2`).
-pub(crate) use nav::{element_fields, field_hint};
+/// The pinned elements' field table, for a Style 2 pin to draw them from (`pin_style2`),
+/// and for a layer to read a param's default off (`layers::param_default`).
+pub(crate) use nav::{element_fields, field_hint, NAV_FIELD_ELEMENTS};
 // Re-exported at crate level by lib.rs, so it needs to stay `pub` here — the
 // glob above would otherwise narrow it to pub(crate).
 pub use chrome::render_app_icon;
@@ -1691,10 +1692,14 @@ impl eframe::App for FlexInputApp {
             }
             let canvas = &self.tabs[self.active_tab].canvas;
             // What the layers on, the one a chip previews and the one being edited
-            // change, for the canvas and the pins to tint in their colours.
+            // change, for the canvas and the pins to tint in their colours. A held
+            // layer's live level blends what it shows, so an analog card half-pulled
+            // previews its change half-in - it follows the engine's published levels,
+            // and the frame-by-frame repaint a live canvas asks for carries it.
             let active = flexinput_engine::active_layers();
+            let levels = flexinput_engine::active_layer_levels();
             let preview = crate::layers::previewed(ctx);
-            crate::layers::publish_tints(ctx, canvas.layer_tints(&active, preview.as_deref()));
+            crate::layers::publish_tints(ctx, canvas.layer_tints(&active, &levels, preview.as_deref()));
             crate::layers::publish_layer_list(
                 ctx,
                 crate::layers::layer_infos(&canvas.layers, &canvas.snarl),

@@ -249,6 +249,10 @@ pub struct Layer {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<LayerSetting>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub modulation: bool,          // numbers are shifts added to the patch's own values
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abs_settings: Vec<LayerSetting>,  // the absolutes modulation mode was switched from
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,    // unset: PALETTE by its place in its list
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -258,8 +262,20 @@ pub struct LayerSetting {
     pub path: Vec<usize>,          // node ids from the layer's own canvas down through sub-patches
     pub key: String,               // the param it sets
     pub value: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<serde_json::Value>,  // the param's own value a modulation shift was taken against
 }
 ```
+
+A layer in **modulation mode** (`modulation`) stores every numeric setting as a shift: the
+engine adds it to the value beneath the layer (`gain + 2`) instead of replacing it, and a card
+in Analog mode blends the shift in by how far its input is pushed. Enabling the mode records
+the shift from the patch's own value and keeps the absolute settings in `abs_settings`, so
+disabling it puts them back; a value the mode has no meaning for (a switch, a word, a curve,
+a card list) keeps its value in both modes, read as an absolute. A node keeps no param at its
+module's default, so when the param is missing the shift is taken against that default and the
+default is recorded in `base` - the engine adds its shift to the same number the preview
+started from. (`layers::toggle_modulation`, `layers::param_default`.)
 
 A layer's value for a module's card list (`mappings`, `zone_maps`, `lean_left`,
 `lean_right` - `flexinput_core::layers::CARD_LISTS`) is a diff by card id - `{"$cards":

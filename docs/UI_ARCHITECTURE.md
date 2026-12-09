@@ -383,7 +383,59 @@ Simplified preset-driven workflow:
   layers on from the Choose picker's Layers tab (`layer:{id}` pins, Hold / Toggle / On / Off;
   names from `macro_icons::layer_registry`). The graph carries the layers
   (`ProcessingGraph.layers`, `layers::engine_table`), and the engine switches them while the
-  patch runs (`flexinput_engine::layers`): the layer turned on last wins a setting two change
+  patch runs (`flexinput_engine::layers`): the layer turned on last wins a setting two change.
+  A card in **Analog** press mode carries its input's live push onto the layer's Hold pin and
+  the engine blends the layer's numbers in by how far it is pushed, so a trigger half-pulled
+  gives half the change and letting go slides it back; the Toggle / On / Off pins stay digital.
+  The engine publishes each layer's live level (`active_layer_levels`), and a shown value
+  blends by it (`Tint.level`, `Tint::blend`): a module on screen previews a trigger
+  half-pulled at half its change, frame by frame; an edit made on the blended value records
+  the layer's value at full (`hide_layer_values`).
+  Right-click › **Modulation mode** makes the layer shift the patch's values instead of
+  replacing them: its chip wears a `Δ`, every numeric setting becomes the shift from the
+  patch's own value (`layers::toggle_modulation`) and the absolutes are kept in
+  `Layer::abs_settings` so turning the mode off puts them back. Editing a modulation layer
+  shows the value the shift lands on (`put_settings`/`changed_settings` pass `modulation`), as
+  does a modulation layer showing over a module (`show_layer_values`); an edit there is
+  recorded back as a shift (`edit_layer_value`). A module's own menu that offers layers (a JSM
+  tab strip) reads the absolute value a modulation layer lands on (`layer_infos`).
+  Every consumer blends from the same base the engine does (`layers::shift_base`: the
+  node's value, the `base` recorded on the setting for a param the node omits, the
+  module's default) — reading the recorded base over a node's own value that has moved
+  since makes the preview land where the engine does not, and re-measuring a shift off
+  the live value drifts it.
+  **Modulation layers draw dashed** — chip, module frame (`mark_node`), tinted control
+  (`paint_tint`) — and their dashes march while the layer is on or being edited
+  (`dash_round_rect`, a time-based phase). A tinted control under a modulation layer wears a
+  delta chip (`+0.5`, scaled to the live level) and shows its line on hover
+  ("Aim: gain 2.5 → 3 (+0.5)", `tint_line`), as does the module's badge.
+  The chip and the **mod fill** ride the control's value, not its label: `field_rect`
+  finds the field's own rect from the rects bodies publish for the pad's focus glow
+  (`gp_nav_field_rects`, keyed by inner node and element), and where a body publishes
+  none (the full module body on the canvas) a labelled pill's split is measured from
+  the gamepad table's label, so the frame, the fill and the chip all sit on the number
+  cell. The fill maps the value range across that rect — logarithmically over a
+  decade-wide one (`band_frac`; Real World Scale's 0.01..50 puts its 1.0 mid-band) —
+  and marks where the patch's value stands, filled to where the layer lands it. Its
+  range comes from the gamepad table (`field_range`) or, where the table has none, the
+  widget's params (`Tint.lo/hi`: a knob's 0..1 / -1..1, a dropdown's option indices).
+- A **knob** under a modulation layer keeps its own dot: `show_layer_values` leaves
+  the param alone and publishes a `ModHint` (the base and where the shift lands) that
+  the body reads, and `draw_knob_mod_band` draws the shift from the dot along the
+  arc (a dial) or the track (an h/v fader) in the layer's colour.
+- The preview blends like the engine (`Tint::blend` mirrors `blend_value`): floats
+  lerp, ints step through the whole values as the layer comes on (no half option),
+  and lists of numbers (a curve's points, bends) ease elementwise - morphing by
+  reading the layer's off the patch's positions when the two curves don't share
+  their dots (`tint_ease_values`, the mirror of the engine's `ease_values`). A list
+  is absolute in modulation mode (a shift means nothing for a curve), so it eases
+  there too. So the
+  graph line, the live dot riding the widget's `points` (which `show_layer_values`
+  fills with the blend), and the signal the engine runs all slide together as an
+  analog layer comes on; the overlay (`curve_tint_keys`) stays the layer's target
+  curve in its colour, so the gap between the graph and the overlay reads how far
+  the layer is on and full on falls the two together. An edit of an eased list is
+  run back (`tint_unblend_values`) to the layer's full value.
 - Pinned widgets for parameter access
 - Gamepad navigation optimized
 

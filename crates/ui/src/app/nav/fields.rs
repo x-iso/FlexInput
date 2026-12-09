@@ -2700,6 +2700,37 @@ mod sp_item_tests {
     }
 }
 
+/// Every (module, element) pair `element_fields` answers with fields, in one
+/// list. A mirror of its arms (like `elem_has_fields` is): generated from them,
+/// so a param's table default can be looked up by module and param alone.
+pub(crate) const NAV_FIELD_ELEMENTS: &[(&str, &[&str])] = &[
+    ("display.oscilloscope", &["controls", "grid_row"]),
+    ("display.trigscope", &["controls", "grid_row"]),
+    ("generator.envelope", &["grid_options_row", "grid_row", "mode_row", "sustain_row", "time_row"]),
+    ("generator.oscillator", &["freq", "phase", "shape"]),
+    ("logic.counter", &["min_max", "mode", "range_mode", "step"]),
+    ("logic.delay", &["mode", "time"]),
+    ("logic.has_changed", &["hysteresis"]),
+    ("math.negate", &["unipolar"]),
+    ("math.quantize", &["factor", "mode"]),
+    ("module.area_mapper", &["analog", "border", "layers", "options", "press"]),
+    ("module.audio_stream_haptics", &["asth_amplitude", "asth_balance", "asth_bands_row", "asth_crossover", "asth_mode_row", "asth_pads_row", "asth_release", "asth_rumble_mix", "asth_swap_row", "asth_volume"]),
+    ("module.average", &["samples", "spike_mad"]),
+    ("module.dc_filter", &["decay_ms", "window_ms"]),
+    ("module.delay", &["ms"]),
+    ("module.menu", &["options"]),
+    ("module.response_curve", &["grid_options_row", "grid_row", "range_row", "scale_row"]),
+    ("module.sample_hold", &["mode"]),
+    ("module.selector", &["min_max", "mode", "range_mode", "step"]),
+    ("module.stick_rotation", &["deadzone", "field", "hold", "options", "sens", "stabilise", "takeover"]),
+    ("module.twoway_response_curve", &["grid_options_row", "grid_row", "hyst_row", "interp_row", "lane_toggle", "range_row", "scale_row"]),
+    ("module.vec_reshape", &["grid_row", "options_row", "range_row", "target_row"]),
+    ("module.vec_response_curve", &["grid_options_row", "grid_row", "range_row", "scale_row"]),
+    ("module.vec_to_deflection", &["angle_unit"]),
+    ("processing.gyro_3dof", &["accel_invert", "edge_turn", "gyro_invert", "hold_offset", "lean_threshold", "mode", "orient_drift", "orient_recenter", "orient_scale", "orient_source", "pointer_mode", "roll_mix", "steering_mode", "steering_opts"]),
+    ("processing.rws", &["field", "flick", "flick_aim", "flick_feel", "flick_opts", "flick_route", "flick_speed", "flick_view", "flick_zone", "gyro_scale", "measure", "rws", "scale", "stick_dps", "style", "suppress", "vh"]),
+];
+
 /// The fields of a pinned element, as the gamepad walks them and a Style 2 pin draws them
 /// (`pin_style2::render_fields`): label, param, range and step, in order - some depending on
 /// the node's params (a setting shown only while another is on). Empty for elements with no
