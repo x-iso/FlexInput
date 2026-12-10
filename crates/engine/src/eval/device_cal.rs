@@ -492,6 +492,15 @@ impl PadCalibration {
         )
     }
 
+    /// One pin as the engine's preprocessing runs it: a stick through its
+    /// centre, radial scale and deadzone, a trigger inside its calibrated range.
+    /// For anything reading a pad's RAW signals but wanting to show or gate on
+    /// what a patch actually receives — the card curve's live dot, a viewer's
+    /// readout — this is the one step those previews were missing.
+    pub fn pin(&self, pin_id: &str, sig: Signal) -> Signal {
+        post_process_device_pin(pin_id, sig, self.deadzone, 1.0, &self.cal, false)
+    }
+
     /// Where a trigger presses as a button - its point, but no nearer rest than `least` of its
     /// travel, the band round it, on the calibrated travel [`Self::trigger`] gives - and how
     /// long it waits out the band, in seconds: what "Digital triggers" steps a
@@ -1157,6 +1166,33 @@ pub(crate) fn touch_vectors(sigs: &mut BusMap) {
             };
             sigs.set_at(bus, xy, Signal::Vec2(v));
         }
+    }
+}
+
+#[cfg(test)]
+mod pad_calibration_preview_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn cal(params: &[(&str, Value)]) -> PadCalibration {
+        let mut p = HashMap::new();
+        for (k, v) in params {
+            p.insert(k.to_string(), v.clone());
+        }
+        PadCalibration::from_params(&p)
+    }
+
+    // A preview that reads a pad's RAW signals still lands where a patch gates:
+    // `pin` hands back the value the engine preprocesses to.
+    #[test]
+    fn a_pin_preview_takes_the_trigger_range_and_the_deadzone() {
+        // A pad whose trigger only travels to 0.125 raw (a Steam Controller's).
+        let c = cal(&[("ltrig_min", json!(0.0)), ("ltrig_max", json!(0.125)), ("deadzone", json!(0.2))]);
+        let half = c.pin("left_trigger", Signal::Float(0.0625)).as_float();
+        assert!((half - 0.5).abs() < 1e-4, "half a short pad's travel reads half: {half}");
+        assert!(c.pin("left_stick_x", Signal::Float(0.15)).as_float().abs() < 1e-4, "inside the deadzone");
+        let past = c.pin("left_stick_x", Signal::Float(0.3)).as_float();
+        assert!(past > 0.05 && past < 0.25, "rescaled from the deadzone edge: {past}");
     }
 }
 

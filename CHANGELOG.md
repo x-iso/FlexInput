@@ -3,6 +3,33 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.7] - 2026-12-10
+
+### Fixed
+
+- **A card on the trigger's digital pin now goes by its travel.** `btn_lt_dig` /
+  **RT (dig)** has no magnitude of its own, so a mapping card reading it kept its
+  curve and activation threshold inert: the press was the button, and backends
+  like SDL fire that button the moment the trigger leaves rest - a mouse click at
+  the first contact, whatever line was drawn. Where the pad reports the analog
+  trigger beside it, the card now reads that travel through its curve and gates on
+  the threshold, as it always has for the analog pin; on a digital-only pad (a
+  Switch Pro, a Joy-Con), which publishes no analog trigger at all, the button
+  stands on its own exactly as before.
+- **A card's curve preview showed the raw pad, its gate reads the calibrated
+  pad.** The live dot on a mapping card's Response curve graph read the device's
+  unprocessed pin, while the card's curve, threshold and gate all key off what
+  the patch receives: the trigger inside its calibrated range, the stick through
+  its centre, radial scale and deadzone. On a pad whose triggers travel only a
+  short raw range - a Steam Controller reaches ~0.1, not 1.0, and the trigger
+  calibration stretches that to full - the dot sat well below the activation
+  line the press had already crossed. It now runs through the same preprocessing
+  the engine does, so the dot, the line and the click agree.
+- **The accent dot on a card's Response curve section sat on the title.** A card
+  carrying a custom curve or threshold marks its section header with a dot, drawn
+  at a fixed 96 px into the row - right over the "Response curve" label, which is
+  wider than that. It now sits on the header's right edge.
+
 ## [0.18.6] - 2026-12-07
 
 ### Added

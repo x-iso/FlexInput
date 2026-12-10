@@ -173,6 +173,23 @@ pub(crate) fn analog_in_value(upstream: &PinSigs, pin_id: &str) -> Option<f32> {
     if analog_axis_for_cardinal(pin_id).is_some() {
         return Some(analog_cardinal_input_value(upstream, pin_id));
     }
+    // The trigger's DIGITAL twin carries its travel where the pad reports the
+    // analog pin next to it: backends fire L2/R2 the moment the trigger leaves
+    // rest, so a card with a curve and an activation threshold on `btn_lt_dig`
+    // / `btn_rt_dig` gates on the analog value riding beside it, the way the
+    // AutoMap's own digital↔analog trigger bridge does. A digital-only pad
+    // (Switch Pro, Joy-Con) publishes no analog pin, and there the button stays
+    // a plain button.
+    let twin = match pin_id {
+        "btn_lt_dig" => Some("left_trigger"),
+        "btn_rt_dig" => Some("right_trigger"),
+        _ => None,
+    };
+    if let Some(twin) = twin {
+        if let Some(v) = upstream.get(twin) {
+            return Some(sig_scalar(*v).clamp(0.0, 1.0));
+        }
+    }
     // A whole stick: how far it's pushed, any way.
     if let Some(v) = whole_stick_value(upstream, pin_id) {
         return Some(v.length().min(1.0));

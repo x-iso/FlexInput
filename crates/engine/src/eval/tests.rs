@@ -3052,6 +3052,124 @@ mod trigger_tests {
         n
     }
 
+    // The trigger's DIGITAL twin as the card's input, with a curve and
+    // threshold: the twin has no magnitude of its own, so the card reads the
+    // pad's analog travel next to it and gates on that through the curve.
+    #[test]
+    fn a_digital_trigger_card_goes_by_the_analog_travel_it_bridges() {
+        let dev = "pad";
+        // SDL reports the digital twin pressed the moment the trigger leaves
+        // rest; the analog pin is the one carrying the travel.
+        let run = |card: serde_json::Value, dig: bool, v: Option<f32>| {
+            let src = source_node(1, dev, 0.0);
+            let mut remap = empty_node(2, "module.remapper");
+            remap.params.insert("_automap_device_id".into(), Value::String(dev.into()));
+            remap.params.insert("mappings".into(), serde_json::json!([card]));
+            remap.input_sources = vec![Some((0, 0))];
+            remap.n_outputs = 1;
+            let sink = keymouse_sink_from_remap(3, 2);
+            let graph = ProcessingGraph { nodes: vec![src, remap, sink], ..Default::default() };
+            let mut sigs = HashMap::new();
+            if let Some(v) = v {
+                sigs.insert((dev.to_string(), "right_trigger".to_string()), Signal::Float(v));
+            }
+            sigs.insert((dev.to_string(), "btn_rt_dig".to_string()), Signal::Bool(dig));
+            let mut out = TickOutput::default();
+            eval_graph_tick(&graph, &mut HashMap::new(), &sigs, 0.016, &mut out);
+            out.sink_outputs
+                .get_pin("virtual.keymouse:0", "mouse_left")
+                .is_some_and(|s| s.as_bool())
+        };
+        let card = serde_json::json!({
+            "in": ["btn_rt_dig"], "out": ["mouse_left"],
+            "curve": [[0.0, 0.0], [1.0, 1.0]], "threshold": 0.5,
+        });
+        assert!(!run(card.clone(), true, Some(0.2)), "twin fired, travel short of the line");
+        assert!(run(card.clone(), true, Some(0.8)), "twin fired, travel past the line");
+        // The travel alone carries it: the digital flag is a derived copy of
+        // that travel, so where the pad reports travel, the line gates on it.
+        assert!(run(card, false, Some(0.8)), "travel past the line, flag behind");
+        // An analog pin that never publishes its twin keeps the legacy rule:
+        // the button stands on its own.
+        let only_dig = serde_json::json!({
+            "in": ["btn_rt_dig"], "out": ["mouse_left"], "threshold": 0.5,
+        });
+        assert!(run(only_dig, true, None), "no analog value: the button itself");
+        // No threshold at all: the twin is a plain button, as it always was.
+        let plain = serde_json::json!({ "in": ["btn_rt_dig"], "out": ["mouse_left"] });
+        assert!(run(plain, true, Some(0.05)), "no threshold: held while the twin is");
+    }
+
+    // An analog trigger on a card whose response curve carries a manual
+    // activation threshold: the mouse press starts at the threshold, in a
+    // digital press mode and in Analog alike — not at the first bit of travel.
+    #[test]
+    fn a_trigger_card_gates_its_mouse_press_at_the_threshold() {
+        let dev = "pad";
+        for mode in ["down", "analog"] {
+            let src = source_node(1, dev, 0.0);
+            let mut remap = empty_node(2, "module.remapper");
+            remap.params.insert("_automap_device_id".into(), Value::String(dev.into()));
+            remap.params.insert("mappings".into(), serde_json::json!([{
+                "in": ["right_trigger"], "out": ["mouse_left"], "mode": mode,
+                "curve": [[0.0, 0.0], [1.0, 1.0]], "threshold": 0.5,
+            }]));
+            remap.input_sources = vec![Some((0, 0))];
+            remap.n_outputs = 1;
+            let sink = keymouse_sink_from_remap(3, 2);
+            let graph = ProcessingGraph { nodes: vec![src, remap, sink], ..Default::default() };
+            let press = |dig: bool, v: f32, state: &mut HashMap<usize, NodeState>| {
+                let mut sigs = HashMap::new();
+                sigs.insert((dev.to_string(), "right_trigger".to_string()), Signal::Float(v));
+                sigs.insert((dev.to_string(), "btn_rt_dig".to_string()), Signal::Bool(dig));
+                let mut out = TickOutput::default();
+                eval_graph_tick(&graph, state, &sigs, 0.016, &mut out);
+                out.sink_outputs
+                    .get_pin("virtual.keymouse:0", "mouse_left")
+                    .is_some_and(|s| s.as_bool())
+            };
+            let mut state = HashMap::new();
+            assert!(!press(false, 0.0, &mut state), "{mode}: at rest");
+            assert!(!press(false, 0.2, &mut state), "{mode}: short of the line");
+            assert!(press(false, 0.8, &mut state), "{mode}: past the line");
+            // A hair of travel, with the pad's digital trigger twin already fired
+            // (as SDL reports it): the card reads the ANALOG pin, so the twin
+            // must not carry the press past the threshold.
+            assert!(!press(true, 0.05, &mut state), "{mode}: the twin must not bypass the line");
+            assert!(!press(false, 0.0, &mut state), "{mode}: released");
+        }
+    }
+
+    // Without a threshold, an analog trigger on a digital card is read as a
+    // button at HALF its travel (the Float→Bool coercion), not at the first
+    // contact: the activation line is what buys a lighter press point.
+    #[test]
+    fn a_trigger_card_without_a_threshold_presses_at_half_travel() {
+        let dev = "pad";
+        let src = source_node(1, dev, 0.0);
+        let mut remap = empty_node(2, "module.remapper");
+        remap.params.insert("_automap_device_id".into(), Value::String(dev.into()));
+        remap.params.insert("mappings".into(), serde_json::json!([{
+            "in": ["right_trigger"], "out": ["mouse_left"], "mode": "down",
+            "curve": [[0.0, 0.0], [1.0, 1.0]],
+        }]));
+        remap.input_sources = vec![Some((0, 0))];
+        remap.n_outputs = 1;
+        let sink = keymouse_sink_from_remap(3, 2);
+        let graph = ProcessingGraph { nodes: vec![src, remap, sink], ..Default::default() };
+        let press = |v: f32| {
+            let mut sigs = HashMap::new();
+            sigs.insert((dev.to_string(), "right_trigger".to_string()), Signal::Float(v));
+            let mut out = TickOutput::default();
+            eval_graph_tick(&graph, &mut HashMap::new(), &sigs, 0.016, &mut out);
+            out.sink_outputs
+                .get_pin("virtual.keymouse:0", "mouse_left")
+                .is_some_and(|s| s.as_bool())
+        };
+        assert!(!press(0.05), "a hair of travel stays released");
+        assert!(press(0.6), "half travel and past: held");
+    }
+
     // End-to-end: a zone mapped touch→mouse_left must drive the keymouse sink's
     // mouse_left pin (regression guard for "touch/click → mouse button does
     // nothing"). Exercises the full graph tick: tz node → touchmap bus → sink.

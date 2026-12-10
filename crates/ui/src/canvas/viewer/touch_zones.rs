@@ -1371,9 +1371,10 @@ pub(crate) fn mapping_card_curve_section(
         let tri = if open { "⏷" } else { "⏵" };
         painter.text(row.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER,
             format!("{tri} Response curve"), super::simple_bodies::label_font(), col);
-        // Accent dot: this card carries a custom curve and/or threshold.
+        // Accent dot: this card carries a custom curve and/or threshold. On the
+        // header's right edge, where it can't collide with the label at any font.
         if has_custom {
-            painter.circle_filled(row.left_center() + egui::vec2(96.0, 0.0), 2.5, accent);
+            painter.circle_filled(row.right_center() + egui::vec2(-6.0, 0.0), 2.5, accent);
         }
     }
     if resp.clicked() { open = !open; }
@@ -1693,15 +1694,48 @@ fn imu_scale_rows(
 
 /// Largest live analog-input magnitude across a mapping's in pins, read from
 /// every device behind the input (a Combiner can merge a MIDI port with a pad)
-/// — drives the editor's preview dot.
+/// — drives the editor's preview dot. Each pad is read through its
+/// [`PadCalibration`], because a card's curve, threshold and gate all key off
+/// the processed value the engine receives, not the raw one the pad reports:
+/// showing raw puts the dot short of a line the press has already crossed.
 pub(crate) fn live_analog_in_mag(
     live_signals: &std::collections::HashMap<(String, String), Signal>,
     devs: &[String],
     in_pins: &[String],
+    cals: &std::collections::HashMap<String, flexinput_engine::eval::PadCalibration>,
 ) -> Option<f32> {
+    let stock = flexinput_engine::eval::PadCalibration::default();
     devs.iter()
-        .filter_map(|d| live_analog_in_mag_one(live_signals, d, in_pins))
+        .filter_map(|d| live_analog_in_mag_one(live_signals, d, in_pins, cals.get(d).unwrap_or(&stock)))
         .reduce(f32::max)
+}
+
+#[cfg(test)]
+mod live_analog_mag_tests {
+    use super::*;
+
+    // The card's live dot sits where its gate reads: the trigger inside its
+    // calibrated range, not the raw travel the pad reports. A pad whose trigger
+    // only reaches ~0.1 raw would otherwise show the dot short of a line the
+    // press has already crossed.
+    #[test]
+    fn the_live_dot_follows_the_pads_trigger_range() {
+        let dev = "sdl:generic:sc".to_string();
+        let mut sigs = std::collections::HashMap::new();
+        sigs.insert((dev.clone(), "right_trigger".to_string()), Signal::Float(0.05));
+        let mut params = std::collections::HashMap::new();
+        params.insert("rtrig_min".to_string(), Value::from(0.0));
+        params.insert("rtrig_max".to_string(), Value::from(0.1));
+        let cals: std::collections::HashMap<_, _> = [(dev.clone(),
+            flexinput_engine::eval::PadCalibration::from_params(&params))].into_iter().collect();
+        let live = live_analog_in_mag(&sigs, &[dev.clone()], &["right_trigger".to_string()], &cals).unwrap();
+        assert!((live - 0.5).abs() < 1e-4, "half a short travel: {live}");
+        // A pad with nothing calibrated keeps the raw travel, as it always did.
+        let live = live_analog_in_mag(
+            &sigs, &[dev], &["right_trigger".to_string()],
+            &std::collections::HashMap::new()).unwrap();
+        assert!((live - 0.05).abs() < 1e-4, "{live}");
+    }
 }
 
 /// Largest live magnitude of a card's IMU inputs as the card reads them — over
@@ -1796,45 +1830,42 @@ fn live_analog_in_mag_one(
     live_signals: &std::collections::HashMap<(String, String), Signal>,
     dev: &str,
     in_pins: &[String],
+    cal: &flexinput_engine::eval::PadCalibration,
 ) -> Option<f32> {
     let mut best: Option<f32> = None;
+    let raw = |pin: &str| live_signals.get(&(dev.to_string(), pin.to_string())).copied();
+    // Sticks and triggers as the engine preprocesses them, so the dot sits
+    // where the card's gate reads.
+    let processed = |pin: &str| raw(pin).map(|s| cal.pin(pin, s));
     for p in in_pins {
         let v = if let Some((axis, sign)) = flexinput_engine::analog_axis_for_cardinal(p) {
-            live_signals.get(&(dev.to_string(), axis.to_string()))
+            processed(axis)
                 .map(|s| s.as_float())
                 .or_else(|| {
-                    // Vec2 fallback: some sources publish the stick as a Vec2
-                    // ("left_stick") rather than separate axis floats.
                     let (vpin, comp) = axis.rsplit_once('_')?;
-                    match live_signals.get(&(dev.to_string(), vpin.to_string()))? {
+                    match processed(vpin)? {
                         Signal::Vec2(v) => Some(if comp == "x" { v.x } else { v.y }),
                         _ => None,
                     }
                 })
                 .map(|r| (r * sign).clamp(0.0, 1.0))
-        } else if let Some((xa, ya)) = match p.as_str() {
-            "left_stick" => Some(("left_stick_x", "left_stick_y")),
-            "right_stick" => Some(("right_stick_x", "right_stick_y")),
-            _ => None,
-        } {
+        } else if matches!(p.as_str(), "left_stick" | "right_stick") {
             // A whole stick: how far it's pushed, any way.
-            let axis = |a: &str| live_signals.get(&(dev.to_string(), a.to_string())).map(|s| s.as_float());
-            match (axis(xa), axis(ya)) {
-                (Some(x), Some(y)) => Some(egui::vec2(x, y).length().min(1.0)),
-                _ => None,
+            match processed(p)? {
+                Signal::Vec2(v) => Some(v.length().min(1.0)),
+                _ => Some(raw(p.as_str())?.as_float().clamp(0.0, 1.0)),
             }
-        } else if matches!(p.as_str(), "left_trigger" | "right_trigger")
-            || flexinput_core::automap::TOUCH_PRESSURE_PINS.contains(&p.as_str())
-        {
-            live_signals.get(&(dev.to_string(), p.to_string()))
-                .map(|s| s.as_float().clamp(0.0, 1.0))
+        } else if matches!(p.as_str(), "left_trigger" | "right_trigger") {
+            processed(p).map(|s| s.as_float().clamp(0.0, 1.0))
+        } else if flexinput_core::automap::TOUCH_PRESSURE_PINS.contains(&p.as_str()) {
+            raw(p.as_str()).map(|s| s.as_float().clamp(0.0, 1.0))
         } else if let Some(press) = flexinput_core::automap::click_pressure_pin(p)
-            .and_then(|press| live_signals.get(&(dev.to_string(), press.to_string())))
+            .and_then(|press| raw(press))
         {
             // A trackpad click on a pad that reports its press: that press.
             Some(press.as_float().clamp(0.0, 1.0))
         } else if let Some(mp) = flexinput_core::midi::parse_pin(p) {
-            let get = |id: &str| live_signals.get(&(dev.to_string(), id.to_string())).copied();
+            let get = |id: &str| raw(id);
             match mp.note_companions() {
                 // A note's live value: aftertouch, else channel pressure, else
                 // velocity — while it sounds (the engine's `note_value`).

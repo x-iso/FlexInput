@@ -92,6 +92,9 @@ pub(crate) fn show_remapper_body(
     let upstream_devs: Vec<String> = if wired {
         remapper_upstream_device_ids(snarl, node_id, 0, automap_parent)
     } else { Vec::new() };
+    // Each pad's calibration, for reading a card's live input the way the
+    // engine gates on it (see `live_analog_in_mag`).
+    let pad_cals = super::controller3d::pad_cals_now(ui.ctx());
 
     let (phase, draft_input, draft_output, mappings, pressed_prev) = snarl.get_node(node_id)
         .map(|n| (
@@ -826,7 +829,7 @@ pub(crate) fn show_remapper_body(
                                     // Every device behind the input: behind a
                                     // Combiner the MIDI port isn't the first one.
                                     let live = live_analog_in_mag(
-                                        live_signals, &upstream_devs, &in_pins);
+                                        live_signals, &upstream_devs, &in_pins, &pad_cals);
                                     let live = match (live, live_imu_in_mag(
                                         ui.ctx(), live_signals, &upstream_devs, &working))
                                     {
@@ -913,6 +916,9 @@ pub(crate) fn show_map_action_body(
     let upstream_devs: Vec<String> = if wired {
         remapper_upstream_device_ids(snarl, node_id, 0, automap_parent)
     } else { Vec::new() };
+    // Each pad's calibration, for reading a card's live input the way the
+    // engine gates on it (see `live_analog_in_mag`).
+    let pad_cals = super::controller3d::pad_cals_now(ui.ctx());
 
     let (phase, draft_input, mappings, pressed_prev) = snarl.get_node(node_id)
         .map(|n| (
@@ -1370,7 +1376,7 @@ pub(crate) fn show_map_action_body(
                                 rv.observe(i, &result);
                                 // Its curve and threshold, as on a Remapper card.
                                 if card_analog {
-                                    let live = live_analog_in_mag(live_signals, &upstream_devs, &in_pins);
+                                    let live = live_analog_in_mag(live_signals, &upstream_devs, &in_pins, &pad_cals);
                                     let live = match (live, live_imu_in_mag(
                                         ui.ctx(), live_signals, &upstream_devs, &working))
                                     {
