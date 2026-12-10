@@ -45,6 +45,12 @@ pub struct NodeState {
     /// RWS Aim as a flick target: the flick pins cards held last tick, so a turn
     /// starts once per press.
     pub rws_turn_held: HashSet<String>,
+    /// RWS Aim: this tick's rotation from the stick sources (the flick's snap and
+    /// tracking, Stick aim and its catch-up, and a sweep's circled stick), in the
+    /// gyro rate units of the bus (`±1 == ±GYRO_REF_DPS`). Written by `compute_rws`,
+    /// read by `publish_map_output`, which decides with `rws_gyro_inject_gain`
+    /// whether any of it is wanted on the Map output's gyro axes.
+    pub rws_gyro_inject: glam::Vec2,
     /// Physical pad with its trigger click on (Calibration window), where the
     /// engine plays it: each trigger's crossing and click. Created on first use.
     pub trigger_clicks: Option<Box<crate::eval::TriggerClicks>>,

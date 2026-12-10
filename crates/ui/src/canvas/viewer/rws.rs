@@ -190,7 +190,7 @@ pub(crate) fn show_rws_body(
         let mut gs = gyro_scale;
         let text = format!("{gs:.3}");
         if super::curve_rows::real_pill(ui, node_id, "rws_gsc", cal[2], "gyro|gyro scale", &mut gs, &text, 0.0..=1000.0, 0.005,
-            "Map output: the pad's own gyro, for a game that aims with it. Wire the pad into\nthe Device input and the Map output on to the virtual pad; its gyro axes are\nmultiplied by this (and by Real World Scale). Calibrate it and the game turns\nas far as the pad does.", 1.0)
+            "Map output: the pad's own gyro, for a game that aims with it. Wire the pad into\nthe Device input and the Map output on to the virtual pad; its gyro axes are\nmultiplied by this (and by Real World Scale). Calibrate it and the game turns\nas far as the pad does. With the header's stick\u{2192}gyro on, the stick's own\nrotation joins these axes at this number alone.", 1.0)
         {
             if let Some(n) = Number::from_f64(gs as f64) { set.push(("gyro_scale", Value::Number(n))); }
         }
@@ -1342,6 +1342,23 @@ pub(crate) fn rws_map_flicks_header_toggle(
     resp.on_hover_text("Turn the flicks mapping cards send. While one RWS Aim on this tab has\nthis on, Remapper, Touch Zones, Lean, Virtual Menu and Area Mapper cards\ncan output a flick by a set angle, one per press: Choose → Keyboard & Mouse\nfor a mouse flick, Choose → Gamepad for a stick flick.\nIt goes out of the Flick pin if that's wired for the same kind, else the\nMouse or Stick output, through Scale but not RWS, like the flick stick.\nTick only one module per tab: each ticked one turns every flick.");
 }
 
+/// RWS Aim header toggle: the stick's own rotation joins the Map output's native gyro.
+pub(crate) fn rws_stick_gyro_header_toggle(
+    ui: &mut egui::Ui,
+    snarl: &mut Snarl<NodeData>,
+    node: NodeId,
+) {
+    let mut on = snarl.get_node(node)
+        .and_then(|n| n.params.get("stick_gyro")).and_then(|v| v.as_bool()).unwrap_or(false);
+    let resp = ui.checkbox(&mut on, egui::RichText::new("stick\u{2192}gyro").small());
+    if resp.changed() {
+        if let Some(n) = snarl.get_node_mut(node) {
+            n.params.insert("stick_gyro".into(), Value::Bool(on));
+        }
+    }
+    resp.on_hover_text("Aim a game that aims with the pad's own gyro using the stick. The\nflick's snap and tracking and Stick aim are added to the Map bus's\ngyro axes at Gyro Scale alone (not Real World Scale, which neither\npays), so the game turns its own gyro aim as if you had rotated the\npad that way. Needs the Device input wired and Map on to the virtual\npad - and don't wire the Mouse Move output to the same game as well.\nA Gyro sweep circles the stick into the gyro regardless: that is what\nmakes the 360\u{b0} easy to line up.");
+}
+
 /// The `flick_stick` values, in the order the dropdown and the gamepad cycle them:
 /// which of the pad's sticks the flick runs on, read off the Device bus. The first
 /// is the default, so a flick stick works off one AutoMap wire.
@@ -1482,7 +1499,7 @@ pub(crate) const RWS_PRESET_KEYS: &[&str] = &[
     "gyro_vh_ratio", "stick_vh_ratio",
     "flick_deadzone", "flick_smooth_ms", "flick_fwd_dz_deg", "flick_output",
     "flick_stabilise_ms", "flick_speed_ms", "flick_slow_lock",
-    "stick_aim_enabled", "stick_aim_rws", "suppress_source",
+    "stick_aim_enabled", "stick_aim_rws", "suppress_source", "stick_gyro",
 ];
 
 /// Write the node's RWS feel set to a `.fxrws` JSON preset. Includes a derived

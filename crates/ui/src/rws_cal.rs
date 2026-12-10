@@ -177,6 +177,15 @@ pub(crate) fn pad_name(snarl: &Snarl<NodeData>, node: NodeId) -> String {
     device.map(|i| wired(i)).unwrap_or_default()
 }
 
+/// Whether an RWS node's Device input is wired: with nothing on `Flick`, that bus is
+/// where its dropdown's flick stick is read, so the sweep can be circled with it.
+fn device_wired(snarl: &Snarl<NodeData>, node: NodeId) -> bool {
+    snarl
+        .get_node(node)
+        .and_then(|n| n.inputs.iter().position(|p| p.signal_type == flexinput_core::SignalType::AutoMap))
+        .is_some_and(|i| !snarl.in_pin(InPinId { node, input: i }).remotes.is_empty())
+}
+
 /// The session's step, from the node's params.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
@@ -250,8 +259,11 @@ pub(crate) fn show(ctx: &egui::Context, tabs: &mut [PatchTab], active: usize, ov
             theta,
             peak,
             // A JSM config turns the camera with whichever stick it maps; RWS Aim with the
-            // stick wired to its Flick input.
-            flick_wired: jsm || !snarl.in_pin(InPinId { node: id, input: 1 }).remotes.is_empty(),
+            // stick wired to its Flick input, or - with nothing wired there - the stick its
+            // dropdown picks off the pad on the Device input, which it circles likewise.
+            flick_wired: jsm
+                || !snarl.in_pin(InPinId { node: id, input: 1 }).remotes.is_empty()
+                || device_wired(snarl, id),
             result: if jsm {
                 crate::canvas::viewer::jsm_cal_last_result(ctx, id)
             } else {
@@ -539,6 +551,21 @@ mod tests {
         snarl.disconnect(OutPinId { node: src, output: 0 }, InPinId { node: rws, input: 0 });
         snarl.connect(OutPinId { node: src, output: 6 }, InPinId { node: rws, input: 3 });
         assert_eq!(pad_name(&snarl, rws), "DualSense", "the Device bus feeds the rotation");
+    }
+
+    // The sweep's prompt offers the stick whenever one is in reach: a wired `Flick`
+    // input, or - with nothing wired there - the stick the dropdown picks off the pad
+    // on the Device bus, which is the one the sweep circles into the gyro.
+    #[test]
+    fn the_sweep_prompt_offers_the_stick_a_device_bus_reaches() {
+        let mut snarl: Snarl<NodeData> = Snarl::new();
+        let rws = snarl.insert_node(egui::Pos2::ZERO, NodeData::from(&rws_desc()));
+        let flick = !snarl.in_pin(InPinId { node: rws, input: 1 }).remotes.is_empty();
+        assert!(!(flick || device_wired(&snarl, rws)), "nothing wired");
+        let gyro = flexinput_modules::all_modules().into_iter().map(|r| r.descriptor).find(|d| d.id == "processing.gyro_3dof").expect("registered");
+        let src = snarl.insert_node(egui::pos2(-300.0, 0.0), NodeData::from(&gyro));
+        snarl.connect(OutPinId { node: src, output: 6 }, InPinId { node: rws, input: 3 });
+        assert!(device_wired(&snarl, rws), "the Device bus carries the dropdown's stick");
     }
 
     // Each step draws, at a small screen and a large one, without panicking.

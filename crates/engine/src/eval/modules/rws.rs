@@ -128,7 +128,8 @@ pub(crate) fn eval_rws_node(
     start_bound_turns(snap, uid, state);
     let node_state = state.entry(uid).or_default();
     let out = rws_fit_outputs(compute_rws(&corrected, node_state, &snap.params, dt), snap.n_outputs);
-    publish_map_output(snap, uid, dev_sigs, collector_sigs, out.first().copied().flatten());
+    let inject = node_state.rws_gyro_inject;
+    publish_map_output(snap, uid, dev_sigs, collector_sigs, out.first().copied().flatten(), inject);
 
     // Publish the source-block for the flick stick (drained into `source_block`
     // at tick end, applied next tick — one tick stale, imperceptible at kHz).
@@ -521,6 +522,33 @@ pub fn rws_native_gyro_gain(params: &HashMap<String, Value>) -> (f32, f32, f32) 
     (k, k * pf("gyro_vh_ratio", 1.0).max(0.0), k)
 }
 
+/// The gain on the stick's own rotation, injected onto the Map bus's gyro axes as if
+/// the pad had turned that way: `(yaw, pitch)`, in the bus's rate units. It rides
+/// `gyro_scale` alone - never Real World Scale, and not the gyro's V/H bias - because
+/// a flick is 1:1 by nature and Stick aim carries its own `stick_aim_rws` and stick
+/// V/H bias already, so the conversion turns the game exactly as far as the module
+/// meant to turn it, only through the game's own gyro aim instead of the mouse.
+///
+/// Off unless `stick_gyro` asks for it (the header's "stick→gyro"), except during a
+/// sweep: a Gyro sweep has it on the swept axis alone, whatever the checkbox says, so
+/// circling the stick round its edge is a real part of that turn rather than degrees
+/// counted up that never reached the game.
+pub fn rws_gyro_inject_gain(params: &HashMap<String, Value>) -> (f32, f32) {
+    let pf = |k: &str, d: f32| params.get(k).and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(d);
+    let gs = pf("gyro_scale", 1.0).max(0.0);
+    let sweep = params.get("cal_measure").and_then(|v| v.as_str()).filter(|a| *a == "pitch" || *a == "yaw");
+    if let Some(axis) = sweep {
+        if params.get("cal_output").and_then(|v| v.as_str()) != Some("gyro") {
+            return (0.0, 0.0);
+        }
+        return if axis == "pitch" { (0.0, gs) } else { (gs, 0.0) };
+    }
+    if !params.get("stick_gyro").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return (0.0, 0.0);
+    }
+    (gs, gs)
+}
+
 /// The 2D motion the upstream AutoMap bus carries (see [`flexinput_core::automap::GYRO_2D_PIN`]),
 /// for an unwired Rotation input: the collector bus a 3DOF to 2D hands on, else the raw
 /// device's. `None` with no `Device` wire, as with nothing on it.
@@ -609,7 +637,10 @@ fn bus_flick_stick(
 /// The Map output: the Device input's bus handed on under `collector:{uid}`, its gyro
 /// scaled by [`rws_native_gyro_gain`] - for a game that aims with the pad's own gyro. None
 /// of that bus is handed on while the Device input is unwired (there is no bus to hand
-/// on). The module's own aim, the `Mouse Move (XY)` output, rides the bus as `mouse_move`
+/// on). `inject` is this tick's rotation from the stick sources, in the same rate units
+/// (see [`rws_gyro_inject_gain`]): it joins the gyro axes at its own gain, so a stick
+/// flick or Stick aim can aim a game whose only aim is its native gyro. The module's own
+/// aim, the `Mouse Move (XY)` output, rides the bus as `mouse_move`
 /// whatever the Device input does, so a Virtual KB/M wired to `Map` steers with it - as a
 /// JSM config's aiming does, by the same rule: the `mouse_move_x` / `_y` axis pins are
 /// left alone, so a sink wired to both the bus and the axes does not move twice.
@@ -619,6 +650,7 @@ fn publish_map_output(
     dev_sigs: &BusMap,
     collector_sigs: &mut BusMap,
     mouse: Option<Signal>,
+    inject: glam::Vec2,
 ) {
     let key = format!("collector:{uid}");
     let wired = ["_automap_device_id", "_automap_collector_id"]
@@ -627,9 +659,17 @@ fn publish_map_output(
     if wired {
         republish_bus_as_collector(snap, uid, dev_sigs, collector_sigs);
         let (yaw, pitch, roll) = rws_native_gyro_gain(&snap.params);
-        for (pin, k) in [("gyro_x", yaw), ("gyro_y", pitch), ("gyro_z", roll)] {
+        let (iyaw, ipitch) = rws_gyro_inject_gain(&snap.params);
+        // The axes the pad publishes, and only those: the bus key is written over, not
+        // cleared, so an axis invented here would latch its last value once the stick
+        // came back to rest. A game with no gyro axis to consume has nothing to aim.
+        for (pin, k, extra) in [
+            ("gyro_x", yaw, inject.x * iyaw),
+            ("gyro_y", pitch, inject.y * ipitch),
+            ("gyro_z", roll, 0.0),
+        ] {
             if let Some(v) = collector_sigs.get_pin(&key, &pin).map(|s| s.as_float()) {
-                collector_sigs.set_pin(&key, &pin, Signal::Float(v * k));
+                collector_sigs.set_pin(&key, &pin, Signal::Float(v * k + extra));
             }
         }
     }
@@ -681,6 +721,10 @@ pub(crate) fn compute_rws(
 
     let scale = pf("scale", 100.0);
     let mut rws = pf("rws", 1.0);
+    // This tick's rotation from the stick sources, degrees, whatever becomes of it: the
+    // Map output can hand it to the game's own gyro as if the pad had turned that way
+    // (see [`rws_gyro_inject_gain`], and `NodeState::rws_gyro_inject` for where it lands).
+    let mut inj = glam::Vec2::ZERO;
     let (flick_on, stick_aim) = rws_stick_uses(inputs, params);
     let flick_deadzone = pf("flick_deadzone", 0.85);
     let flick_smooth_ms = pf("flick_smooth_ms", 100.0);
@@ -734,7 +778,11 @@ pub(crate) fn compute_rws(
                         _ => glam::Vec2::ZERO,
                     };
                     let flick = state.rws_cal_flick.get_or_insert_with(Default::default);
-                    (rot.x * k + flick.rate([glam::Vec2::ZERO, stick], dt), 0.0)
+                    let stick_rate = flick.rate([glam::Vec2::ZERO, stick], dt);
+                    // And it turns the game through the gyro too, so a sweep the user
+                    // circles with the stick is measured against a game that really moved.
+                    inj.x += stick_rate * dt;
+                    (rot.x * k + stick_rate, 0.0)
                 }
             }
         } else {
@@ -785,6 +833,7 @@ pub(crate) fn compute_rws(
         reset_flick(state);
         0.0
     };
+    inj.x += flick_deg;
     if gated {
         gesture_after_flick(state, flick_stick.length());
     }
@@ -897,6 +946,7 @@ pub(crate) fn compute_rws(
                 dy += a_pitch * dt * scale;
                 sx += a_yaw / stick_max;
                 sy += a_pitch / stick_max;
+                inj += glam::Vec2::new(a_yaw, a_pitch) * dt;
             }
         }
     }
@@ -907,6 +957,7 @@ pub(crate) fn compute_rws(
     if catch != glam::Vec2::ZERO {
         dx += catch.x * scale;
         dy += catch.y * scale;
+        inj += catch;
         if dt > 0.0 {
             sx += catch.x / dt / stick_max;
             sy += catch.y / dt / stick_max;
@@ -948,6 +999,9 @@ pub(crate) fn compute_rws(
             sy = 0.0;
         }
     }
+
+    // In the bus's rate units, for `publish_map_output` to put on the gyro axes.
+    state.rws_gyro_inject = if dt > 0.0 { inj / (dt * GYRO_REF_DPS) } else { glam::Vec2::ZERO };
 
     let [view_a, view_b] = flick_view_now(state, flick_stick, flick_on, stick_aim, measuring, flick_output == "stick").encode();
     vec![

@@ -6553,6 +6553,130 @@ mod rws_tests {
         assert_eq!(pin("gyro_z"), Some(Signal::Float(0.0)), "and the roll");
     }
 
+    // What the injection is worth: Gyro Scale alone (no Real World Scale, no gyro V/H
+    // bias — the stick sources carry their own), off unless the header ticks it, and a
+    // sweep having it on the swept axis without being asked.
+    #[test]
+    fn the_gyro_injection_follows_the_toggle_and_the_swept_axis() {
+        let g = |pairs: &[(&str, serde_json::Value)]| rws_gyro_inject_gain(&params(pairs));
+        let gs = || ("gyro_scale", serde_json::json!(0.5));
+        assert_eq!(g(&[gs()]), (0.0, 0.0), "off until asked for");
+        assert_eq!(
+            g(&[gs(), ("stick_gyro", serde_json::json!(true)), ("rws", serde_json::json!(3.0)), ("gyro_vh_ratio", serde_json::json!(2.0))]),
+            (0.5, 0.5),
+            "Gyro Scale alone, both axes",
+        );
+        assert_eq!(
+            g(&[gs(), ("cal_measure", serde_json::json!("yaw")), ("cal_output", serde_json::json!("gyro"))]),
+            (0.5, 0.0),
+            "a Gyro sweep has it on the yaw alone, unticked",
+        );
+        assert_eq!(
+            g(&[gs(), ("cal_measure", serde_json::json!("yaw")), ("cal_output", serde_json::json!("mouse"))]),
+            (0.0, 0.0),
+            "a Mouse sweep drives no gyro at all",
+        );
+    }
+
+    // A Gyro sweep circled with the stick rather than turned with the wrists: the sweep's
+    // stick rate joins the Map bus's gyro yaw, so the game really moved by the degrees the
+    // sweep counted — the back-solve and the "circle the flick stick" prompt agree.
+    #[test]
+    fn a_gyro_sweep_circled_with_the_stick_turns_the_bus_too() {
+        let mut snap = rws_snap(35, "off");
+        snap.params.insert("cal_measure".into(), Value::String("yaw".into()));
+        snap.params.insert("cal_output".into(), Value::String("gyro".into()));
+        snap.params.insert("gyro_scale".into(), serde_json::json!(1.0));
+        snap.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+        let mut dev: BusMap = BusMap::default();
+        for (pin, v) in [("gyro_x", 0.0), ("gyro_y", 0.3), ("gyro_z", 0.4)] {
+            dev.insert(("pad".to_string(), pin.to_string()), Signal::Float(v));
+        }
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let stick = |deg: f32| Some(Signal::Vec2(glam::Vec2::new(deg.to_radians().sin(), deg.to_radians().cos())));
+        let yaw = |c: &BusMap| match c.get_pin("collector:35", &"gyro_x").copied() {
+            Some(Signal::Float(f)) => f,
+            o => panic!("gyro_x: {o:?}"),
+        };
+        // Out straight up: pushing out only picks the angle, it turns nothing.
+        eval_rws_node(&snap, 35, &[None, stick(0.0)], &dev, &mut c, &mut state, 0.01);
+        assert_eq!(yaw(&c), 0.0, "the push alone is no sweep");
+        // Then 5° round the edge. Of the sweep, a fifth (the smoothing window) is paid
+        // out this tick: 2° in 10 ms = 200 °/s = 0.1 in the bus's rate units.
+        eval_rws_node(&snap, 35, &[None, stick(5.0)], &dev, &mut c, &mut state, 0.01);
+        assert!((yaw(&c) - 0.1).abs() < 1e-5, "the stick's sweep joins the gyro yaw: {}", yaw(&c));
+        assert_eq!(c.get_pin("collector:35", &"gyro_y").copied(), Some(Signal::Float(0.0)), "the vertical is still blocked");
+        assert_eq!(c.get_pin("collector:35", &"gyro_z").copied(), Some(Signal::Float(0.0)), "and the roll");
+    }
+
+    // The toggle in play: a flick's snap joins the bus's gyro yaw at Gyro Scale alone.
+    #[test]
+    fn the_stick_gyro_toggle_puts_a_flick_on_the_gyro_axes() {
+        let run = |stick_gyro: bool| -> (f32, f32, f32) {
+            let mut snap = rws_snap(36, "off");
+            snap.params.insert("gyro_scale".into(), serde_json::json!(2.0));
+            snap.params.insert("rws".into(), serde_json::json!(3.0));
+            snap.params.insert("scale".into(), serde_json::json!(1.0));
+            snap.params.insert("flick_smooth_ms".into(), serde_json::json!(0.0));
+            snap.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+            if stick_gyro {
+                snap.params.insert("stick_gyro".into(), Value::Bool(true));
+            }
+            let mut dev: BusMap = BusMap::default();
+            for (pin, v) in [("gyro_x", 0.1), ("gyro_y", 0.2), ("gyro_z", 0.3)] {
+                dev.insert(("pad".to_string(), pin.to_string()), Signal::Float(v));
+            }
+            let mut c: BusMap = BusMap::default();
+            let mut state = HashMap::new();
+            let inputs = [Some(Signal::Vec2(glam::Vec2::ZERO)), stick_at(90.0)];
+            eval_rws_node(&snap, 36, &inputs, &dev, &mut c, &mut state, 0.01);
+            let f = |p: &str| match c.get_pin("collector:36", &p).copied() {
+                Some(Signal::Float(v)) => v,
+                o => panic!("{p}: {o:?}"),
+            };
+            (f("gyro_x"), f("gyro_y"), f("gyro_z"))
+        };
+        // Unticked: the pad's own gyro at scale × rws, and nothing from the stick.
+        let off = run(false).0;
+        assert!((off - 0.6).abs() < 1e-5, "off: gyro_x {off}");
+        // Ticked: the 90° snap is 9000 °/s, 4.5 in rate units, at Gyro Scale 2.0 — and
+        // Real World Scale keeps its hands off it, as no flick pays RWS. The other axes
+        // are the pad's alone: a flick turns no pitch and no roll.
+        let (x, y, z) = run(true);
+        assert!((x - 9.6).abs() < 1e-4, "ticked: gyro_x {x}");
+        assert!((y - 1.2).abs() < 1e-5, "gyro_y {y}");
+        assert!((z - 1.8).abs() < 1e-5, "gyro_z {z}");
+    }
+
+    // Stick aim the same way, on the axis it actually points: pushed straight up with
+    // the flick off, its whole rate is pitch, and that is what reaches the gyro bus.
+    #[test]
+    fn the_stick_gyro_toggle_puts_stick_aim_on_the_gyro_axes() {
+        let mut snap = rws_snap(37, "off");
+        snap.params.insert("stick_gyro".into(), Value::Bool(true));
+        snap.params.insert("flick_output".into(), Value::String("mouse".into()));
+        snap.params.insert("stick_aim_enabled".into(), Value::Bool(true));
+        snap.params.insert("stick_out_dps".into(), serde_json::json!(200.0));
+        snap.params.insert("gyro_scale".into(), serde_json::json!(2.0));
+        snap.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+        let mut dev: BusMap = BusMap::default();
+        for pin in ["gyro_x", "gyro_y"] {
+            dev.insert(("pad".to_string(), pin.to_string()), Signal::Float(0.0));
+        }
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let inputs = [Some(Signal::Vec2(glam::Vec2::ZERO)), Some(Signal::Vec2(glam::Vec2::new(0.0, 1.0)))];
+        eval_rws_node(&snap, 37, &inputs, &dev, &mut c, &mut state, 0.01);
+        let f = |p: &str| match c.get_pin("collector:37", &p).copied() {
+            Some(Signal::Float(v)) => v,
+            o => panic!("{p}: {o:?}"),
+        };
+        // 200 °/s at full tilt = 0.1 in rate units, times Gyro Scale 2.0.
+        assert!((f("gyro_y") - 0.2).abs() < 1e-5, "stick aim's pitch on the gyro: {}", f("gyro_y"));
+        assert_eq!(f("gyro_x"), 0.0, "nothing pushed sideways");
+    }
+
     fn flick_params(smooth_ms: f32, scale: f32, rws: f32) -> HashMap<String, serde_json::Value> {
         params(&[
             ("flick_output", serde_json::json!("both")),

@@ -5,6 +5,24 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ## [0.18.7] - 2026-12-10
 
+### Added
+
+- **RWS Aim can lend its stick to a game that aims with the pad's own gyro.** The
+  header's **stick→gyro**: the flick's snap and tracking, and Stick aim, are added
+  to the `Map` bus's gyro axes at the calibrated **Gyro Scale** alone — not Real
+  World Scale, which neither a flick nor Stick aim pays, and not the gyro's V/H
+  bias, the stick sources carrying their own — so the game turns its own gyro aim
+  exactly as far as the module meant to turn it, through the game's settings rather
+  than a synthetic mouse. Needs the pad in **Device** and **Map** on to the virtual
+  pad; wire **Mouse Move (XY)** into the same game as well and it moves twice.
+- **The Gyro sweep circles the stick into the gyro on its own.** Choosing **Gyro**
+  in Real World Calibration has the flick stick's rolling feed the gyro's yaw
+  whether or not the header ticks it, on the swept axis alone: the 360° can be
+  turned mostly with the stick and lined up with the wrists, and every degree the
+  sweep counts is a degree the game really moved, which is what the back-solve
+  needs. The prompt now says so whenever a stick is in reach — a wired **Flick**
+  input or the one picked on **Flickstick in/out**.
+
 ### Fixed
 
 - **A card on the trigger's digital pin now goes by its travel.** `btn_lt_dig` /

@@ -1958,9 +1958,13 @@ impl<'a> SnarlViewer<NodeData> for FlexViewer<'a> {
                 feedback_override_header_toggle(ui, snarl, node);
             }
 
-            // RWS Aim: whether this module turns the flicks mapping cards send.
+            // RWS Aim: whether this module turns the flicks mapping cards send, and
+            // whether the stick's own rotation joins the Map output's native gyro.
             if is_rws {
-                rws_map_flicks_header_toggle(ui, snarl, node);
+                ui.horizontal(|ui| {
+                    rws_map_flicks_header_toggle(ui, snarl, node);
+                    rws_stick_gyro_header_toggle(ui, snarl, node);
+                });
             }
 
             // JSM Config: pass the rest of the pad through, or only what the config says.

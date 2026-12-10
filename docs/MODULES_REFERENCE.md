@@ -531,7 +531,8 @@ pub struct ModuleDescriptor {
     (`±1 == ±GYRO_REF_DPS` = ±2000 °/s). Unwired with a 3DOF to 2D on the
     `Device` bus, the module steers with that module's own 2D motion.
   - Input 1: `Flick` (Vec2, optional) — stick position for flick-stick and
-    Stick aim.
+    Stick aim. Unwired, the stick picked on the **Flickstick in/out** row is read
+    off the `Device` bus, and a Gyro sweep can be circled with it too.
   - Input 2: `Flick On` (Bool, optional; unwired = on, added to older nodes on
     load) — a mode-shift control for everything done with the Flick stick: off
     turns off the flick, Stick aim and the stick's suppression, so the stick
@@ -574,6 +575,15 @@ pub struct ModuleDescriptor {
   - `stick_aim_enabled: bool`, `stick_aim_rws: f32` — Stick aim on the Flick
     stick (inside the flick deadzone while the flick is on, else full range), at
     `stick_out_dps × stick_aim_rws` at full tilt and the stick V/H bias on pitch.
+  - `stick_gyro: bool` (default off; **stick→gyro** in the header) — route the
+    stick's own rotation into the Map output's native gyro: the flick's snap and
+    tracking and Stick aim are added to the bus's `gyro_x` / `gyro_y` at
+    `gyro_scale` alone (not `rws`, which neither a flick nor Stick aim pays, and not
+    the gyro V/H bias — the stick sources carry their own), so a game whose only aim
+    is its own gyro is aimed by the stick. Needs `Device` wired and `Map` on to the
+    virtual pad; wire `Mouse Move (XY)` to the same game as well and it moves twice.
+    A **Gyro** sweep adds the sweep's circled stick regardless of the toggle, on the
+    swept axis alone — see the calibration note below.
   - `flick_speed_ms: f32` (default 0 = off) — speed gate: each push out of the
     centre (past 10%) is a gesture. Reaching the flick deadzone within this time
     is a flick — the Stick aim held back on the way out is discarded and Stick

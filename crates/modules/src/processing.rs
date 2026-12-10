@@ -704,6 +704,9 @@ impl Module for Gyro3DOFModule {
 // flick_smooth_ms, flick_stabilise_ms, flick_fwd_dz_deg, flick_output,
 // stick_aim_enabled, stick_aim_rws, suppress_source. `stick_out_dps` is the game's
 // turn rate at full stick, and Stick aim turns at it times `stick_aim_rws`.
+// `stick_gyro` (the header's "stick→gyro") also adds that stick rotation to the
+// Map bus's gyro axes, at `gyro_scale` alone, to aim a game whose only aim is its
+// own gyro; a Gyro sweep does that for the sweep's stick rolling with or without it.
 #[derive(Default)]
 pub struct RwsModule;
 
