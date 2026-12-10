@@ -297,6 +297,80 @@ pub fn find_automap_device_ids_for_viewer(
     out
 }
 
+/// The canonical pins the bus feeding `node`'s AutoMap `input_idx` carries that no
+/// physical device ever publishes — the ones bus-shaping modules **add** to the bus
+/// they hand on (`automap::bus_extra_pins`): `gyro_2d` from a 3DOF to 2D, `mouse_move`
+/// from RWS Aim. They never appear in `last_signals` (raw device signals only), so a
+/// picker that lists only what the upstream pad carries misses them; the Response Curve
+/// uses this to offer a module's own output alongside the pad's signals. Follows the
+/// same chain as [`find_automap_device_ids_for_viewer`] (through a Fork/Selector's
+/// passthrough, every Combiner port, and an inlet back to the parent snarl), stopping
+/// at the `device.source`s whose pins the carried test already covers.
+pub fn automap_bus_extra_pins(
+    snarl: &Snarl<NodeData>,
+    node_id: NodeId,
+    input_idx: usize,
+    parent: Option<&crate::canvas::viewer::AutomapGlowParent<'_>>,
+) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    let pin = snarl.in_pin(InPinId { node: node_id, input: input_idx });
+    if let Some(&src) = pin.remotes.first() {
+        automap_chain_extra_pins(snarl, src, parent, 0, &mut out);
+    }
+    out
+}
+
+fn automap_chain_extra_pins(
+    snarl: &Snarl<NodeData>,
+    src: OutPinId,
+    parent: Option<&crate::canvas::viewer::AutomapGlowParent<'_>>,
+    depth: u32,
+    out: &mut Vec<&'static str>,
+) {
+    if depth > 16 {
+        return;
+    }
+    let Some(node) = snarl.get_node(src.node) else { return };
+    for p in flexinput_core::automap::bus_extra_pins(&node.module_id) {
+        if !out.contains(p) {
+            out.push(p);
+        }
+    }
+    // A physical pad is the source; its own pins are matched by the carried test.
+    if node.module_id == "device.source" {
+        return;
+    }
+    let automap_inputs: Vec<usize> = node.inputs.iter().enumerate()
+        .filter(|(_, p)| p.signal_type == SignalType::AutoMap)
+        .map(|(i, _)| i)
+        .collect();
+    let upstream_of = |i: usize| snarl.in_pin(InPinId { node: src.node, input: i }).remotes.first().copied();
+    // An inlet continues in the parent snarl, where the module that feeds it sits.
+    if node.module_id == "subpatch.inlet" {
+        if let (Some(p), Some(pin_idx)) = (parent, node.params.get("pin_index").and_then(|v| v.as_u64())) {
+            let outer_in = p.snarl.in_pin(InPinId { node: p.subpatch_node_id, input: pin_idx as usize });
+            if let Some(&up) = outer_in.remotes.first() {
+                automap_chain_extra_pins(p.snarl, up, p.prev, depth + 1, out);
+            }
+        }
+        return;
+    }
+    // A Combiner's bus is the union of its ports, so every port can contribute.
+    if node.module_id == "module.automap_combiner" {
+        for i in automap_inputs {
+            if let Some(up) = upstream_of(i) {
+                automap_chain_extra_pins(snarl, up, parent, depth + 1, out);
+            }
+        }
+        return;
+    }
+    // Everything else (passthroughs, Fork/Selector, a Response Curve…) feeds from
+    // its first AutoMap input: keep walking back to the module that shaped it.
+    if let Some(up) = automap_inputs.first().and_then(|&i| upstream_of(i)) {
+        automap_chain_extra_pins(snarl, up, parent, depth + 1, out);
+    }
+}
+
 /// Public helper for the viewer: resolve an AutoMap chain back to the
 /// originating physical device id (or a sensible fallback) for UI capture.
 /// Returns `Some(device_id)` when resolved, or `None` when not wired.
@@ -2488,6 +2562,51 @@ mod subpatch_bus_tests {
 
     fn wire(s: &mut Snarl<NodeData>, from: NodeId, o: usize, to: NodeId, i: usize) {
         s.connect(OutPinId { node: from, output: o }, InPinId { node: to, input: i });
+    }
+
+    /// A Response Curve behind a bus-shaping module can pick the pin that module
+    /// puts on the bus (`gyro_2d` from a 3DOF to 2D, `mouse_move` from RWS Aim),
+    /// which no pad publishes — and a bare pad adds nothing.
+    #[test]
+    fn a_curve_behind_a_bus_module_sees_the_pins_it_adds() {
+        use SignalType::{AutoMap as A, Bool, Vec2};
+        let p = egui::Pos2::ZERO;
+        let pad = || {
+            let mut n = node("device.source", &[], &[A]);
+            n.params.insert("device_id".into(), json!("gilrs:pad:0"));
+            n.params.insert("output_pin_ids".into(), json!(["automap_pass"]));
+            n
+        };
+        let curve = |s: &mut Snarl<NodeData>| s.insert_node(p, node("module.automap_response_curve", &[A], &[A]));
+
+        // pad → 3DOF (AutoMap in 0, Map out 6) → curve
+        let mut s = Snarl::new();
+        let dev = s.insert_node(p, pad());
+        let dof = s.insert_node(p, node("processing.gyro_3dof",
+            &[A, Bool, Vec2, Vec2, Vec2, Vec2, Vec2, Vec2],
+            &[Vec2, Vec2, Vec2, Vec2, Bool, Vec2, A]));
+        let c1 = curve(&mut s);
+        wire(&mut s, dev, 0, dof, 0);
+        wire(&mut s, dof, 6, c1, 0);
+        let extra = automap_bus_extra_pins(&s, c1, 0, None);
+        assert!(extra.contains(&flexinput_core::automap::GYRO_2D_PIN), "3DOF adds gyro_2d: {extra:?}");
+
+        // pad → RWS Aim (AutoMap in 3, Map out 3) → curve
+        let mut s2 = Snarl::new();
+        let dev2 = s2.insert_node(p, pad());
+        let rws = s2.insert_node(p, node("processing.rws", &[Vec2, Vec2, Bool, A], &[Vec2, Vec2, Vec2, A]));
+        let c2 = curve(&mut s2);
+        wire(&mut s2, dev2, 0, rws, 3);
+        wire(&mut s2, rws, 3, c2, 0);
+        let extra2 = automap_bus_extra_pins(&s2, c2, 0, None);
+        assert!(extra2.contains(&flexinput_core::automap::MOUSE_MOVE_PIN), "RWS adds mouse_move: {extra2:?}");
+
+        // pad → curve straight: no module, nothing extra.
+        let mut s3 = Snarl::new();
+        let dev3 = s3.insert_node(p, pad());
+        let c3 = curve(&mut s3);
+        wire(&mut s3, dev3, 0, c3, 0);
+        assert!(automap_bus_extra_pins(&s3, c3, 0, None).is_empty(), "a bare pad adds no bus pin");
     }
 
     /// An AutoMap curve republishes the bus it reshapes: it is stamped with the

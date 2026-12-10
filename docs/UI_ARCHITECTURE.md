@@ -381,7 +381,19 @@ Simplified preset-driven workflow:
   layer on Done editing (`disarm_layer`), and the patch's own come back. While armed the
   canvas keeps its undo history aside and saves use `Canvas::base_snarl`. Cards turn
   layers on from the Choose picker's Layers tab (`layer:{id}` pins, Hold / Toggle / On / Off;
-  names from `macro_icons::layer_registry`). The graph carries the layers
+  names from `macro_icons::layer_registry`). The **Layer Activator** module (`module.layer_activator`)
+  is the wired-input way in: it lists the layers of the canvas it sits on — `Canvas::show`
+  publishes that canvas's prefix (`set_layer_canvas_prefix`), and the body reads its level's
+  layers with `layers::scope_layers` — with one Float input per layer, the row naming it in its
+  colour and picking Hold / Toggle / On / Off. Rows and pins are kept in step with the layer list
+  by `Canvas::sync_layer_activators` (run from the app update loop, next to `give_layers_own_ids` /
+  `give_cards_ids`, so it bumps `mutation_gen` on the frame a layer changed — a body that only
+  reacted to that change would have no user input in an open sub-patch editor and its pins would
+  churn without persisting). The engine publishes the matching `layer:{id}` pins into the macro
+  namespace (`eval_layer_activator_node`), reusing the same stack and analog blending.
+  The activator's `layer_rows` param is **structural**: no layer may change the path that switches
+  it on (the feedback-loop guard; the cards that target layer pins are already always the patch's).
+  The graph carries the layers
   (`ProcessingGraph.layers`, `layers::engine_table`), and the engine switches them while the
   patch runs (`flexinput_engine::layers`): the layer turned on last wins a setting two change.
   A card in **Analog** press mode carries its input's live push onto the layer's Hold pin and

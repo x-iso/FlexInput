@@ -95,6 +95,19 @@ on change and slowly while frozen behind a game, so the processing thread does i
   (`flexinput_core::layers`). They publish them into the macro namespace like a Macro Output
   port (`is_macro_style_target`), and the end-of-tick carry block copies them into
   `TickOutput.layer_pins` as `(pin, magnitude)`.
+- **Layer Activator** (`module.layer_activator`) is a second way in, for signals that aren't
+  gamepad cards (a dial, a comparator, a macro port wired to it). Its rows and the layers of
+  the canvas it sits on are kept in step in the UI (`Canvas::sync_layer_activators`); the
+  evaluator (`eval_layer_activator_node`, in both the top-level loop and `eval_subgraph`) reads
+  each row's wired input and publishes `layer:{id}`/`_toggle`/… into the same macro namespace as
+  a card's `merge_macro_scalar`, so the whole `LayerStack`/analog-blend pipeline is reused. Hold
+  passes the signal's magnitude (the analog level); Toggle / On / Off treat ≥ 0.5 as a press.
+- **Feedback-loop guard.** A layer must not be able to change the path that switches layers on
+  (it could turn itself off). The activator's `layer_rows` param (and its `input_pin_ids`) are
+  structural, so the UI records them as no layer setting; `blend_param` skips them defensively
+  (`flexinput_core::layers::is_layer_activation_key`) even if an old or hand-edited layer holds
+  one. The cards that target layer pins are the patch's, never a layer's
+  (`card_switches_layer`, kept through `card_diff` / `merge_cards`).
 - `LayerRuntime` keeps a `LayerStack` (Steam's stacking: the layer on last is at the end and
   wins) and, while any layer with overrides is on, an *effective* graph: the published graph
   cloned with the layers' overrides written in order (`layers::apply`), with fresh caches, so

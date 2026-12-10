@@ -5,6 +5,7 @@ pub mod display;
 pub mod generator;
 pub mod input_viewer;
 pub mod jsm;
+pub mod layer_activator;
 pub mod logic;
 pub mod math;
 pub mod menu;
@@ -34,6 +35,7 @@ pub fn all_modules() -> Vec<ModuleRegistration> {
     modules.extend(menu::registrations());
     modules.extend(area::registrations());
     modules.extend(macro_module::registrations());
+    modules.extend(layer_activator::registrations());
     modules.extend(subpatch::registrations());
     modules
 }

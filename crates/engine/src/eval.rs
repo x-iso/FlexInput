@@ -419,6 +419,23 @@ fn eval_subgraph(
             computed[idx] = out;
             continue;
         }
+        // Layer Activator nested in a sub-patch: publish its input magnitudes as
+        // layer pins (macro namespace), not sinks. Inputs are ordinary wires, so
+        // resolve them from `computed` first.
+        if snap.module_id == "module.layer_activator" {
+            let inputs: Vec<Option<Signal>> = snap
+                .input_sources
+                .iter()
+                .map(|src| {
+                    src.and_then(|(si, op)| {
+                        computed.get(si).and_then(|v| v.get(op)).copied().flatten()
+                    })
+                })
+                .collect();
+            eval_layer_activator_node(snap, &inputs, collector_sigs);
+            computed[idx] = Vec::new();
+            continue;
+        }
         // Module-registry seam (Phase C): a module that registered an injector
         // publisher is dispatched here BEFORE the hardcoded arms below (which stay
         // as fallback for un-migrated modules). Nested case: publish under the
@@ -1032,6 +1049,24 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
                     last_outputs.insert(snap.node_uid, out.clone());
                 }
                 computed[idx] = out;
+                continue;
+            }
+            // ── Layer Activator: wired inputs -> `layer:{id}` pins ─────────────
+            // Same macro namespace an Analog mapping card uses, so Hold follows
+            // the signal's magnitude and Toggle / On / Off get the same press
+            // edges the engine already tracks.
+            if snap.module_id == "module.layer_activator" {
+                let inputs: Vec<Option<Signal>> = snap
+                    .input_sources
+                    .iter()
+                    .map(|src| {
+                        src.and_then(|(si, op)| {
+                            computed.get(si).and_then(|v| v.get(op)).copied().flatten()
+                        })
+                    })
+                    .collect();
+                eval_layer_activator_node(snap, &inputs, &mut collector_sigs);
+                computed[idx] = Vec::new();
                 continue;
             }
             // Module-registry seam (Phase C): a module with a registered injector

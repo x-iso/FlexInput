@@ -260,7 +260,7 @@ pub(crate) fn show_rws_body(
     }
 
     ui.label(egui::RichText::new("→ wire Mouse Move (XY) to KB/M “Mouse XY (move)”").small().weak())
-        .on_hover_text("RWS drives the mouse via the displacement pin, which ignores the\nKB/M card's mouse sensitivity — so the calibration is portable.");
+        .on_hover_text("RWS drives the mouse via the displacement pin, which ignores the\nKB/M card's mouse sensitivity — so the calibration is portable.\n\nThe aim also rides the Map bus as Mouse: XY (move), where an AutoMap\ncurve or Batch Math can reshape it: a wire straight into the KB/M\nmouse pin outranks the bus, so to curve the aim, wire Map through\nthe chain to the KB/M instead.");
     if view_open {
         surface.end(ui);
     } else {

@@ -893,6 +893,7 @@ pub(crate) fn strip_min_pitch(module_id: &str, _ui: &egui::Ui) -> Option<f32> {
         "device.midi_in" | "device.midi_out" | "module.selector"
         | "module.split"
         | "module.macro"
+        | "module.layer_activator"
         | "module.automap_combiner"
         | "module.automap_fork"
         | "module.automap_selector"
@@ -922,6 +923,9 @@ pub(crate) fn strip_bands(module_id: &str, inputs: usize, outputs: usize) -> usi
         // A Macro's ports are its outputs, one strip each; the body adds no band of its own,
         // the `+` being in the header.
         "module.macro" => outputs,
+        // A Layer Activator's rows are its inputs, one each; they follow the level's
+        // layers, so the body has no band of its own and no header `+`.
+        "module.layer_activator" => inputs,
         _ => 0,
     }
 }
@@ -1022,6 +1026,8 @@ pub(crate) fn strip_pin(module_id: &str, input: bool, index: usize) -> bool {
         ("module.automap_combiner", true) => true,
         // The row already carries the port's name in a field that renames it.
         ("module.macro", false) => true,
+        // A Layer Activator's input sockets are named by their layer row.
+        ("module.layer_activator", true) => true,
         // The bus pin first, then the ports taken off it, each named on its strip.
         ("module.automap_split", false) | ("module.automap_math", false) | ("module.automap_collect", true) => index >= 1,
         // Every message of a MIDI port: its Auto-Map port is on the header, wherever it is
@@ -1245,6 +1251,7 @@ const HELP: &[(&str, &str)] = &[
     ("module.network_send", "Transmits AutoMap bus to remote instance over network"),
     ("module.network_recv", "Receives AutoMap bus from remote instance and injects into graph"),
     ("module.macro", "Reads from macro namespace published by mapping evaluators"),
+    ("module.layer_activator", "One input per layer of this canvas: driving it turns that layer on"),
     ("logic.nand", "False only when both inputs are true"),
     ("logic.nor", "True only when neither input is true"),
     ("logic.xnor", "True when the two inputs agree"),

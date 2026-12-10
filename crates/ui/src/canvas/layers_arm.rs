@@ -215,6 +215,43 @@ impl Canvas {
         changed
     }
 
+    /// Bring every Layer Activator in the canvas (top level and any sub-patch) in
+    /// step with the layers of the canvas it sits on: rows and input pins for layers
+    /// that appeared, pins and wires taken away for layers that went. This runs from
+    /// the app's update loop (next to `give_layers_own_ids` / `give_cards_ids`) rather
+    /// than from the body, so it can bump `mutation_gen` on the frame a layer changed
+    /// — a change made during the body with no user input in that frame wouldn't reach
+    /// an open sub-patch editor's write-back, and the rows would churn without ever
+    /// persisting. One bump for the whole pass, like `give_cards_ids`.
+    pub(crate) fn sync_layer_activators(&mut self) -> bool {
+        // Owned first: the scope's layers, by canvas prefix, and every activator node's
+        // (containing canvas prefix, node id). Then mutate, with no snarl borrow held.
+        let mut scopes: HashMap<Vec<usize>, Vec<(String, String)>> = HashMap::new();
+        for (scope, _place, _index, l) in layers::all_layers(&self.layers, &self.snarl) {
+            scopes
+                .entry(scope.prefix().to_vec())
+                .or_default()
+                .push((l.id.clone(), layers::layer_label(l)));
+        }
+        let mut nodes: Vec<(Vec<usize>, egui_snarl::NodeId)> = Vec::new();
+        collect_activator_nodes(&self.snarl, &[], &mut nodes);
+
+        let mut changed = false;
+        for (prefix, node_id) in nodes {
+            let empty: &[(String, String)] = &[];
+            let here = scopes.get(&prefix).map(|v| &v[..]).unwrap_or(empty);
+            let Some(snarl) = subpatch_snarl_mut(&mut self.snarl, &prefix) else { continue };
+            if crate::canvas::viewer::simple_bodies::sync_layer_activator_rows(snarl, node_id, here) {
+                changed = true;
+            }
+        }
+        if changed {
+            self.mutation_gen = self.mutation_gen.wrapping_add(1);
+            self.sync_committed_fingerprint();
+        }
+        changed
+    }
+
     /// What each layer of `scope` changes, a line per setting, for its chip.
     pub fn layer_details(&self, scope: &LayerScope) -> Vec<Vec<String>> {
         let Some(ls) = layers::layers_in(&self.layers, &self.snarl, scope) else { return Vec::new() };
@@ -310,10 +347,43 @@ impl Canvas {
     }
 }
 
+/// Every `module.layer_activator` node in `snarl` and the sub-patches under it,
+/// as (the prefix of the canvas that holds it, its id in that canvas). The prefix
+/// is the node ids from the top canvas down to the sub-patch the activator sits
+/// on — empty for a top-level activator — and so keys the layer list of the
+/// canvas it belongs to (`layers::all_layers`' scope prefixes).
+fn collect_activator_nodes(
+    snarl: &Snarl<NodeData>,
+    prefix: &[usize],
+    out: &mut Vec<(Vec<usize>, egui_snarl::NodeId)>,
+) {
+    for (id, node) in snarl.nodes_ids_data() {
+        if node.value.module_id == flexinput_core::layers::LAYER_ACTIVATOR_MODULE {
+            out.push((prefix.to_vec(), id));
+        }
+        if let Some(sp) = node.value.subpatch.as_ref() {
+            let mut down = prefix.to_vec();
+            down.push(id.0);
+            collect_activator_nodes(&sp.snarl, &down, out);
+        }
+    }
+}
+
+/// The inner snarl the node ids `path` lead to, from `top`. An empty path is the
+/// top snarl itself. Borrowed mutably, for `sync_layer_activator_rows`.
+fn subpatch_snarl_mut<'a>(top: &'a mut Snarl<NodeData>, path: &[usize]) -> Option<&'a mut Snarl<NodeData>> {
+    let mut snarl = top;
+    for &id in path {
+        snarl = &mut snarl.get_node_mut(egui_snarl::NodeId(id))?.subpatch.as_mut()?.snarl;
+    }
+    Some(snarl)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::layers::{Layer, LayerSetting};
+    use egui_snarl::{InPinId, OutPinId};
     use flexinput_core::{PinDescriptor, SignalType};
 
     fn gain_node(v: f64) -> NodeData {
@@ -1047,5 +1117,132 @@ mod tests {
         assert_eq!(c.undo_stack.len(), 1);
         c.undo();
         assert_eq!(c.snarl.nodes_ids_data().count(), 1);
+    }
+
+    // ── Layer Activator sync ──────────────────────────────────────────────────
+
+    fn activator_node() -> NodeData {
+        NodeData {
+            module_id: "module.layer_activator".into(),
+            display_name: String::new(),
+            category: String::new(),
+            inputs: vec![],
+            outputs: vec![],
+            params: Default::default(),
+            subpatch: None,
+            extra: Default::default(),
+        }
+    }
+
+    fn layer_with(name: &str, id: &str) -> Layer {
+        Layer { id: id.into(), name: name.into(), ..Default::default() }
+    }
+
+    /// The node's rows and pins, from `layer_rows` + `input_pin_ids`.
+    fn activator_state(c: &Canvas, n: egui_snarl::NodeId) -> (Vec<String>, Vec<String>) {
+        let node = c.snarl.get_node(n).expect("the activator");
+        let rows = flexinput_core::layers::rows_from_params(&node.params)
+            .into_iter().map(|r| r.id).collect();
+        let pins = node.params.get("input_pin_ids").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        (rows, pins)
+    }
+
+    /// Rows and input pins follow the canvas's layers: added on layer add,
+    /// removed (with the pin's wires) on layer delete, never duplicated, and a
+    /// rename re-titles the socket without churning.
+    #[test]
+    fn a_layer_activator_follows_the_layers_of_its_canvas() {
+        let mut c = Canvas::default();
+        let a = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), activator_node());
+        c.layers.push(layer_with("Aim", "aa"));
+        c.layers.push(layer_with("Drive", "bb"));
+        assert!(c.sync_layer_activators(), "first pass fills the empty node");
+        let (rows, pins) = activator_state(&c, a);
+        assert_eq!(rows, ["aa", "bb"], "one row per layer, in list order");
+        assert_eq!(pins, ["layeract:aa", "layeract:bb"], "one pin id per row");
+        assert_eq!(c.snarl.get_node(a).unwrap().inputs.len(), 2, "and one input pin per row");
+
+        // Steady state: nothing changed.
+        assert!(!c.sync_layer_activators(), "no churn when rows already match");
+
+        // A layer rename retitles the socket but leaves rows and pin ids alone.
+        c.layers[0].name = "Aiming".into();
+        assert!(c.sync_layer_activators(), "the rename lands on the socket");
+        assert_eq!(c.snarl.get_node(a).unwrap().inputs[0].name, "Aiming", "the socket reads the new name");
+        assert_eq!(activator_state(&c, a).0, ["aa", "bb"], "ids are stable");
+
+        // A new layer gets a row appended, in Hold mode.
+        c.layers.push(layer_with("Sneak", "cc"));
+        assert!(c.sync_layer_activators());
+        let (rows, pins) = activator_state(&c, a);
+        assert_eq!(rows, ["aa", "bb", "cc"], "appended in the layer list's order");
+        assert_eq!(pins, ["layeract:aa", "layeract:bb", "layeract:cc"]);
+        assert_eq!(
+            flexinput_core::layers::rows_from_params(&c.snarl.get_node(a).unwrap().params)[2].action,
+            flexinput_core::layers::LayerAction::Hold,
+            "the default row is Hold",
+        );
+
+        // A removed layer takes its row and its pin (and the wire on it) away.
+        let src = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), gain_node(1.0));
+        let wire_from = OutPinId { node: src, output: 0 };
+        let pin_at = pins.iter().position(|p| p == "layeract:bb").unwrap();
+        c.snarl.connect(wire_from, InPinId { node: a, input: pin_at });
+        c.layers.remove(1); // Drive ("bb") goes
+        assert!(c.sync_layer_activators());
+        let (rows, pins) = activator_state(&c, a);
+        assert_eq!(rows, ["aa", "cc"], "bb's row is gone");
+        assert_eq!(pins, ["layeract:aa", "layeract:cc"], "and its pin id");
+        let node = c.snarl.get_node(a).unwrap();
+        assert_eq!(node.inputs.len(), 2, "bb's input pin went too");
+        assert_eq!(node.inputs[1].name, "Sneak", "the survivor kept its place");
+        assert_eq!(c.snarl.wires().count(), 0, "its wire went with the pin");
+    }
+
+    /// A Layer Activator inside a sub-patch follows *that* sub-patch's layers — not
+    /// the patch's, not a sibling sub-patch's.
+    #[test]
+    fn an_activator_in_a_sub_patch_follows_that_sub_patchs_layers() {
+        let mut c = Canvas::default();
+        c.layers.push(layer_with("Outer", "ou"));
+        c.layers.push(layer_with("Other", "ot"));
+        let outer = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), activator_node());
+
+        // A sub-patch with its own one layer and its own activator.
+        let mut inner = Snarl::new();
+        let inner_act = inner.insert_node(eframe::egui::pos2(0.0, 0.0), activator_node());
+        let mut sp = crate::canvas::node::UiSubPatch::default();
+        sp.snarl = Box::new(inner);
+        sp.layers = vec![layer_with("Inner", "in")];
+        let mut node = gain_node(1.0);
+        node.module_id = "subpatch".into();
+        node.subpatch = Some(Box::new(sp));
+        let spn = c.snarl.insert_node(eframe::egui::pos2(0.0, 0.0), node);
+
+        assert!(c.sync_layer_activators());
+        let (rows, _) = activator_state(&c, outer);
+        assert_eq!(rows, ["ou", "ot"], "the top activator lists the patch's layers");
+
+        // The inner activator reads the sub-patch's own layers, found via the scope
+        // of its path (`[spn]`).
+        let inner_snarl = c.snarl.get_node(spn).unwrap().subpatch.as_ref().unwrap().snarl.clone();
+        let inner_rows = flexinput_core::layers::rows_from_params(
+            &inner_snarl.get_node(inner_act).unwrap().params,
+        ).into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(inner_rows, ["in"], "the sub-patch activator lists only its own layer");
+
+        // Adding a layer to the sub-patch appends a row only inside it.
+        if let Some(sp) = c.snarl.get_node_mut(spn).and_then(|n| n.subpatch.as_mut()) {
+            sp.layers.push(layer_with("Inner 2", "in2"));
+        }
+        assert!(c.sync_layer_activators());
+        let inner_snarl = c.snarl.get_node(spn).unwrap().subpatch.as_ref().unwrap().snarl.clone();
+        let inner_rows = flexinput_core::layers::rows_from_params(
+            &inner_snarl.get_node(inner_act).unwrap().params,
+        ).into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(inner_rows, ["in", "in2"], "the new sub-patch layer gets its row");
+        assert_eq!(activator_state(&c, outer).0, ["ou", "ot"], "and the top one is untouched");
     }
 }

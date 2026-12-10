@@ -198,6 +198,31 @@ mod trigger_tests {
         assert!(out.layer_pins.is_empty(), "let go of");
     }
 
+    /// A Layer Activator turns an ordinary wired input (here a Constant at 0.7) into
+    /// the matching `layer:{id}` pin for each row, in the macro namespace the tick-end
+    /// harvest already reads — Hold passes the magnitude, Toggle / On / Off the same
+    /// magnitude as a press level. None of it reaches a sink.
+    #[test]
+    fn a_layer_activator_hands_its_rows_to_the_layer_stack() {
+        let mut constant = empty_node(1, "module.constant");
+        constant.n_outputs = 1;
+        constant.params.insert("value".into(), Value::from(0.7));
+        let mut act = empty_node(2, "module.layer_activator");
+        act.input_sources = vec![Some((0, 0)), Some((0, 0))];
+        act.params.insert("layer_rows".into(), serde_json::json!([
+            { "id": "aa11", "action": "hold" },
+            { "id": "bb22", "action": "toggle" },
+        ]));
+        let graph = ProcessingGraph { nodes: vec![constant, act], ..Default::default() };
+        let mut out = TickOutput::default();
+        let no_signals: HashMap<(String, String), Signal> = HashMap::new();
+        eval_graph_tick(&graph, &mut HashMap::new(), &no_signals, 0.016, &mut out);
+        let at = |p: &str| out.layer_pins.iter().find(|(k, _)| k == p).map(|(_, v)| *v);
+        assert!((at("layer:aa11").unwrap_or_default() - 0.7).abs() < 1e-5, "Hold row: {:?}", out.layer_pins);
+        assert!((at("layer:bb22_toggle").unwrap_or_default() - 0.7).abs() < 1e-5, "Toggle row: {:?}", out.layer_pins);
+        assert!(out.sink_outputs.keys().all(|(_, p)| !p.starts_with("layer:")), "a layer pin never reaches a sink");
+    }
+
     // A Virtual Menu placed UPSTREAM of the Remapper that maps a button to its
     // Select target is a feedback cycle: the Remapper is forced to evaluate
     // AFTER the menu, so this tick's `collector_sigs` never carries the Select
@@ -8122,6 +8147,7 @@ mod automap_curve_tests {
 
     const PAD: &str = "sdl:dualsense:0";
     const VIRT: &str = "virtual.xinput:0";
+    const KEYMOUSE: &str = "virtual.keymouse:0";
     /// Halves its input: a straight line from (0,0) to (1,0.5).
     const HALF: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 0.5]];
 
@@ -8315,6 +8341,73 @@ mod automap_curve_tests {
         let out = tick(vec![n, sink(6, "collector:5")], &pad(0.8, Vec2::ZERO));
         assert!(close(at_sink(&out, "left_trigger"), Signal::Float(0.8)));
         assert_eq!(out.last_inputs.get(&5), Some(&vec![None]));
+    }
+
+    // The aim a RWS module rides onto the bus as `mouse_move` reaches a curve
+    // behind it, gets reshaped there, and arrives at a Virtual KB/M shaped.
+    #[test]
+    fn a_curve_behind_an_aim_module_shapes_the_mouse_move() {
+        let mut sigs = pad(0.0, Vec2::ZERO);
+        sigs.insert((PAD.to_string(), "right_stick".to_string()), Signal::Vec2(Vec2::new(1.0, 0.0)));
+
+        let mut rws = node(4, "processing.rws");
+        rws.n_outputs = 4;
+        rws.output_pin_ids = vec!["mouse".into(), "stick".into(), "flick".into(), "map".into()];
+        rws.params.insert("_automap_device_id".into(), Value::String(PAD.into()));
+        rws.params.insert("_rws_flick_device".into(), Value::String(PAD.into()));
+        rws.params.insert("_rws_flick_stick".into(), Value::String("right_stick".into()));
+        rws.params.insert("flick_output".into(), Value::String("both".into()));
+
+        let mut cv = curve(5, AUTOMAP_CURVE_ID, "mouse_move");
+        cv.params.insert("_automap_collector_id".into(), Value::String("collector:4".into()));
+
+        let mut kb = sink(6, "collector:5");
+        kb.sink_target.as_mut().unwrap().device_id = KEYMOUSE.to_string();
+
+        let out = tick(vec![rws, cv, kb], &sigs);
+        // The curve sees the aim on its bus…
+        let raw = out.last_inputs.get(&5).and_then(|v| v.first()).copied().flatten();
+        assert!(matches!(raw, Some(Signal::Vec2(v)) if v.length() > 1.0), "the aim on the curve's bus: {raw:?}");
+        // …and the sink receives the reshaped one, not the raw aim (HALF clamps
+        // a magnitude past the curve's range to half of it).
+        let curved = out.last_outputs.get(&5).and_then(|v| v.first()).copied().flatten();
+        let at_kb = out.sink_outputs.get_pin(KEYMOUSE, "mouse_move").copied();
+        assert!(close(at_kb, curved.unwrap()), "{at_kb:?} vs {curved:?}");
+    }
+
+    // …unless the aim ALSO has a direct wire into the sink's `mouse_move` pin:
+    // direct wires take priority over the bus, so a curve on the bus behind the
+    // module reshapes nothing.
+    #[test]
+    fn a_direct_wire_onto_the_picked_pin_outranks_the_curve() {
+        let mut sigs = pad(0.0, Vec2::ZERO);
+        sigs.insert((PAD.to_string(), "right_stick".to_string()), Signal::Vec2(Vec2::new(1.0, 0.0)));
+
+        let mut rws = node(4, "processing.rws");
+        rws.n_outputs = 4;
+        rws.output_pin_ids = vec!["mouse".into(), "stick".into(), "flick".into(), "map".into()];
+        rws.params.insert("_automap_device_id".into(), Value::String(PAD.into()));
+        rws.params.insert("_rws_flick_device".into(), Value::String(PAD.into()));
+        rws.params.insert("_rws_flick_stick".into(), Value::String("right_stick".into()));
+        rws.params.insert("flick_output".into(), Value::String("both".into()));
+
+        let mut cv = curve(5, AUTOMAP_CURVE_ID, "mouse_move");
+        cv.params.insert("_automap_collector_id".into(), Value::String("collector:4".into()));
+
+        let mut kb = sink(6, "collector:5");
+        let st = kb.sink_target.as_mut().unwrap();
+        st.device_id = KEYMOUSE.to_string();
+        let at = canonical_pins().iter().position(|p| p == "mouse_move").unwrap();
+        st.pin_ids = canonical_pins();
+        st.multi_sources = vec![Vec::new(); st.pin_ids.len()];
+        st.multi_sources[at] = vec![(0, 0)];
+
+        let out = tick(vec![rws, cv, kb], &sigs);
+        let raw = out.last_inputs.get(&5).and_then(|v| v.first()).copied().flatten();
+        let curved = out.last_outputs.get(&5).and_then(|v| v.first()).copied().flatten();
+        let at_kb = out.sink_outputs.get_pin(KEYMOUSE, "mouse_move").copied();
+        assert_eq!(at_kb, raw, "the direct wire wins: the curve reshapes nothing");
+        assert_ne!(at_kb, curved);
     }
 
     // The two-way curve runs its rising lane on a fresh push, in Vec mode for a

@@ -3,46 +3,6 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Added
-
-- **3DOF to 2D's pointer is a pickable AutoMap pin.** The 2D motion the module
-  publishes on the bus it hands on — the pointer its **Out** pin carries, in the
-  same rate units — is now **Gyro 2D (XY)**, a pin of its own. It appears in every
-  AutoMap picker: a **Splitter**'s *add pin*, the **Response Curve**'s list, a
-  **Collector**, a **Remapper**. So downstream of a 3DOF node you can curve the
-  pointer, split it off the bus, work it with Batch Math, or route it anywhere a
-  stick's XY goes, with no separate wire from **Out**. No device publishes it, only
-  the module, so it shows on the bus past a 3DOF; RWS Aim's Rotation default is
-  unchanged.
-
-- **Feedback Control taps every feedback pin a virtual pad publishes.** Its outlets
-  were rumble and the light bar alone, so a DualSense's player and mic LEDs, both
-  adaptive triggers, and the HD haptics it measures off the haptic waveform a game
-  streams to it, could only be reached by wiring the virtual pad's own pins - which
-  is nowhere inside a sub-patch, where there are no device pins. Every pin a virtual
-  pad publishes is now a tap, so a game's haptics can be tapped, reshaped (a
-  Response Curve for a different amplitude or frequency response, a Knob, math) and
-  handed back through the matching inlet, at the top level or at any sub-patch
-  depth. A tap on a pin the connected pad never publishes stays absent rather than
-  a `0` that would hold an actuator quiet, and a Readout on a tapped pitch reads it
-  on the wide scale the virtual pad measured it on, not on the destination pad's
-  table. A saved node gains the new outlets after its own, so its wires stay put.
-
-- **Feedback Control: pitch inlets that land on the pad's own scale.** Injecting a
-  pitch on a `*_freq` inlet writes that pad's raw 0..1 - 80-500 Hz on a DualSense or a
-  Joy-Con 2, its frequency table to 1253 Hz on a Switch Pro, 40-2000 Hz on a Steam
-  Controller - so a pitch tapped off a virtual pad and fed straight back would be read
-  on the wrong scale. The module now carries the channel Audio Stream Haptics already
-  uses: **HD Rumble L/R: Pitch (Hz)**, its HF carrier's and the trackpads'. Each takes
-  the pitch on the wide scale, the number the tap carries and what a Knob or Curve
-  between them reads, and the pad plays it on its own scale, held to its ends. So a
-  game's haptic tapped at 800 Hz, shaped, and handed in there plays 800 Hz on a Switch
-  Pro or a Steam Controller's grips, and tops out at 500 on a DualSense, whose
-  actuator cannot go higher - what a Switch Pro gains is the pitch as measured, not an
-  octave the game never streamed.
-
 ## [0.18.6] - 2026-12-07
 
 ### Added
@@ -102,6 +62,22 @@ All notable changes to FlexInput are documented here. This project adheres to
   layer's coloured line, and the live dot, trail and arrow ride it — on the
   Response Curve, Two-Way, the envelope, the vector reshape and every shared curve
   graph. An edit made on a curve stays the layer's absolute shape.
+
+- **Layers: the Layer Activator switches layers on from signals, not just
+  gamepad inputs.** A new module that lists the layers of the canvas it sits on —
+  the patch's on the top canvas, a sub-patch's inside that sub-patch — as one row
+  per layer, each with a **Float input pin**, the layer's name in its colour, and a
+  **Hold / Toggle / On / Off** picker. Driving a pin does to that layer exactly what
+  a mapping card targeting its pin would: **Hold** rides the signal's magnitude (a
+  dial or trigger blends the layer in part way, the same analog blend as a card in
+  Analog mode), while **Toggle / On / Off** treat a value at or past 0.5 as a press.
+  The rows and their pins follow the layer list on their own (a new layer gains a
+  row, a deleted one takes its row, pin and wires away), so there is no `+` or `×`.
+  It sits in the macro namespace like any card's `layer:{id}` pin, so the whole layer
+  stack, stacking and blending are reused, and none of it leaks to a sink. **Guards
+  against feedback loops**: a layer can never change the path that switches layers on,
+  so the Layer Activator's rows are off-limits to layer edits, as the cards that
+  already target layer pins are (they are always the patch's).
 
 - **AutoMap Batch Math.** A module shaped like the AutoMap Splitter — you `add pin`
   the signals to work on, each as a strip on its own socket, with the bus pin on the
@@ -173,6 +149,42 @@ All notable changes to FlexInput are documented here. This project adheres to
   explains (5 °/s) says the profile is for a different pad: it is left
   alone, and the prompt says re-learn is advised.
 
+- **3DOF to 2D's pointer is a pickable AutoMap pin.** The 2D motion the module
+  publishes on the bus it hands on — the pointer its **Out** pin carries, in the
+  same rate units — is now **Gyro 2D (XY)**, a pin of its own. It appears in every
+  AutoMap picker: a **Splitter**'s *add pin*, the **Response Curve**'s list, a
+  **Collector**, a **Remapper**. So downstream of a 3DOF node you can curve the
+  pointer, split it off the bus, work it with Batch Math, or route it anywhere a
+  stick's XY goes, with no separate wire from **Out**. No device publishes it, only
+  the module, so it shows on the bus past a 3DOF; RWS Aim's Rotation default is
+  unchanged.
+
+- **Feedback Control taps every feedback pin a virtual pad publishes.** Its outlets
+  were rumble and the light bar alone, so a DualSense's player and mic LEDs, both
+  adaptive triggers, and the HD haptics it measures off the haptic waveform a game
+  streams to it, could only be reached by wiring the virtual pad's own pins - which
+  is nowhere inside a sub-patch, where there are no device pins. Every pin a virtual
+  pad publishes is now a tap, so a game's haptics can be tapped, reshaped (a
+  Response Curve for a different amplitude or frequency response, a Knob, math) and
+  handed back through the matching inlet, at the top level or at any sub-patch
+  depth. A tap on a pin the connected pad never publishes stays absent rather than
+  a `0` that would hold an actuator quiet, and a Readout on a tapped pitch reads it
+  on the wide scale the virtual pad measured it on, not on the destination pad's
+  table. A saved node gains the new outlets after its own, so its wires stay put.
+
+- **Feedback Control: pitch inlets that land on the pad's own scale.** Injecting a
+  pitch on a `*_freq` inlet writes that pad's raw 0..1 - 80-500 Hz on a DualSense or a
+  Joy-Con 2, its frequency table to 1253 Hz on a Switch Pro, 40-2000 Hz on a Steam
+  Controller - so a pitch tapped off a virtual pad and fed straight back would be read
+  on the wrong scale. The module now carries the channel Audio Stream Haptics already
+  uses: **HD Rumble L/R: Pitch (Hz)**, its HF carrier's and the trackpads'. Each takes
+  the pitch on the wide scale, the number the tap carries and what a Knob or Curve
+  between them reads, and the pad plays it on its own scale, held to its ends. So a
+  game's haptic tapped at 800 Hz, shaped, and handed in there plays 800 Hz on a Switch
+  Pro or a Steam Controller's grips, and tops out at 500 on a DualSense, whose
+  actuator cannot go higher - what a Switch Pro gains is the pitch as measured, not an
+  octave the game never streamed.
+
 ### Changed
 
 - **The Calibration window's gyro scope shows the pad's real output.** It
@@ -233,6 +245,16 @@ All notable changes to FlexInput are documented here. This project adheres to
   regenerate that direction from the raw stick, and the rest of the pad flows on.
   RWS Aim's Flickstick in reads the stick off that bus, so a Remapper, Response
   Curve or lean card upstream of it is what the flick runs on.
+- **A Response Curve can now pick a bus module's own pin.** The **Gyro 2D (XY)**
+  pointer a 3DOF to 2D puts on the bus, and the **Mouse: XY (move)** aim RWS Aim adds
+  to it, could not be picked on a curve behind them: the picker listed only the pins
+  the upstream pad physically carries, so once a pad was connected the module's
+  synthetic pins were filtered out (they showed only when nothing else was). A curve
+  behind such a module now lists the pin it adds to the bus, alongside the pad's own
+  signals - the way a Splitter, Collector or Remapper already offered it. Such a
+  curve only reshapes what reaches a sink **over the bus**: a wire straight from the
+  module's typed pin into the sink outranks the bus, as direct wires always do, so
+  RWS Aim's body now says so next to its wiring hint.
 
 ## [0.18.5] - 2026-12-03
 

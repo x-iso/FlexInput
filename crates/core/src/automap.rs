@@ -269,6 +269,31 @@ pub const TOUCH_PADS_PIN: &str = "__touch_pads";
 /// only the module does, so it is on the bus downstream of a 3DOF node.
 pub const GYRO_2D_PIN: &str = "gyro_2d";
 
+/// RWS Aim's own aim, riding its Map output as `mouse_move` (a one-shot Vec2
+/// displacement a Virtual KB/M sink applies as it stands) — see the `Mouse: XY
+/// (move)` pin in [`ALL_PINS`]. The `mouse_move_x` / `_y` axes are left alone.
+pub const MOUSE_MOVE_PIN: &str = "mouse_move";
+pub const MOUSE_MOVE_X_PIN: &str = "mouse_move_x";
+pub const MOUSE_MOVE_Y_PIN: &str = "mouse_move_y";
+
+/// The canonical pins a bus-shaping module **adds** to the AutoMap bus it hands on,
+/// on top of the device pins it republishes unchanged. These are the pins no
+/// physical `device.source` ever puts in `live_signals`, so an AutoMap picker that
+/// only offers pins carried by the device misses them: the 3DOF to 2D module's
+/// pointer (`gyro_2d`) and RWS Aim's aim (`mouse_move`) are picked on a Response
+/// Curve only because a module downstream of them puts them on the bus. A passthrough
+/// or a bus that can only *change* existing pins (a Remapper, math, a Splitter) adds
+/// none here.
+pub fn bus_extra_pins(module_id: &str) -> &'static [&'static str] {
+    match module_id {
+        "processing.gyro_3dof" => &[GYRO_2D_PIN],
+        // RWS republishes its aim as the one Vec2 `mouse_move` (the `mouse_move_x` /
+        // `_y` axes are left alone), so that is the only pin it adds to the bus.
+        "processing.rws" => &[MOUSE_MOVE_PIN],
+        _ => &[],
+    }
+}
+
 /// [`ALL_PINS`] in the order a list shows them: grouped by what they are - the pad's
 /// sticks as Vec2s, its axes, its buttons, its touch, its motion, a mouse sensor, then the
 /// keyboard and mouse outputs - where `ALL_PINS` has to keep each new pin at its tail.
@@ -1727,6 +1752,28 @@ mod tests {
         }
         let order: Vec<&str> = pins_in_display_order().iter().map(|p| p.id).collect();
         assert_eq!(order[..5], ["left_stick", "right_stick", "dpad", "touch1_xy", "touch2_xy"]);
+    }
+
+    /// The pins bus-shaping modules add to the bus must themselves be canonical
+    /// (so a picker can offer them), and passthroughs (a Splitter, a Response
+    /// Curve, math) add none.
+    #[test]
+    fn bus_extra_pins_are_canonical_and_only_modules_add_them() {
+        for (module, expected) in [
+            ("processing.gyro_3dof", &[GYRO_2D_PIN][..]),
+            ("processing.rws", &[MOUSE_MOVE_PIN][..]),
+        ] {
+            for id in bus_extra_pins(module) {
+                assert!(ALL_PINS.iter().any(|p| p.id == *id), "{id} added by {module} is not a bus pin");
+            }
+            assert_eq!(bus_extra_pins(module), expected);
+        }
+        for passthrough in [
+            "device.source", "module.automap_split", "module.automap_math",
+            "module.automap_response_curve", "module.remapper", "math.multiply",
+        ] {
+            assert!(bus_extra_pins(passthrough).is_empty(), "{passthrough} adds nothing to the bus");
+        }
     }
 
     // A poll's touch fields read as sticks: the touch where there is one, the middle

@@ -714,3 +714,26 @@ pub(crate) fn merge_macro_vec2(
 ) {
     merge_macro_ns(collector_sigs, flexinput_core::macros::SIGS_NS_VEC2, pin, Signal::Vec2(v));
 }
+
+/// A Layer Activator row whose input carries something: turn that signal's
+/// magnitude into the matching `layer:{id}` pin in the same macro namespace a
+/// mapping card uses. The tick-end harvest already reads these into the layer
+/// stack, so Hold gets analog levels and Toggle / On / Off keep their press
+/// edges.
+pub(crate) fn eval_layer_activator_node(
+    snap: &NodeSnap,
+    inputs: &[Option<Signal>],
+    collector_sigs: &mut BusMap,
+) {
+    use flexinput_core::layers::{layer_pin, rows_from_params};
+
+    for (i, row) in rows_from_params(&snap.params).iter().enumerate() {
+        let Some(sig) = inputs.get(i).copied().flatten() else {
+            continue;
+        };
+        let mag = sig_magnitude(sig).min(1.0);
+        if mag > 0.0 {
+            merge_macro_scalar(collector_sigs, &layer_pin(&row.id, row.action), Signal::Float(mag));
+        }
+    }
+}

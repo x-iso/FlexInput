@@ -602,10 +602,16 @@ pub(crate) fn automap_curve_pin_picker(
     let family = devs.iter().find_map(|d| family_slug_from_device_id(d));
     let carried = |pin: &str| devs.iter().any(|d| live_signals.contains_key(&(d.clone(), pin.to_string())));
     let shapeable = |t: SignalType| matches!(t, SignalType::Float | SignalType::Vec2);
+    // The pins a bus-shaping module upstream adds to the bus — a 3DOF to 2D's
+    // `gyro_2d`, RWS Aim's `mouse_move`. No physical pad publishes them, so they are
+    // never in `live_signals` and `carried` can't see them; without this a curve
+    // behind such a module could only pick the pad's own signals.
+    let extra = crate::app::automap_bus_extra_pins(snarl, node, 0, automap_parent);
+    let on_bus = |pin: &str| carried(pin) || extra.iter().any(|e| *e == pin);
 
     // In the order lists show the bus in, not the order it was added to in.
     let mut options: Vec<String> = am_canon::pins_in_display_order().iter()
-        .filter(|p| shapeable(p.signal_type) && carried(p.id))
+        .filter(|p| shapeable(p.signal_type) && on_bus(p.id))
         .map(|p| p.id.to_string())
         .collect();
     if options.is_empty() {

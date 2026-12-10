@@ -218,6 +218,9 @@ const STRUCTURAL: &[&str] = &[
     "n_outputs",
     "zone_mode",
     "jsm_macros",
+    // A Layer Activator's rows: the path that switches layers on. A layer that
+    // could change them could switch itself on or off.
+    "layer_rows",
     // A mapping module's capture in progress: what it's doing now, not a setting.
     "ui_phase",
     "draft_input",
@@ -1708,6 +1711,9 @@ pub struct LayerInfo {
     pub id: String,
     /// The path to its own canvas: it reaches only nodes under it.
     pub prefix: Vec<usize>,
+    /// The layer's own name, without the place it lives in.
+    pub name: String,
+    /// Where it lives plus its name: what a menu listing every layer shows.
     pub label: String,
     pub color: egui::Color32,
     pub settings: Vec<LayerSetting>,
@@ -1741,6 +1747,7 @@ pub fn layer_infos(patch: &[Layer], top: &Snarl<NodeData>) -> Vec<LayerInfo> {
             LayerInfo {
                 id: l.id.clone(),
                 prefix: prefix.to_vec(),
+                name: layer_label(l),
                 label: match scope {
                     LayerScope::Patch => layer_label(l),
                     LayerScope::SubPatch(_) => format!("{place} › {}", layer_label(l)),
@@ -1756,6 +1763,10 @@ fn layer_list_id() -> egui::Id {
     egui::Id::new("fxi_layer_list")
 }
 
+fn layer_prefix_id() -> egui::Id {
+    egui::Id::new("fxi_layer_prefix")
+}
+
 /// Publish this frame's layers, for menus of modules that offer them.
 pub fn publish_layer_list(ctx: &egui::Context, list: Vec<LayerInfo>) {
     ctx.data_mut(|d| d.insert_temp(layer_list_id(), std::sync::Arc::new(list)));
@@ -1764,6 +1775,25 @@ pub fn publish_layer_list(ctx: &egui::Context, list: Vec<LayerInfo>) {
 /// This frame's layers ([`publish_layer_list`]).
 pub fn layer_list(ctx: &egui::Context) -> std::sync::Arc<Vec<LayerInfo>> {
     ctx.data(|d| d.get_temp::<std::sync::Arc<Vec<LayerInfo>>>(layer_list_id())).unwrap_or_default()
+}
+
+/// Which canvas is being drawn this frame: the node ids from the top canvas down
+/// to its own list of layers. A top-level canvas has none; a sub-patch editor has
+/// the sub-patch nodes on the way in. Set by `Canvas::show`.
+pub fn set_layer_canvas_prefix(ctx: &egui::Context, prefix: Vec<usize>) {
+    ctx.data_mut(|d| d.insert_temp(layer_prefix_id(), prefix));
+}
+
+/// The canvas being drawn now ([`set_layer_canvas_prefix`]).
+pub fn layer_canvas_prefix(ctx: &egui::Context) -> Vec<usize> {
+    ctx.data(|d| d.get_temp::<Vec<usize>>(layer_prefix_id())).unwrap_or_default()
+}
+
+/// The layers belonging to the canvas being drawn now: the patch's own on the top
+/// canvas, a sub-patch's inside that sub-patch. What a Layer Activator lists.
+pub fn scope_layers(ctx: &egui::Context) -> Vec<LayerInfo> {
+    let prefix = layer_canvas_prefix(ctx);
+    layer_list(ctx).iter().filter(|l| l.prefix == prefix).cloned().collect()
 }
 
 /// Set param `key` of the node at `path` (from the top) to `value` in layer `layer` - `Null`
@@ -2282,6 +2312,7 @@ mod tests {
         let info = LayerInfo {
             id: "aa".into(),
             prefix: vec![4],
+            name: "Aim".into(),
             label: "Aim".into(),
             color: egui::Color32::WHITE,
             settings: vec![set(&[7], "jsm_active_tab", 2.0)],

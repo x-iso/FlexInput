@@ -479,6 +479,9 @@ fn blend_param(nodes: &mut [NodeSnap], path: &[usize], key: &str, value: &Value,
     let Some((&uid, rest)) = path.split_first() else { return false };
     let Some(node) = nodes.iter_mut().find(|n| n.node_uid == uid) else { return false };
     if rest.is_empty() {
+        if flexinput_core::layers::is_layer_activation_key(&node.module_id, key) {
+            return false;
+        }
         if flexinput_core::layers::is_card_list(key) {
             // A card list is not a number: it switches with the layer at half
             // way on, and keeps the patch's cards that switch layers.

@@ -1773,6 +1773,10 @@ pub struct Canvas {
     armed: Option<Box<layers_arm::ArmedLayer>>,
     /// What a sub-patch header's layer chip asked for, done at the next `show`.
     pending_layer_request: Option<(crate::layers::LayerScope, crate::layers::LayerAct)>,
+    /// The node ids from the top canvas down to this canvas — empty for a
+    /// top-level canvas, the sub-patch chain for an editor window. Published
+    /// while drawing so a Layer Activator can list just this level's layers.
+    pub(crate) layer_prefix: Vec<usize>,
 }
 
 impl Canvas {
@@ -1845,7 +1849,15 @@ impl Canvas {
             layers: Vec::new(),
             armed: None,
             pending_layer_request: None,
+            layer_prefix: Vec::new(),
         }
+    }
+
+    /// Where this canvas sits inside the patch: the sub-patch nodes from the top
+    /// canvas down to it. Empty for a top-level canvas. A sub-patch editor calls
+    /// this so a Layer Activator drawn here lists this level's layers.
+    pub(crate) fn set_layer_prefix(&mut self, prefix: Vec<usize>) {
+        self.layer_prefix = prefix;
     }
 
     /// Keep a pad's source node's calibration in this tab's memory as the node
@@ -2285,8 +2297,11 @@ impl Canvas {
         if let Some((scope, act)) = self.pending_layer_request.take() {
             self.layer_act(scope, act);
         }
-        // Module controls drawn now belong to this canvas, for the layer tints.
-        crate::layers::set_tint_prefix(&ctx, crate::canvas::viewer::glow_parent_prefix(automap_parent.as_ref()));
+        // Module controls drawn now belong to this canvas, for the layer tints
+        // and for a Layer Activator's row list.
+        let prefix = crate::canvas::viewer::glow_parent_prefix(automap_parent.as_ref());
+        crate::layers::set_tint_prefix(&ctx, prefix.clone());
+        crate::layers::set_layer_canvas_prefix(&ctx, self.layer_prefix.clone());
 
         // Clear any stale AutoMap-chip header-rect stash for nodes that
         // were ADDED THIS FRAME. Slab reuses freed NodeId slots, so a

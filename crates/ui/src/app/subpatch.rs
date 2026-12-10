@@ -309,6 +309,7 @@ pub(crate) fn show_subpatch_editors(
             let mut editor_canvas = Canvas::new();
             editor_canvas.snarl = inner_snarl;
             editor_canvas.is_inner = true;
+            editor_canvas.set_layer_prefix(vec![node_id.0]);
             // Derive a STABLE view salt from the owning tab's salt + this
             // sub-patch node's id, so the editor's pan/zoom is remembered
             // across close→reopen and stays distinct from every tab and other
@@ -865,6 +866,10 @@ pub(crate) fn show_subpatch_editors(
             let mut editor_canvas = Canvas::new();
             editor_canvas.snarl = inner_snarl;
             editor_canvas.is_inner = true;
+            // Where it sits: the parent editor's own chain, then this child node.
+            let mut prefix = app.sub_patch_editors[parent_idx].canvas.layer_prefix.clone();
+            prefix.push(child_node_id.0);
+            editor_canvas.set_layer_prefix(prefix);
             // Stable salt folded through the PARENT editor's salt + this child
             // node id, so nested editors are remembered and never collide with
             // their parent, sibling sub-patches, or any tab.

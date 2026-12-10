@@ -22,8 +22,21 @@
 //! that level - blending between the patch's own value and the layer's - instead
 //! of hard-switching at a threshold. See `flexinput_engine::layers`.
 
+use std::collections::HashMap;
+
+use serde_json::Value;
+
 /// What every layer pin starts with.
 pub const PREFIX: &str = "layer:";
+
+/// The module that turns signal values into layer pins.
+pub const LAYER_ACTIVATOR_MODULE: &str = "module.layer_activator";
+
+/// `node.params` key holding Layer Activator rows.
+pub const LAYER_ROWS_PARAM: &str = "layer_rows";
+
+/// Prefix for a Layer Activator's dynamic input pin id.
+pub const LAYERACT_PIN_PREFIX: &str = "layeract:";
 
 /// What a card's press does to a layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,6 +70,26 @@ impl LayerAction {
             LayerAction::Toggle => "Toggle",
             LayerAction::On => "On",
             LayerAction::Off => "Off",
+        }
+    }
+
+    /// The stable word for it in params.
+    fn slug(self) -> &'static str {
+        match self {
+            LayerAction::Hold => "hold",
+            LayerAction::Toggle => "toggle",
+            LayerAction::On => "on",
+            LayerAction::Off => "off",
+        }
+    }
+
+    /// The action named by a param word, or `Hold` for a missing/malformed one.
+    pub fn from_slug(s: &str) -> Self {
+        match s {
+            "toggle" => LayerAction::Toggle,
+            "on" => LayerAction::On,
+            "off" => LayerAction::Off,
+            _ => LayerAction::Hold,
         }
     }
 }
@@ -212,6 +245,75 @@ pub fn new_layer_id() -> String {
     crate::macros::new_port_id()
 }
 
+/// One row of a Layer Activator: which layer its input pin drives, and what
+/// driving it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerActivatorRow {
+    pub id: String,
+    pub action: LayerAction,
+}
+
+/// The input pin id for a Layer Activator row. It only names the pin in the
+/// patch; the signal it carries is turned into a real `layer:{id}` pin by the
+/// evaluator.
+pub fn layeract_pin_id(id: &str) -> String {
+    format!("{LAYERACT_PIN_PREFIX}{id}")
+}
+
+/// The layer id a Layer Activator input pin names, or `None` if it isn't one.
+pub fn parse_layeract_pin_id(pin: &str) -> Option<&str> {
+    pin.strip_prefix(LAYERACT_PIN_PREFIX).filter(|s| !s.is_empty())
+}
+
+/// Parse the `layer_rows` param value. Entries without a layer id are skipped
+/// so rows and their pin ids can't drift apart from malformed hand-edits.
+pub fn rows_from_value(v: Option<&Value>) -> Vec<LayerActivatorRow> {
+    v.and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| {
+                    let id = r.get("id")?.as_str()?.to_string();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    Some(LayerActivatorRow {
+                        id,
+                        action: LayerAction::from_slug(
+                            r.get("action").and_then(|v| v.as_str()).unwrap_or("hold"),
+                        ),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Convenience: parse rows straight from a node's params map.
+pub fn rows_from_params(params: &HashMap<String, Value>) -> Vec<LayerActivatorRow> {
+    rows_from_value(params.get(LAYER_ROWS_PARAM))
+}
+
+/// Serialize rows back to the `layer_rows` param value.
+pub fn rows_to_value(rows: &[LayerActivatorRow]) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|r| {
+                serde_json::json!({
+                    "id": r.id,
+                    "action": r.action.slug(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Whether a param belongs to the layer-activation path, and so must never be
+/// changed by a layer. Mapping cards that target layer pins are handled by
+/// `card_diff` / `merge_cards`; this catches the module-level rows.
+pub fn is_layer_activation_key(module_id: &str, key: &str) -> bool {
+    module_id == LAYER_ACTIVATOR_MODULE && (key == LAYER_ROWS_PARAM || key == "input_pin_ids")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +328,40 @@ mod tests {
         assert_eq!(parse_layer_pin("macro:ab"), None);
         assert_eq!(parse_layer_pin("layer:"), None);
         assert_eq!(parse_layer_pin("layer:_on"), None, "no id");
+    }
+
+    #[test]
+    fn activator_rows_and_input_pins_round_trip() {
+        use serde_json::json;
+        use std::collections::HashMap;
+        let rows = vec![
+            LayerActivatorRow { id: "aa".into(), action: LayerAction::Hold },
+            LayerActivatorRow { id: "bb".into(), action: LayerAction::Toggle },
+        ];
+        let value = rows_to_value(&rows);
+        assert_eq!(value[1]["action"], json!("toggle"));
+        assert_eq!(rows_from_value(Some(&value)), rows);
+        let mut params = HashMap::new();
+        params.insert(LAYER_ROWS_PARAM.into(), value.clone());
+        assert_eq!(rows_from_params(&params), rows);
+        // Entries without a layer id are dropped, not defaulted.
+        assert_eq!(rows_from_value(Some(&json!([{ "action": "on" }, { "id": "", "action": "off" }]))), vec![]);
+        // A missing action falls back to Hold; unknown ids are skipped.
+        assert_eq!(rows_from_value(Some(&json!([{ "id": "cc" }]))), vec![LayerActivatorRow { id: "cc".into(), action: LayerAction::Hold }]);
+
+        let pin = layeract_pin_id("aa");
+        assert_eq!(pin, "layeract:aa");
+        assert_eq!(parse_layeract_pin_id(&pin), Some("aa"));
+        assert_eq!(parse_layeract_pin_id("layer:aa"), None, "not an activator pin");
+        assert_eq!(parse_layeract_pin_id("layeract:"), None, "no id");
+    }
+
+    #[test]
+    fn the_activation_path_is_guarded_and_the_rest_isnt() {
+        assert!(is_layer_activation_key(LAYER_ACTIVATOR_MODULE, LAYER_ROWS_PARAM));
+        assert!(is_layer_activation_key(LAYER_ACTIVATOR_MODULE, "input_pin_ids"));
+        assert!(!is_layer_activation_key(LAYER_ACTIVATOR_MODULE, "ui_w"));
+        assert!(!is_layer_activation_key("module.macro", LAYER_ROWS_PARAM), "only the activator");
     }
 
     /// A layer names cards by id: changed in place, added after, removed gone - and the

@@ -633,7 +633,7 @@ fn publish_map_output(
     // nudging the pointer for ever. Unwired and at rest, publish nothing.
     if let Some(Signal::Vec2(m)) = mouse {
         if m != glam::Vec2::ZERO || wired {
-            collector_sigs.set_pin(&key, "mouse_move", Signal::Vec2(m));
+            collector_sigs.set_pin(&key, flexinput_core::automap::MOUSE_MOVE_PIN, Signal::Vec2(m));
         }
     }
 }

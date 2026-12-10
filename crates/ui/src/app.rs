@@ -2697,6 +2697,8 @@ impl eframe::App for FlexInputApp {
                 }
                 // Every card an id of its own: layers name cards by it.
                 canvas.give_cards_ids();
+                // Keep Layer Activators' rows and pins in step with their level's layers.
+                canvas.sync_layer_activators();
             }
             let (graph_snap, dirty_uids) = {
                 puffin::profile_scope!("build_processing_graph");

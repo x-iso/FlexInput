@@ -3649,6 +3649,271 @@ pub(crate) fn add_macro_port(snarl: &mut Snarl<NodeData>, node_id: NodeId) {
 }
 
 
+// ── Layer Activator ───────────────────────────────────────────────────────────
+//
+// One input pin per layer of the canvas the node sits on, each a row naming that
+// layer (in its colour) and picking what driving its pin does to it. The rows are
+// NOT user-added: they follow the current level's layer list, appearing when a
+// layer is made and going when it's deleted. So there's no `+` and no `×` — only
+// the action picker per row.
+//
+// Keeping the rows in step with the layer list is `Canvas::sync_layer_activators`
+// (in `canvas/mod.rs`), a per-update pass run alongside `give_layers_own_ids` /
+// `give_cards_ids`. It has to run there rather than in the body: a body that
+// mutated pins only when a layer changed would have no user input that frame, so
+// the editor write-back would miss it and the rows would churn without persisting.
+// Doing it on the Canvas lets it bump `mutation_gen` directly. The body just draws
+// whatever rows the node already has.
+
+/// Write a Layer Activator's row list back: `layer_rows`, the `input_pin_ids`
+/// beside the pins, and the pins themselves, from one list so the three can't
+/// drift apart. `name_of` gives each row its layer's label.
+fn write_layer_activator_rows(
+    snarl: &mut Snarl<NodeData>,
+    node_id: NodeId,
+    rows: &[flexinput_core::layers::LayerActivatorRow],
+    name_of: impl Fn(&str) -> String,
+) {
+    use flexinput_core::layers as lay;
+    if let Some(node) = snarl.get_node_mut(node_id) {
+        node.params.insert(lay::LAYER_ROWS_PARAM.to_string(), lay::rows_to_value(rows));
+        node.params.insert(
+            "input_pin_ids".to_string(),
+            Value::Array(rows.iter().map(|r| Value::String(lay::layeract_pin_id(&r.id))).collect()),
+        );
+        node.inputs = rows
+            .iter()
+            .map(|r| PinDescriptor::new(name_of(&r.id), SignalType::Float))
+            .collect();
+    }
+}
+
+/// The layer ids a node's rows currently name.
+fn layer_activator_row_ids(snarl: &Snarl<NodeData>, node_id: NodeId) -> Vec<String> {
+    snarl
+        .get_node(node_id)
+        .map(|n| flexinput_core::layers::rows_from_params(&n.params).into_iter().map(|r| r.id).collect())
+        .unwrap_or_default()
+}
+
+/// Bring the node's rows and input pins in step with `layers` (this canvas level's
+/// `(id, name)` pairs): drop the rows of layers that are gone (taking their pins
+/// and wires), then append a row per new layer, in the layer list's order. Returns
+/// whether anything changed. Called from `Canvas::sync_layer_activators`, not the
+/// body, so the caller can bump `mutation_gen` once for the whole pass.
+pub(crate) fn sync_layer_activator_rows(
+    snarl: &mut Snarl<NodeData>,
+    node_id: NodeId,
+    layers: &[(String, String)],
+) -> bool {
+    use flexinput_core::layers as lay;
+    use super::pins::{remove_dynamic_pin, Inputs};
+
+    let here: Vec<&str> = layers.iter().map(|(id, _)| id.as_str()).collect();
+    let name_of = |id: &str| {
+        layers.iter().find(|(lid, _)| lid == id).map(|(_, n)| n.clone()).unwrap_or_else(|| id.to_string())
+    };
+
+    // Drop gone layers, one at a time, re-reading the live pin list each pass so
+    // remove_dynamic_pin always works against current indices and wires.
+    let mut changed = false;
+    loop {
+        let ids = layer_activator_row_ids(snarl, node_id);
+        let Some(rm) = ids.iter().position(|id| !here.contains(&id.as_str())) else { break };
+        let n_in = snarl.get_node(node_id).map(|n| n.inputs.len()).unwrap_or(0);
+        let pins: Vec<InPin> = (0..n_in).map(|i| snarl.in_pin(InPinId { node: node_id, input: i })).collect();
+        remove_dynamic_pin::<Inputs>(node_id, rm, &pins, snarl, "input_pin_ids", 0);
+        // The ids array no longer tracks the removed row: rewrite the survivors.
+        if let Some(node) = snarl.get_node_mut(node_id) {
+            let mut rows = lay::rows_from_params(&node.params);
+            if rm < rows.len() {
+                rows.remove(rm);
+                node.params.insert(lay::LAYER_ROWS_PARAM.to_string(), lay::rows_to_value(&rows));
+            }
+        }
+        changed = true;
+    }
+
+    // Append any layer without a row yet, in the layer list's order.
+    let ids = layer_activator_row_ids(snarl, node_id);
+    let missing: Vec<&(String, String)> =
+        layers.iter().filter(|(id, _)| !ids.iter().any(|known| known == id)).collect();
+    if !missing.is_empty() {
+        let mut rows = snarl
+            .get_node(node_id)
+            .map(|n| lay::rows_from_params(&n.params))
+            .unwrap_or_default();
+        for (id, _) in &missing {
+            rows.push(lay::LayerActivatorRow { id: id.clone(), action: lay::LayerAction::Hold });
+        }
+        write_layer_activator_rows(snarl, node_id, &rows, name_of);
+        changed = true;
+    }
+
+    // Re-sync pin names with their layer's (a rename edits the layer, not the node,
+    // but the socket should read the layer's current name).
+    if let Some(node) = snarl.get_node_mut(node_id) {
+        let rows = lay::rows_from_params(&node.params);
+        let names: Vec<String> = rows.iter().map(|r| name_of(&r.id)).collect();
+        if names.iter().zip(node.inputs.iter()).any(|(n, p)| n != &p.name) {
+            for (desc, name) in node.inputs.iter_mut().zip(names) {
+                desc.name = name;
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The Layer Activator's body: one row per layer of the current canvas, each with
+/// the layer's colour and name, and a picker for what its input pin does to it.
+pub(crate) fn show_layer_activator_body(
+    node_id: NodeId,
+    _inputs: &[InPin],
+    ui: &mut egui::Ui,
+    snarl: &mut Snarl<NodeData>,
+    view_salt: u64,
+) -> bool {
+    use flexinput_core::layers as lay;
+    use crate::layers as ui_layers;
+
+    // This canvas level's layers, for colours and names. The rows themselves are
+    // kept in step with them by `Canvas::sync_layer_activators`, not here.
+    let layers = ui_layers::scope_layers(ui.ctx());
+
+    let Some(node) = snarl.get_node(node_id) else { return false };
+    let mut rows = lay::rows_from_params(&node.params);
+
+    const SW: f32 = 14.0; // the layer's colour swatch
+    const ACTION_W: f32 = 58.0;
+    const PAD: f32 = 4.0;
+    const EDGE: f32 = 2.0;
+    let name_font = ui.style().text_styles.get(&egui::TextStyle::Small).cloned()
+        .unwrap_or_else(|| crate::settings::ui_font(12.0));
+    let name_colour = ui.visuals().text_color();
+    let ask_name_w = rows
+        .iter()
+        .map(|r| {
+            let name = layers.iter().find(|l| l.id == r.id).map(|l| l.name.as_str()).unwrap_or(r.id.as_str());
+            ui.painter().layout_no_wrap(name.to_string(), name_font.clone(), name_colour).size().x + 6.0
+        })
+        .fold(STRIP_NAME_MIN, |widest, w| widest.max(w))
+        .clamp(STRIP_NAME_MIN, STRIP_NAME_MAX);
+    let list_w_ask = SW + ask_name_w + ACTION_W + 3.0 * PAD + EDGE;
+
+    let rows_at = kit::StripRows::at_cursor("module.layer_activator", ui);
+    let list_h = if rows.is_empty() {
+        (rows_at.row_h).max(20.0)
+    } else {
+        rows_at.height(rows.len())
+    };
+    ui.allocate_exact_size(egui::vec2(list_w_ask, list_h), egui::Sense::hover());
+    if !node_open(snarl, node_id) {
+        return false;
+    }
+    let inner = match super::module_icons::module_inner(ui, view_salt, node_id) {
+        Some(r) => r,
+        None => return false,
+    };
+    let column = ui.max_rect();
+    let list_w = column.width().max(list_w_ask);
+    let list_left = column.left().max(inner.left());
+    let name_w = (list_w - SW - ACTION_W - 3.0 * PAD - EDGE).max(STRIP_NAME_MIN);
+
+    if rows.is_empty() {
+        ui.put(
+            egui::Rect::from_min_size(
+                egui::pos2(list_left, rows_at.center_y(0) - rows_at.row_h * 0.5),
+                egui::vec2(list_w, list_h),
+            ),
+            egui::Label::new(
+                egui::RichText::new(if layers.is_empty() {
+                    "No layers at this level"
+                } else {
+                    "Adding a row per layer…"
+                })
+                .small()
+                .color(name_colour.gamma_multiply(0.6)),
+            ),
+        );
+        return false;
+    }
+
+    let fill_idle = ui.visuals().widgets.inactive.weak_bg_fill;
+    let mut changed = false;
+    for (i, row) in rows.iter_mut().enumerate() {
+        let row_rect = rows_at.band(i, list_left, list_w);
+        ui.painter().rect(
+            row_rect.shrink2(egui::vec2(0.0, 1.0)),
+            4.0,
+            fill_idle,
+            egui::Stroke::NONE,
+            egui::StrokeKind::Inside,
+        );
+
+        // The socket is drawn by snarl at the row's left; the swatch sits just
+        // inside it, and the row's content runs from there.
+        let mut x = row_rect.left() + PAD;
+        let cy = row_rect.center().y;
+        let swatch = egui::Rect::from_min_size(egui::pos2(x, cy - SW * 0.5), egui::vec2(SW, SW));
+        let color = layers.iter().find(|l| l.id == row.id).map(|l| l.color).unwrap_or(egui::Color32::GRAY);
+        ui.painter().rect_filled(swatch, 3.0, color);
+        x += SW + PAD;
+
+        // The layer's name, cut to fit, whole in the hover text.
+        let name = layers.iter().find(|l| l.id == row.id).map(|l| l.name.clone()).unwrap_or(row.id.clone());
+        let name_rect = egui::Rect::from_min_size(egui::pos2(x, cy - rows_at.row_h * 0.5), egui::vec2(name_w, rows_at.row_h));
+        ui.painter().text(
+            egui::pos2(name_rect.left() + 2.0, cy),
+            egui::Align2::LEFT_CENTER,
+            elide_to_width(ui, &name, name_font.clone(), name_colour, name_rect.width() - 4.0),
+            name_font.clone(),
+            name_colour,
+        );
+
+        // The action picker, pinned to the row's right edge.
+        let btn_h = (rows_at.row_h - 5.0).max(PILL_H);
+        let act_rect = egui::Rect::from_min_size(
+            egui::pos2(row_rect.right() - EDGE - ACTION_W, cy - btn_h * 0.5),
+            egui::vec2(ACTION_W, btn_h),
+        );
+        let mut tc = ui.new_child(
+            egui::UiBuilder::new().max_rect(act_rect).layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt(("la_act_cell", node_id, i)),
+        );
+        let current = row.action;
+        let mut picked: Option<lay::LayerAction> = None;
+        let act_resp = egui::ComboBox::from_id_salt((node_id, "la_act", i))
+            .selected_text(current.verb())
+            .width(ACTION_W)
+            .show_ui(&mut tc, |ui| {
+                for act in lay::LayerAction::ALL {
+                    if ui.selectable_label(current == act, act.verb()).clicked() && current != act {
+                        picked = Some(act);
+                    }
+                }
+            });
+        if let Some(act) = picked {
+            row.action = act;
+            changed = true;
+        }
+        let verb = row.action.verb();
+        let hint = match row.action {
+            lay::LayerAction::Hold => "Hold: the layer rides the value on this pin (0 = off, 1 = fully on, in between blended in).",
+            _ => "The layer comes on when this pin reaches 0.5, as a card's press would.",
+        };
+        act_resp.response.on_hover_text(format!("{name} — {verb}. {hint}"));
+        drop(tc);
+    }
+
+    if changed {
+        write_layer_activator_rows(snarl, node_id, &rows, |id| {
+            layers.iter().find(|l| l.id == id).map(|l| l.name.clone()).unwrap_or_else(|| id.to_string())
+        });
+    }
+    changed
+}
+
+
 /// Rasterize an SVG to a rect of `(w, h)` and recolor the resulting pixmap
 /// according to `mode`:
 ///   - "override": each pixel's RGB is lerped toward `tint.rgb` by `tint.a/255`,

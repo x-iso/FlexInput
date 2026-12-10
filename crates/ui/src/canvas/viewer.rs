@@ -397,6 +397,11 @@ fn show_module_body_inner(
         "module.split"    => show_split_body(node_id, inputs, outputs, ui, snarl),
         "module.dropdown" => show_dropdown_body(node_id, inputs, ui, snarl, cx.view_salt, kit_w),
         "module.macro"    => show_macro_body(node_id, outputs, ui, snarl, cx.view_salt),
+        "module.layer_activator" => {
+            if show_layer_activator_body(node_id, inputs, ui, snarl, cx.view_salt) {
+                asks.undo = true;
+            }
+        }
         "module.label"    => show_label_body(node_id, ui, snarl, body_w, body_h, cx.view_salt),
         "module.svg"      => show_svg_body(node_id, ui, snarl, body_w, body_h),
         "logic.greater_than" | "logic.less_than" => show_or_equal_body(node_id, ui, snarl, cx.view_salt),
@@ -2960,6 +2965,7 @@ pub(crate) fn module_has_body(module_id: &str) -> bool {
             | "module.area_mapper" | "module.stick_rotation"
             | "math.negate" | "math.quantize" | "module.vec_to_deflection"
             | "module.selector" | "module.split" | "module.dropdown" | "module.macro"
+            | "module.layer_activator"
         | "logic.greater_than" | "logic.less_than" | "logic.has_changed" | "logic.delay" | "logic.counter"
         | "generator.oscillator" | "generator.envelope" | "processing.gyro_3dof"
         | "processing.rws"
@@ -3085,7 +3091,7 @@ mod body_gate_tests {
     #[test]
     fn modules_with_a_body_are_gated_in() {
         for m in ["module.jsm", "module.remapper", "module.audio_stream_haptics",
-                  "module.label", "module.touch_zones", "processing.rws",
+                  "module.label", "module.touch_zones", "processing.rws", "module.layer_activator",
                   "module.automap_response_curve", "module.automap_twoway_response_curve",
                   "module.area_mapper", "module.stick_rotation", "module.sample_hold",
                   "logic.has_changed"] {
