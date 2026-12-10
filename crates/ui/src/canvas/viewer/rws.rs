@@ -179,7 +179,7 @@ pub(crate) fn show_rws_body(
         let mut sm = stick_max;
         let text = format!("{sm:.0} °/s");
         if super::curve_rows::real_pill(ui, node_id, "rws_sdps", cal[1], "stick|stick speed", &mut sm, &text, 1.0..=100_000.0, 5.0,
-            "Right-Stick output: the game's camera turn rate at full deflection.\nWire the Stick output to a virtual Right Stick for stick-aim games.", 360.0)
+            "Right-Stick output: the game's camera turn rate at full deflection.\nWire the Stick output to a virtual Right Stick for stick-aim games.\nIt is also the rate Stick aim turns at, before its “aim ×”: tweak it\nand the aim changes in game while you hold the stick out.", 360.0)
         {
             if let Some(n) = Number::from_f64(sm as f64) { set.push(("stick_out_dps", Value::Number(n))); }
         }
@@ -1478,7 +1478,7 @@ pub(crate) fn render_rws_scale(
 /// calibrated constants plus the sensitivity/flick/aim knobs. Excludes transient
 /// calibration state and the ruler/room view style (which is cosmetic).
 pub(crate) const RWS_PRESET_KEYS: &[&str] = &[
-    "scale", "rws", "stick_out_dps", "gyro_scale", "max_rate_dps",
+    "scale", "rws", "stick_out_dps", "gyro_scale",
     "gyro_vh_ratio", "stick_vh_ratio",
     "flick_deadzone", "flick_smooth_ms", "flick_fwd_dz_deg", "flick_output",
     "flick_stabilise_ms", "flick_speed_ms", "flick_slow_lock",

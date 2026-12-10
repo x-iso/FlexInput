@@ -527,9 +527,9 @@ pub struct ModuleDescriptor {
   calibrated; `rws` is then a user multiplier on that ground truth. Also does
   flick-stick.
 - **Inputs:**
-  - Input 0: `Rotation` (Vec2) — the aim rate. In `gyro` mode it's a true angular
-    rate (`±1 == ±GYRO_REF_DPS` = ±2000 °/s); in `stick_rate` mode a stick
-    deflection treated as a rate up to `max_rate_dps` at full tilt.
+  - Input 0: `Rotation` (Vec2) — the aim rate: a true angular rate
+    (`±1 == ±GYRO_REF_DPS` = ±2000 °/s). Unwired with a 3DOF to 2D on the
+    `Device` bus, the module steers with that module's own 2D motion.
   - Input 1: `Flick` (Vec2, optional) — stick position for flick-stick and
     Stick aim.
   - Input 2: `Flick On` (Bool, optional; unwired = on, added to older nodes on
@@ -552,9 +552,9 @@ pub struct ModuleDescriptor {
     is shown and edited (per degree, or ×360 as dots per 360° like Steam Input).
     Display only; not part of `.fxrws` presets.
   - `rws: f32` (default 1) — sensitivity multiplier over the calibrated ground truth.
-  - `input_mode: "gyro" | "stick_rate"`, `max_rate_dps: f32` (stick_rate turn rate).
-  - `stick_out_dps: f32` (default 360) — game camera turn rate at full stick, for
-    the Stick output.
+  - `stick_out_dps: f32` (default 360) — the game camera's turn rate at full stick:
+    it normalizes the Stick output, caps a bound turn paid out as deflection, and is
+    the rate Stick aim turns at full tilt, so `stick_aim_rws` is a multiple of it.
   - `calibrating: bool`, `cal_speed: f32` (rev/s) — calibration spin (below).
   - `flick_output: "mouse" | "stick" | "both"` (default `"mouse"`) — where the
     flick goes: the `Flick` pin alone in mouse counts, the `Flick` pin alone as
@@ -572,7 +572,8 @@ pub struct ModuleDescriptor {
   - `flick_fwd_dz_deg: f32` (default 0) — forward deadzone: a flick engaging
     within ±this of straight up doesn't snap, only engages (primes a rotation).
   - `stick_aim_enabled: bool`, `stick_aim_rws: f32` — Stick aim on the Flick
-    stick (inside the flick deadzone while the flick is on, else full range).
+    stick (inside the flick deadzone while the flick is on, else full range), at
+    `stick_out_dps × stick_aim_rws` at full tilt and the stick V/H bias on pitch.
   - `flick_speed_ms: f32` (default 0 = off) — speed gate: each push out of the
     centre (past 10%) is a gesture. Reaching the flick deadzone within this time
     is a flick — the Stick aim held back on the way out is discarded and Stick

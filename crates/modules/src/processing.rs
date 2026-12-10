@@ -700,9 +700,10 @@ impl Module for Gyro3DOFModule {
 // `flick_target` makes it the module that turns the flicks mapping cards send
 // (see `flexinput_core::flick`).
 //
-// Params (node.params): scale, rws, max_rate_dps, flick_deadzone,
+// Params (node.params): scale, rws, stick_out_dps, gyro_scale, flick_deadzone,
 // flick_smooth_ms, flick_stabilise_ms, flick_fwd_dz_deg, flick_output,
-// stick_aim_enabled, stick_aim_rws, suppress_source, stick_out_dps.
+// stick_aim_enabled, stick_aim_rws, suppress_source. `stick_out_dps` is the game's
+// turn rate at full stick, and Stick aim turns at it times `stick_aim_rws`.
 #[derive(Default)]
 pub struct RwsModule;
 

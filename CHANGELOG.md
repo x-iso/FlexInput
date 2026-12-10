@@ -25,6 +25,22 @@ All notable changes to FlexInput are documented here. This project adheres to
   calibration stretches that to full - the dot sat well below the activation
   line the press had already crossed. It now runs through the same preprocessing
   the engine does, so the dot, the line and the click agree.
+- **A Gyro sweep left the game's vertical live.** Choosing **Gyro** in the Real
+  World Calibration overlay drives the game through the pad's own gyro, and it
+  drove every axis at the base scale, while a Mouse or Stick sweep drives only the
+  axis it measures. So the 360° was a turn you could not keep level: tilting the
+  pad the least bit to line up halfway round looked up at the ceiling with it. The
+  gyro's gain is per axis now, off-axis zeroed, like the outputs - the 360° (yaw)
+  leaves pitch and roll untouched, and the ↕180° (pitch) is the same the other way.
+- **Stick aim ignored the calibrated stick rate.** Its turn rate at full tilt came
+  from `max_rate_dps`, a leftover of the `stick_rate` input mode that no control
+  sets any more, so it was a fixed 360 °/s whatever you dialled. The module's
+  **Stick °/s** is the game's turn rate at full stick and normalizes the deflection
+  right after it, so wired to a virtual stick the two cancelled out and the pill
+  changed nothing you could feel in game. One calibrated rate now serves all three
+  ways the stick turns the game - the Stick output's normalization, a bound turn
+  paid out as deflection, and Stick aim's full-tilt rate, times its **Aim ×** - so
+  tweaking either shows up at once while you hold the stick out.
 - **The accent dot on a card's Response curve section sat on the title.** A card
   carrying a custom curve or threshold marks its section header with a dot, drawn
   at a fixed 96 px into the row - right over the "Response curve" label, which is

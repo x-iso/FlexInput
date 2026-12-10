@@ -498,22 +498,27 @@ fn flick_view_now(state: &NodeState, stick: glam::Vec2, flick_on: bool, aim_on: 
     }
 }
 
-/// The gains the Map output puts on the Device bus's gyro axes: `(roll and yaw, pitch)`.
+/// The gains the Map output puts on the Device bus's gyro axes: `(yaw, pitch, roll)`.
 /// `gyro_scale` is the calibrated constant - one pad degree, one game degree through the
 /// game's own gyro aim - and Real World Scale (`rws`) the feel on top of it, as it is for
 /// the mouse; the gyro V/H bias scales pitch. A calibration sweep drives the game at the
 /// base scale through the output being calibrated only: the gyro at `gyro_scale` alone for
-/// a Gyro sweep, and held still for a Mouse or Stick one.
-pub fn rws_native_gyro_gain(params: &HashMap<String, Value>) -> (f32, f32) {
+/// a Gyro sweep, and held still for a Mouse or Stick one. And a sweep drives only the axis
+/// it measures, as the Mouse and Stick outputs already do: the 360° (yaw) leaves the
+/// game's vertical and roll alone, so lining up the pad by tilting it doesn't look up at
+/// the ceiling halfway round, and the ↕180° (pitch) is the same the other way.
+pub fn rws_native_gyro_gain(params: &HashMap<String, Value>) -> (f32, f32, f32) {
     let pf = |k: &str, d: f32| params.get(k).and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(d);
     let gs = pf("gyro_scale", 1.0).max(0.0);
-    let measuring = matches!(params.get("cal_measure").and_then(|v| v.as_str()), Some("pitch" | "yaw"));
-    if measuring {
-        let gyro = params.get("cal_output").and_then(|v| v.as_str()) == Some("gyro");
-        return if gyro { (gs, gs) } else { (0.0, 0.0) };
+    let sweep = params.get("cal_measure").and_then(|v| v.as_str()).filter(|a| *a == "pitch" || *a == "yaw");
+    if let Some(axis) = sweep {
+        if params.get("cal_output").and_then(|v| v.as_str()) != Some("gyro") {
+            return (0.0, 0.0, 0.0);
+        }
+        return if axis == "pitch" { (0.0, gs, 0.0) } else { (gs, 0.0, 0.0) };
     }
     let k = gs * pf("rws", 1.0);
-    (k, k * pf("gyro_vh_ratio", 1.0).max(0.0))
+    (k, k * pf("gyro_vh_ratio", 1.0).max(0.0), k)
 }
 
 /// The 2D motion the upstream AutoMap bus carries (see [`flexinput_core::automap::GYRO_2D_PIN`]),
@@ -621,8 +626,8 @@ fn publish_map_output(
         .any(|k| snap.params.get(*k).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()));
     if wired {
         republish_bus_as_collector(snap, uid, dev_sigs, collector_sigs);
-        let (roll_yaw, pitch) = rws_native_gyro_gain(&snap.params);
-        for (pin, k) in [("gyro_x", roll_yaw), ("gyro_y", pitch), ("gyro_z", roll_yaw)] {
+        let (yaw, pitch, roll) = rws_native_gyro_gain(&snap.params);
+        for (pin, k) in [("gyro_x", yaw), ("gyro_y", pitch), ("gyro_z", roll)] {
             if let Some(v) = collector_sigs.get_pin(&key, &pin).map(|s| s.as_float()) {
                 collector_sigs.set_pin(&key, &pin, Signal::Float(v * k));
             }
@@ -676,9 +681,6 @@ pub(crate) fn compute_rws(
 
     let scale = pf("scale", 100.0);
     let mut rws = pf("rws", 1.0);
-    // Full-deflection turn rate for the stick-aim (input 1). The Rotation input
-    // (input 0) is always a gyro rate now.
-    let max_rate = pf("max_rate_dps", 360.0);
     let (flick_on, stick_aim) = rws_stick_uses(inputs, params);
     let flick_deadzone = pf("flick_deadzone", 0.85);
     let flick_smooth_ms = pf("flick_smooth_ms", 100.0);
@@ -787,6 +789,13 @@ pub(crate) fn compute_rws(
         gesture_after_flick(state, flick_stick.length());
     }
 
+    // The game's camera turn rate at full stick — one calibrated number, the module's
+    // "Stick °/s" pill, serving all three ways the stick turns the game: it normalizes
+    // the Stick output, caps a turn paid out as stick deflection, and is the rate Stick
+    // aim turns at full tilt. That last one is what makes the pill worth tweaking — the
+    // deflection it sets and the rate it aims at cancel out through the Stick output, so
+    // a rate of its own (the `stick_rate` input mode's, since deleted) would leave the
+    // pill changing nothing in game.
     let stick_max = pf("stick_out_dps", 360.0).max(1.0);
 
     // The flick as stick deflection (the "stick" and "both" modes). A stick sets
@@ -849,10 +858,11 @@ pub(crate) fn compute_rws(
     let mut sy = pitch_dps * rws / stick_max;
 
     // Stick-aim: the stick wired to the Flick input drives BOTH outputs as a rate
-    // aim with its own RWS. When flick is ALSO enabled it is active only INSIDE the
-    // flick deadzone (past → the flick takes over); with flick off it uses the full
-    // stick range. Its vertical axis honours the stick V/H bias, and eval_rws_node
-    // suppresses the stick from its default mapping so it doesn't double-drive.
+    // aim with its own RWS, `stick_out_dps` at full tilt. When flick is ALSO enabled it
+    // is active only INSIDE the flick deadzone (past → the flick takes over); with flick
+    // off it uses the full stick range. Its vertical axis honours the stick V/H bias, and
+    // eval_rws_node suppresses the stick from its default mapping so it doesn't
+    // double-drive.
     //
     // With the speed gate on, the gesture decides what the aim does: held back
     // while deciding, nothing once the gesture has flicked, and — when a slow
@@ -877,8 +887,8 @@ pub(crate) fn compute_rws(
         if active {
             let aim_rws = pf("stick_aim_rws", 1.0);
             let dir = v / m;
-            let a_yaw = dir.x * t * max_rate * aim_rws;
-            let a_pitch = dir.y * t * max_rate * stick_vh_ratio * aim_rws;
+            let a_yaw = dir.x * t * stick_max * aim_rws;
+            let a_pitch = dir.y * t * stick_max * stick_vh_ratio * aim_rws;
             if gesture == GST_DECIDING {
                 state.aux_f32[GST_HELD] += a_yaw * dt;
                 state.aux_f32[GST_HELD + 1] += a_pitch * dt;

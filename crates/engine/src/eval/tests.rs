@@ -6320,7 +6320,6 @@ mod rws_tests {
             ("scale", serde_json::json!(1.0)),
             ("rws", serde_json::json!(1.0)),
             ("stick_out_dps", serde_json::json!(360.0)),
-            ("max_rate_dps", serde_json::json!(360.0)),
             ("flick_output", serde_json::json!("both")),
             ("flick_deadzone", serde_json::json!(0.85)),
             ("stick_aim_enabled", serde_json::json!(true)),
@@ -6354,7 +6353,6 @@ mod rws_tests {
         let p = params(&[
             ("scale", serde_json::json!(1.0)),
             ("rws", serde_json::json!(1.0)),
-            ("max_rate_dps", serde_json::json!(360.0)),
             ("flick_output", serde_json::json!("both")),
             ("flick_deadzone", serde_json::json!(0.85)),
             ("flick_smooth_ms", serde_json::json!(0.0)),
@@ -6374,6 +6372,36 @@ mod rws_tests {
             }
             _ => panic!("expected Mouse Vec2"),
         }
+    }
+
+    // Stick aim turns at the calibrated "Stick °/s": tweak the pill and the game turns
+    // differently at once - through the Mouse Move output, and on the Stick output as
+    // the same deflection the game reads at its own rate.
+    #[test]
+    fn stick_aim_turns_at_the_calibrated_stick_rate() {
+        let run = |dps: f64| {
+            let mut st = NodeState::default();
+            let p = params(&[
+                ("scale", serde_json::json!(1.0)),
+                ("stick_out_dps", serde_json::json!(dps)),
+                ("stick_aim_enabled", serde_json::json!(true)),
+            ]);
+            let out = compute_rws(
+                &[Some(Signal::Vec2(glam::Vec2::ZERO)), Some(Signal::Vec2(glam::Vec2::new(1.0, 0.0)))],
+                &mut st,
+                &p,
+                0.01,
+            );
+            (vec_at(&out, 0).x, vec_at(&out, 1))
+        };
+        // Full tilt at x1 = the game's own full stick: 500 °/s for 10 ms = 5°.
+        let (dx, s) = run(500.0);
+        assert!((dx - 5.0).abs() < 1e-3, "mouse x {dx}");
+        assert!((s.x - 1.0).abs() < 1e-4, "full deflection, not a clamp: {s}");
+        // Half the calibrated rate, half the turn.
+        let (dx, s) = run(250.0);
+        assert!((dx - 2.5).abs() < 1e-3, "mouse x {dx}");
+        assert!((s.x - 1.0).abs() < 1e-4, "and the stick still tops out at full tilt: {s}");
     }
 
     // Where compute_rws's display-only readouts sit (after all four pins).
@@ -6441,9 +6469,11 @@ mod rws_tests {
         }
     }
 
-    // The Map output's gyro gain: the calibrated gyro scale times Real World Scale, the
-    // V/H bias on pitch - and during a sweep, the base scale for a Gyro sweep and
-    // nothing at all for a Mouse or Stick one (the game is driven by one output only).
+    // The Map output's gyro gain, `(yaw, pitch, roll)`: the calibrated gyro scale times
+    // Real World Scale, the V/H bias on pitch - and during a sweep, the base scale for a
+    // Gyro sweep and nothing at all for a Mouse or Stick one (the game is driven by one
+    // output only). A Gyro sweep moves only the axis it sweeps, as the outputs do: the
+    // 360° is a yaw turn, and tilting the pad to line up must not look up with it.
     #[test]
     fn native_gyro_gain_is_scale_times_rws_and_follows_the_sweep() {
         let p = params(&[
@@ -6451,16 +6481,23 @@ mod rws_tests {
             ("rws", serde_json::json!(2.0)),
             ("gyro_vh_ratio", serde_json::json!(1.5)),
         ]);
-        assert_eq!(rws_native_gyro_gain(&p), (1.0, 1.5));
+        assert_eq!(rws_native_gyro_gain(&p), (1.0, 1.5, 1.0));
         let gyro_sweep = params(&[
             ("cal_measure", serde_json::json!("yaw")),
             ("cal_output", serde_json::json!("gyro")),
             ("gyro_scale", serde_json::json!(0.5)),
             ("rws", serde_json::json!(2.0)),
+            ("gyro_vh_ratio", serde_json::json!(1.5)),
         ]);
-        assert_eq!(rws_native_gyro_gain(&gyro_sweep), (0.5, 0.5), "base scale, no RWS, no V/H");
+        assert_eq!(rws_native_gyro_gain(&gyro_sweep), (0.5, 0.0, 0.0), "the yaw alone, at the base scale");
+        let pitch_sweep = params(&[
+            ("cal_measure", serde_json::json!("pitch")),
+            ("cal_output", serde_json::json!("gyro")),
+            ("gyro_scale", serde_json::json!(0.5)),
+        ]);
+        assert_eq!(rws_native_gyro_gain(&pitch_sweep), (0.0, 0.5, 0.0), "the ↕180° the other way round");
         let mouse_sweep = params(&[("cal_measure", serde_json::json!("yaw")), ("gyro_scale", serde_json::json!(0.5))]);
-        assert_eq!(rws_native_gyro_gain(&mouse_sweep), (0.0, 0.0), "the gyro holds still");
+        assert_eq!(rws_native_gyro_gain(&mouse_sweep), (0.0, 0.0, 0.0), "the gyro holds still");
     }
 
     // With the Device input wired, the Map output hands the pad's bus on with its gyro
@@ -6489,6 +6526,31 @@ mod rws_tests {
         let mut c: BusMap = BusMap::default();
         eval_rws_node(&bare, 32, &inputs, &dev, &mut c, &mut state, 0.01);
         assert!(c.get_pin("collector:32", &"gyro_x").is_none());
+    }
+
+    // A Gyro sweep turns the game through the pad's own gyro on the Map bus - and on the
+    // swept axis only, so a 360° can be lined up by tilting the pad without the camera
+    // pitching and rolling along with it.
+    #[test]
+    fn a_gyro_sweep_hands_on_only_the_swept_axis() {
+        let mut snap = rws_snap(34, "off");
+        snap.params.insert("cal_measure".into(), Value::String("yaw".into()));
+        snap.params.insert("cal_output".into(), Value::String("gyro".into()));
+        snap.params.insert("gyro_scale".into(), serde_json::json!(0.5));
+        snap.params.insert("rws".into(), serde_json::json!(2.0));
+        snap.params.insert("_automap_device_id".into(), Value::String("pad".into()));
+        let mut dev: BusMap = BusMap::default();
+        for (pin, v) in [("gyro_x", 0.1), ("gyro_y", 0.2), ("gyro_z", 0.3)] {
+            dev.insert(("pad".to_string(), pin.to_string()), Signal::Float(v));
+        }
+        let mut c: BusMap = BusMap::default();
+        let mut state = HashMap::new();
+        let inputs = vec![Some(Signal::Vec2(glam::Vec2::new(0.1, 0.2)))];
+        eval_rws_node(&snap, 34, &inputs, &dev, &mut c, &mut state, 0.01);
+        let pin = |p: &str| c.get_pin("collector:34", &p).copied();
+        assert_eq!(pin("gyro_x"), Some(Signal::Float(0.05)), "yaw at the base scale, no RWS");
+        assert_eq!(pin("gyro_y"), Some(Signal::Float(0.0)), "the vertical blocked for the sweep");
+        assert_eq!(pin("gyro_z"), Some(Signal::Float(0.0)), "and the roll");
     }
 
     fn flick_params(smooth_ms: f32, scale: f32, rws: f32) -> HashMap<String, serde_json::Value> {
@@ -6625,7 +6687,7 @@ mod rws_tests {
             ("flick_speed_ms", serde_json::json!(60.0)),
             ("flick_slow_lock", serde_json::json!(lock)),
             ("stick_aim_enabled", serde_json::json!(true)),
-            ("max_rate_dps", serde_json::json!(100.0)),
+            ("stick_out_dps", serde_json::json!(100.0)),
             ("scale", serde_json::json!(1.0)),
         ])
     }
@@ -6796,7 +6858,7 @@ mod rws_tests {
         let p = params(&[
             ("stick_aim_enabled", serde_json::json!(true)),
             ("flick_deadzone", serde_json::json!(0.5)),
-            ("max_rate_dps", serde_json::json!(100.0)),
+            ("stick_out_dps", serde_json::json!(100.0)),
             ("scale", serde_json::json!(1.0)),
         ]);
         let inputs = [Some(Signal::Vec2(glam::Vec2::ZERO)), Some(Signal::Vec2(glam::Vec2::new(1.0, 0.0)))];
