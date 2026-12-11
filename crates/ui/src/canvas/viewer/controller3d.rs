@@ -1142,15 +1142,30 @@ mod motion_cue_tests {
 /// `<user models>/<model>/presets` - so presets travel with the models they were made for.
 /// `None` without a user models folder set.
 pub(crate) fn c3d_presets_dir(model: &str) -> Option<std::path::PathBuf> {
-    Some(crate::model::callback::user_models_dir()?.join(model).join("presets"))
+    c3d_presets_dir_in(model, "presets")
+}
+
+/// The same for the X-ray ghost colours, which are a different palette (a model's
+/// shell colours mean nothing to a ghost): `<user models>/<model>/xray-presets`.
+pub(crate) fn c3d_xray_presets_dir(model: &str) -> Option<std::path::PathBuf> {
+    c3d_presets_dir_in(model, "xray-presets")
+}
+
+fn c3d_presets_dir_in(model: &str, sub: &str) -> Option<std::path::PathBuf> {
+    Some(crate::model::callback::user_models_dir()?.join(model).join(sub))
 }
 
 /// The presets saved for a model, by name (the file's), from [`c3d_presets_dir`] and from a
 /// `presets` folder at the top of the user models folder (presets for any model).
 pub(crate) fn c3d_user_presets(model: &str) -> Vec<(String, std::path::PathBuf)> {
+    c3d_user_presets_in(model, "presets")
+}
+
+/// The same, looking in `sub` (and the top-level `sub`) instead of `presets`.
+pub(crate) fn c3d_user_presets_in(model: &str, sub: &str) -> Vec<(String, std::path::PathBuf)> {
     let Some(root) = crate::model::callback::user_models_dir() else { return Vec::new() };
     let mut out = Vec::new();
-    for dir in [root.join(model).join("presets"), root.join("presets")] {
+    for dir in [root.join(model).join(sub), root.join(sub)] {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut found: Vec<(String, std::path::PathBuf)> = rd
             .flatten()
@@ -1166,6 +1181,36 @@ pub(crate) fn c3d_user_presets(model: &str) -> Vec<(String, std::path::PathBuf)>
         }
     }
     out
+}
+
+/// Read one preset's `.fxcol` into the map the params store, `None` if the file
+/// is gone or unreadable (the dropdown lists what was on disk a moment ago).
+pub(crate) fn c3d_read_preset(path: &std::path::Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(path).ok()?)
+        .ok()?
+        .as_object()
+        .cloned()
+}
+
+/// The X-ray preset dropdown's hover: what picking one does, then each built-in's
+/// own words, so a name like `nintendo faces` says which button turns to what
+/// rather than leaving the convention to guess at. `also` is the one sentence the
+/// caller needs beyond that - a pinned viewer has the module's colours underneath.
+pub(crate) fn c3d_xray_preset_hover(also: &str) -> String {
+    let mut s = String::from(
+        "X-ray colour presets: every group turned from the highlight by its input\n\
+         class, the face buttons in a console family's own colours, or a file you\n\
+         saved (Save… puts it in the user models folder, where this list finds it).\n\
+         A preset sets only the groups it colours - the rest keep their class hue.",
+    );
+    if !also.is_empty() {
+        s.push('\n');
+        s.push_str(also);
+    }
+    for p in crate::model::material::FACE_COLOUR_PRESETS {
+        s.push_str(&format!("\n\n{}: {}", p.label, p.tip));
+    }
+    s
 }
 
 /// A plain grey for every part: lighter for what you press, darker for what you hold.
@@ -1434,6 +1479,29 @@ pub(crate) fn controller3d_scheme_save_in(scheme: &crate::model::Scheme, dir: Op
     });
 }
 
+/// Save an X-ray ghost colour map to a `.fxcol` file: the same shape as a model
+/// scheme (`"group" → [r, g, b(, a)]`), but usually only part-filled, because a
+/// group the file leaves out keeps the hue the class gives it. A whole-scheme file
+/// loaded here is harmless — the renderer only ever reads the groups that ARE
+/// inputs. Dialog on its own thread, as above.
+pub(crate) fn controller3d_xray_save_in(map: &serde_json::Map<String, serde_json::Value>, dir: Option<std::path::PathBuf>) {
+    let map = map.clone();
+    crate::main_pin::release();
+    std::thread::spawn(move || {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("FlexInput Colours", &["fxcol"])
+            .set_file_name("xray.fxcol");
+        if let Some(dir) = dir.filter(|d| std::fs::create_dir_all(d).is_ok()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::Value::Object(map)) {
+                let _ = std::fs::write(path, json);
+            }
+        }
+    });
+}
+
 /// Pick + parse a `.fxcol` on a worker thread (same UI-starvation reason as
 /// above); the map is delivered via the `(chan, uid)` temp channel. Each
 /// caller drains its OWN channel — the module body uses `"c3d_matload"`
@@ -1510,6 +1578,22 @@ pub(crate) fn show_controller3d_body(
         if let Some(node) = snarl.get_node_mut(node_id) {
             node.params
                 .insert("materials".into(), serde_json::Value::Object(map));
+        }
+    }
+    // The X-ray colours' own channel, so a load meant for one editor can never be
+    // swallowed by the other (see `controller3d_scheme_load_async`).
+    if let Some(map) = ui.ctx().data_mut(|d| {
+        d.remove_temp::<serde_json::Map<String, serde_json::Value>>(egui::Id::new((
+            "c3d_xrayload",
+            node_id.0,
+        )))
+    }) {
+        if let Some(node) = snarl.get_node_mut(node_id) {
+            node.params
+                .insert("xray_colors".into(), serde_json::Value::Object(map));
+            // A file the user picked is a preset of its own, not any listed one.
+            node.params
+                .insert("xray_colour_preset".into(), serde_json::Value::String("custom".into()));
         }
     }
 
@@ -1878,6 +1962,58 @@ pub(crate) fn show_controller3d_body(
                         .and_then(|n| n.params.get("xray_colors"))
                         .and_then(|v| v.as_object().cloned())
                         .unwrap_or_default();
+                    // A preset first, exactly as the model colours offer one. The
+                    // built-ins colour only the four faces the way a console family
+                    // does, and leave every other group to its class hue, so a
+                    // preset never undoes the separation the effect is built on.
+                    {
+                        let presets = c3d_user_presets_in(&resolved, "xray-presets");
+                        let current = snarl
+                            .get_node(node_id)
+                            .and_then(|n| n.params.get("xray_colour_preset").and_then(|v| v.as_str()).map(str::to_string))
+                            .unwrap_or_else(|| if xcol.is_empty() { "class".into() } else { "custom".into() });
+                        let mut opts: Vec<(String, String)> =
+                            vec![("class".into(), "class hues".into())];
+                        opts.extend(crate::model::material::FACE_COLOUR_PRESETS.iter().map(|p| {
+                            (format!("face:{}", p.key), p.label.to_string())
+                        }));
+                        opts.extend(presets.iter().map(|(name, _)| (format!("user:{name}"), name.clone())));
+                        if current == "custom" {
+                            opts.push(("custom".into(), "custom".into()));
+                        }
+                        let shown: Vec<(String, &str)> = opts.iter().map(|(k, l)| (k.clone(), l.as_str())).collect();
+                        let (pr, _) = ui.allocate_exact_size(egui::vec2(w, band), egui::Sense::hover());
+                        let pr = egui::Rect::from_min_size(egui::pos2(pr.left(), pr.center().y - ctrl * 0.5), egui::vec2(pr.width(), ctrl));
+                        if let Some(pick) = super::curve_rows::pill_combo(ui, pr, "preset", &current, &shown,
+                            &c3d_xray_preset_hover(""),
+                            ("c3d_xray_preset", node_id))
+                        {
+                            let map: Option<serde_json::Map<String, serde_json::Value>> = match pick.as_str() {
+                                "class" => None,
+                                other if other.starts_with("face:") => crate::model::material::face_colour_preset(
+                                    other.strip_prefix("face:").unwrap_or_default(),
+                                )
+                                .map(|p| p.colours()),
+                                other => other
+                                    .strip_prefix("user:")
+                                    .and_then(|name| presets.iter().find(|(n, _)| n == name))
+                                    .and_then(|(_, path)| c3d_read_preset(path)),
+                            };
+                            if let Some(node) = snarl.get_node_mut(node_id) {
+                                match map {
+                                    Some(m) => {
+                                        node.params.insert("xray_colors".into(), serde_json::Value::Object(m.clone()));
+                                        xcol = m;
+                                    }
+                                    None => {
+                                        node.params.remove("xray_colors");
+                                        xcol.clear();
+                                    }
+                                }
+                                node.params.insert("xray_colour_preset".into(), serde_json::Value::String(pick));
+                            }
+                        }
+                    }
                     // Seeds = the fallback the shader will use: the node's own
                     // highlight rotated by each group's class, so the swatches
                     // show what a group with no colour will actually draw.
@@ -1903,25 +2039,42 @@ pub(crate) fn show_controller3d_body(
                         {
                             if let Some(node) = snarl.get_node_mut(node_id) {
                                 node.params.remove("xray_colors");
+                                node.params.remove("xray_colour_preset");
                             }
                         }
-                        // The same switch the draw section has, where the X-ray
-                        // numbers live; repeated here so the colour editors sit
-                        // with what they colour.
-                        let mut vis = c3d_xray_colors_visible(snarl, node_id);
-                        if super::kit_bodies::toggle_button(ui, vis, "as highlights", super::kit_bodies::TOGGLE_SMALL)
-                            .on_hover_text("While on, a group's X-ray colour highlights that group\nwhen it is visible too, in place of the general highlight.\nGroups with no X-ray colour keep the general highlight.")
+                        if super::kit::body_button(ui, "Save…", false)
+                            .on_hover_text("Save these X-ray colours to a .fxcol file")
                             .clicked()
                         {
-                            vis = !vis;
-                            if let Some(node) = snarl.get_node_mut(node_id) {
-                                node.params.insert("xray_colors_visible".into(), serde_json::json!(vis));
-                            }
+                            controller3d_xray_save_in(&xcol, c3d_xray_presets_dir(&resolved));
+                        }
+                        if super::kit::body_button(ui, "Load…", false)
+                            .on_hover_text("Load X-ray colours from a .fxcol file")
+                            .clicked()
+                        {
+                            controller3d_scheme_load_async(ui.ctx(), "c3d_xrayload", node_id.0);
                         }
                     });
+                    // The same switch the draw section has, where the X-ray numbers
+                    // live; repeated here so the colour editors sit with what they
+                    // colour. Its own row, as `keep colours` has below the model
+                    // editor's three buttons - four in one row will not fit the
+                    // module's narrowest.
+                    let mut vis = c3d_xray_colors_visible(snarl, node_id);
+                    if super::kit_bodies::toggle_button(ui, vis, "as highlights", super::kit_bodies::TOGGLE_SMALL)
+                        .on_hover_text("While on, a group's X-ray colour highlights that group\nwhen it is visible too, in place of the general highlight.\nGroups with no X-ray colour keep the general highlight.")
+                        .clicked()
+                    {
+                        vis = !vis;
+                        if let Some(node) = snarl.get_node_mut(node_id) {
+                            node.params.insert("xray_colors_visible".into(), serde_json::json!(vis));
+                        }
+                    }
                     if xcol_changed {
                         if let Some(node) = snarl.get_node_mut(node_id) {
                             node.params.insert("xray_colors".into(), serde_json::Value::Object(xcol));
+                            // A colour changed by hand is no preset's any more.
+                            node.params.insert("xray_colour_preset".into(), serde_json::Value::String("custom".into()));
                         }
                     }
                 }

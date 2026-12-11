@@ -1189,6 +1189,11 @@ fn controller3d_pin_sections(
     }) {
         ov.c3d_materials = Some(map);
     }
+    if let Some(map) = ui.ctx().data_mut(|d| {
+        d.remove_temp::<serde_json::Map<String, serde_json::Value>>(egui::Id::new(("c3d_pin_xrayload", uid)))
+    }) {
+        ov.c3d_xray_colors = Some(map);
+    }
     let published = ui.ctx().data(|d| {
         d.get_temp::<(String, crate::model::Scheme, serde_json::Map<String, serde_json::Value>)>(
             egui::Id::new(("c3d_pub", uid)),
@@ -1198,6 +1203,12 @@ fn controller3d_pin_sections(
     let mod_xray = published
         .as_ref()
         .map(|(_, _, m)| m.clone())
+        .unwrap_or_default();
+    // The model this pin draws, for the X-ray section's preset list (`published`
+    // is moved into the Colours block below).
+    let model_name = published
+        .as_ref()
+        .map(|(m, _, _)| m.clone())
         .unwrap_or_default();
     if let Some((model, mut cur, _)) = published {
         if let Some(mats) = ov.c3d_materials.as_ref() {
@@ -1340,8 +1351,47 @@ fn controller3d_pin_sections(
         // a pad's own icon where it has one, a word where it doesn't. A group
         // with no entry follows the module's, and with nothing set anywhere it
         // falls back to the accent turned by the input's class.
-        insp.note("X-ray colours (a group with no colour follows the module's, and with\n\
-                   nothing set anywhere the highlight turned by the input's class)");
+        // A preset first, as the module's own editor offers one. This pin takes the
+        // map wholesale - its `c3d_xray_colors` replacing the module's group by
+        // group - so a preset colouring only the faces still leaves the module's
+        // colours on everything else.
+        let presets = c3d_user_presets_in(&model_name, "xray-presets");
+        let current = match ov.c3d_xray_colors.as_ref() {
+            None => "module's".to_string(),
+            Some(m) if m.is_empty() => "module's".to_string(),
+            Some(_) => "custom".to_string(),
+        };
+        let mut opts: Vec<(String, &str)> = vec![("module's".into(), "module's")];
+        opts.extend(
+            crate::model::material::FACE_COLOUR_PRESETS
+                .iter()
+                .map(|p| (format!("face:{}", p.key), p.label)),
+        );
+        opts.extend(presets.iter().map(|(name, _)| (format!("user:{name}"), name.as_str())));
+        if current == "custom" {
+            opts.push(("custom".into(), "custom"));
+        }
+        let r = insp.row(&[150.0])[0];
+        if let Some(pick) = insp.combo(r, "xray_preset", "preset", &current, &opts,
+            &c3d_xray_preset_hover("Here a group left unset keeps the module's colour for it."))
+        {
+            ov.c3d_xray_colors = match pick.as_str() {
+                "module's" => None,
+                other if other.starts_with("face:") => crate::model::material::face_colour_preset(
+                    other.strip_prefix("face:").unwrap_or_default(),
+                )
+                .map(|p| p.colours()),
+                other => other
+                    .strip_prefix("user:")
+                    .and_then(|name| presets.iter().find(|(n, _)| n == name))
+                    .and_then(|(_, path)| c3d_read_preset(path)),
+            };
+        }
+        // Just the two words, and they are a caption rather than a sentence: a
+        // compact Inspector draws a note as one inline label, so the long version
+        // wrapped over a band of its own and pushed the section's controls apart.
+        // What a group with no colour follows is said by the preset hover above.
+        insp.note("X-ray colours");
         // Seeds = the fallback the shader will use, read off this pin's own
         // highlight, so the swatches show what a group will actually draw.
         let seeds = crate::model::material::xray_color_defaults([
@@ -1360,9 +1410,18 @@ fn controller3d_pin_sections(
             },
             |g| read_xray(&own, g, read_xray(&mod_xray, g, seeds[g as usize])),
         );
-        let rs = insp.row(&[80.0])[0];
-        if insp.button(rs, "Reset", "Drop this pin's X-ray colours and follow the module's again") {
+        let rs = insp.row(&[80.0, 80.0, 80.0]);
+        if insp.button(rs[0], "Reset", "Drop this pin's X-ray colours and follow the module's again") {
             ov.c3d_xray_colors = None;
+        }
+        if insp.button(rs[1], "Save…", "Save this pin's X-ray colours to a .fxcol file") {
+            controller3d_xray_save_in(
+                &ov.c3d_xray_colors.clone().unwrap_or_default(),
+                c3d_xray_presets_dir(&model_name),
+            );
+        }
+        if insp.button(rs[2], "Load…", "Load X-ray colours from a .fxcol file into this pin") {
+            controller3d_scheme_load_async(insp.ui.ctx(), "c3d_pin_xrayload", uid);
         }
     });
     section(ui, w, salt, "Defaults", |insp| {

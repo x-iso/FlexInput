@@ -22,9 +22,38 @@ All notable changes to FlexInput are documented here. This project adheres to
   sweep counts is a degree the game really moved, which is what the back-solve
   needs. The prompt now says so whenever a stick is in reach — a wired **Flick**
   input or the one picked on **Flickstick in/out**.
+- **The 3D viewer's X-ray colours get the preset dropdown the model colours
+  have.** **class hues** is what was always drawn - every ghost the highlight
+  turned by its input's class - beside three built-ins that colour the four face
+  buttons the way a console family does: **xbox faces** (A green, B red, X blue,
+  Y yellow), **DS4 faces** (Cross blue, Circle red, Square pink, Triangle green)
+  and **nintendo faces** (an SNES's A red, B purple, X yellow, Y green). A preset
+  sets only the groups it colours, so the faces can take a console's colours
+  while a trigger and a bumper keep the hues that made them read apart; the
+  section's new **Save…** and **Load…** put a palette of your own in the user
+  models folder's `xray-presets`, where the dropdown finds it as it finds the
+  model presets. A pinned viewer's **X-ray** section has the same list, per pin.
+- **The 3D viewer's model is drawn anti-aliased.** Its edges were whole-pixel
+  staircases, because the pad drew straight into the UI's render pass at one
+  sample per pixel - the grip curves and the stick rims stepped hardest. The
+  model now renders into a 4×-multisampled offscreen image that the pass resolves
+  before compositing, so an edge covering three of four samples reads as
+  three-quarters coverage instead of one pixel or the next. Only the model pays:
+  egui's own shapes keep their feathered edges, the window's transparent-alpha
+  path is untouched, and the x-ray's visibility measurement still runs on its own
+  small target. **Settings → Appearance → 3D model edges** picks the sample count
+  (off, 2×, 4×, 8×) and takes effect at once; **off** draws the model directly
+  again, as before, which is also the way out if a driver objects to the sharper
+  route.
 
 ### Fixed
 
+- **A pinned 3D viewer's Inspector no longer breaks its own row.** The sentence
+  under its **X-ray** colours was drawn as a single inline label in the compact
+  Inspector, so it wrapped over a band of its own and pushed the section's
+  controls apart. It reads just `X-ray colours` now, and the explanation of what
+  a group with no colour follows moved into the preset dropdown's hover beside
+  it.
 - **A card on the trigger's digital pin now goes by its travel.** `btn_lt_dig` /
   **RT (dig)** has no magnitude of its own, so a mapping card reading it kept its
   curve and activation threshold inert: the press was the button, and backends

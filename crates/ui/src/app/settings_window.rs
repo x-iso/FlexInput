@@ -1068,6 +1068,36 @@ impl FlexInputApp {
              mode needs DirectX 12 — the AMD Vulkan driver doesn't support \
              transparent windows and its OpenGL path crashes on wake from \
              sleep.");
+
+        // Edge smoothing is ours to change live: the 3D viewer rebuilds its
+        // pipeline and offscreen target on the next frame (the Graphics API
+        // above can't, because the surface is built once at startup).
+        form_row(ui, "3D model edges", "", |ui| {
+            let mut msaa = self.settings.c3d_msaa;
+            egui::ComboBox::from_id_salt("c3d_msaa_choice")
+                .selected_text(msaa.label())
+                .show_ui(ui, |ui| {
+                    for c in [
+                        settings::Msaa::Off,
+                        settings::Msaa::X2,
+                        settings::Msaa::X4,
+                        settings::Msaa::X8,
+                    ] {
+                        ui.selectable_value(&mut msaa, c, c.label());
+                    }
+                });
+            if msaa != self.settings.c3d_msaa {
+                self.settings.c3d_msaa = msaa;
+                crate::model::set_msaa_samples(msaa.samples());
+                *dirty = true;
+            }
+        });
+        form_note(ui,
+            "Samples per pixel behind the 3D controller viewer's model, which \
+             smooths its edges. Takes effect at once. Only the model pays for \
+             it — the rest of the interface is antialiased by egui itself. If a \
+             driver ever objects to the sharper route, choosing off draws the \
+             model directly again.");
     }
 
     fn settings_workspace(&mut self, ui: &mut egui::Ui, dirty: &mut bool, save_workspace: &mut bool) {

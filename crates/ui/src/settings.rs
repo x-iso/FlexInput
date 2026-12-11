@@ -519,6 +519,11 @@ pub struct AppSettings {
     /// setting (dev escape hatch).
     #[serde(default)]
     pub renderer: RendererChoice,
+    /// Edge smoothing for the 3D controller viewer's model (see [`Msaa`]).
+    /// Applied live: the viewer's pipeline and its offscreen target rebuild
+    /// themselves on the next frame, so no restart is needed.
+    #[serde(default)]
+    pub c3d_msaa: Msaa,
     /// What to do with the camera when a patch is loaded into a tab.
     #[serde(default)]
     pub on_patch_load: OnPatchLoad,
@@ -849,6 +854,53 @@ pub fn startup_renderer_choice() -> RendererChoice {
     load_settings().renderer
 }
 
+/// Multisample anti-aliasing for the 3D controller viewer's model edges (see
+/// `AppSettings::c3d_msaa`). The model is rendered into an offscreen target of
+/// this many samples per pixel, which the render pass resolves before the image
+/// is composited: an edge that covers 3 of 4 samples then reads as 75% coverage
+/// instead of snapping to one pixel or the next.
+///
+/// Only the model pays for it. egui's own shapes are already antialiased by
+/// feathering, and they keep drawing single-sample, so this never touches the
+/// rest of the UI or the window's transparent-alpha path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Msaa {
+    /// One sample per pixel: the model is drawn straight into egui's render pass,
+    /// as it was before smoothing existed. Also the escape hatch for a driver that
+    /// takes exception to a multisampled target.
+    Off,
+    /// 2 samples per pixel.
+    X2,
+    /// 4 samples per pixel — what the WebGPU spec guarantees for the colour and
+    /// depth formats this viewer uses, so it needs no capability probe.
+    #[default]
+    X4,
+    /// 8 samples per pixel: the smoothest edges, the most bandwidth.
+    X8,
+}
+
+impl Msaa {
+    /// The wgpu sample count this level asks for.
+    pub fn samples(self) -> u32 {
+        match self {
+            Self::Off => 1,
+            Self::X2 => 2,
+            Self::X4 => 4,
+            Self::X8 => 8,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::X2 => "2×",
+            Self::X4 => "4×",
+            Self::X8 => "8×",
+        }
+    }
+}
+
 /// Which HidHide-masked controllers stay hidden once FlexInput exits
 /// (see `AppSettings::hidhide_keep_on_exit`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -1109,6 +1161,7 @@ impl Default for AppSettings {
             led_defaults: HashMap::new(),
             raw_pad_profiles: HashMap::new(),
             renderer: RendererChoice::Auto,
+            c3d_msaa: Msaa::default(),
             on_patch_load: OnPatchLoad::Off,
             canvas_grid: CanvasGrid::default(),
             profiler_enabled: false,

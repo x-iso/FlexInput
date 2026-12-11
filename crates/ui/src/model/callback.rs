@@ -523,6 +523,40 @@ fn target_format() -> wgpu::TextureFormat {
         .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb)
 }
 
+/// Multisample count for the 3D viewer's edges, from Settings → Appearance
+/// (`c3d_msaa`; see [`crate::settings::Msaa`]).
+///
+/// `1` is the old behaviour: the model is drawn straight into egui's own render
+/// pass, whose attachments are single-sample, so a shell edge is a staircase of
+/// whole pixels. Above 1 the model is instead rendered into a MULTISAMPLED
+/// offscreen colour+depth pair which the pass resolves into a single-sample
+/// image, and `paint` composites that image (the same route the widget matte
+/// already used for a faded viewer). An edge covering 3 of 4 samples then reads
+/// as 75% coverage instead of all-or-nothing — a smooth silhouette.
+///
+/// 4 is the level the WebGPU spec guarantees for both the colour format and
+/// [`CONTROLLER_DEPTH_FORMAT`](crate::model::pipeline::CONTROLLER_DEPTH_FORMAT),
+/// so no capability probe is needed; a driver that still dislikes it can be put
+/// back to `1` from Settings without a restart.
+static C3D_MSAA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(4);
+
+/// Record the 3D viewer's edge smoothing (Settings, applied live: the pipeline
+/// and the offscreen target rebuild themselves on the next frame).
+pub fn set_msaa_samples(n: u32) {
+    C3D_MSAA.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The current smoothing level, snapped to a sample count wgpu accepts (a power
+/// of two, 1 = off).
+pub(crate) fn msaa_samples() -> u32 {
+    match C3D_MSAA.load(std::sync::atomic::Ordering::Relaxed) {
+        0 | 1 => 1,
+        2 => 2,
+        8 => 8,
+        _ => 4,
+    }
+}
+
 // ── Model cache + loader ──────────────────────────────────────────────────────
 
 /// Process-wide cache of parsed models. `None` marks a name that failed to load
@@ -948,6 +982,12 @@ struct InstanceBuffers {
     parts: Vec<PartBuffers>,
 }
 
+/// The sample count the cached [`ControllerPipeline`] was built for. The setting
+/// can change while the app runs, and a pipeline may only draw into attachments
+/// of its own sample count, so a different number means the pipeline AND every
+/// buffer built against its bind-group layouts are dropped and rebuilt.
+struct PipelineSamples(u32);
+
 /// A complete 3D mesh render callback built from a loaded model + orientation.
 pub struct MeshRenderState {
     /// Stable per-viewer id — see [`ModelBuffers`].
@@ -1025,10 +1065,21 @@ impl XrayOrder {
 /// controller renders into this texture in `prepare`, and `paint` composites
 /// the finished 2D image at the matte alpha (a true image fade — no
 /// see-through layering artifacts).
+///
+/// With edge smoothing on (`msaa > 1`) the same target is also the model's only
+/// route to the screen, multisampled: the pass writes `msaa` samples per pixel
+/// and resolves them into `color_view`, which is what `paint` samples. With it
+/// off there is no multisampled attachment at all, and `color_view` is both.
 struct MatteTarget {
+    /// The single-sample image the blit samples: the resolve target, or the
+    /// attachment itself when there is no MSAA.
     color_view: wgpu::TextureView,
+    /// The multisampled colour attachment, `None` when `msaa == 1`.
+    ms_color_view: Option<wgpu::TextureView>,
     depth_view: wgpu::TextureView,
     size: (u32, u32),
+    /// The sample count `size` was built for: changing it rebuilds the target.
+    msaa: u32,
     alpha_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
@@ -1350,19 +1401,39 @@ impl CallbackTrait for MeshRenderState {
         _egui_encoder: &mut CommandEncoder,
         callback_resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        // ── Pipeline (once) ────────────────────────────────────────────────
+        // ── Pipeline (once) ──────────────────────────────────────────────
+        // Rebuilt when the edge-smoothing setting changes: the part buffers' bind
+        // groups belong to the pipeline that made them, and every attachment the
+        // model draws into has to carry that pipeline's sample count, so the
+        // three of them turn over together.
+        let msaa = msaa_samples();
+        let stale = callback_resources
+            .get::<PipelineSamples>()
+            .is_some_and(|s| s.0 != msaa);
+        if stale {
+            callback_resources.remove::<ModelBuffers>();
+            if let Some(p) = callback_resources.get_mut::<PerInstance>() {
+                p.matte.clear();
+                p.vis.clear();
+                p.frame.clear();
+            }
+        }
         let pipeline = match callback_resources.get::<Arc<ControllerPipeline>>() {
-            Some(p) => p.clone(),
-            None => {
+            Some(p) if !stale => p.clone(),
+            _ => {
                 // Use the format eframe actually negotiated (captured at
                 // startup). Hardcoding it desyncs from the render pass on
                 // backends whose surface isn't sRGB (e.g. DX12 → Bgra8Unorm).
+                // The sample count is the model's own smoothing level: it has to
+                // match the offscreen target the model is rendered into (below),
+                // and egui's single-sample pass when smoothing is off.
                 let pipeline = Arc::new(ControllerPipeline::new(
                     device,
                     target_format(),
-                    1,
+                    msaa,
                 ));
                 callback_resources.insert(pipeline.clone());
+                callback_resources.insert(PipelineSamples(msaa));
                 pipeline
             }
         };
@@ -1767,14 +1838,20 @@ impl CallbackTrait for MeshRenderState {
             dots,
         };
 
-        // ── Widget matte (composite alpha) ─────────────────────────────────
+        // ── Widget matte (composite alpha) ──────────────────────────
         // Render the whole controller into an offscreen texture now; `paint`
         // composites the finished image at the matte alpha. Skipped entirely
         // (direct draw) when fully opaque. Mutable resource setup happens
         // FIRST (ends the `gpu_parts` borrow), then the pass re-borrows.
-        let use_matte = self.composite < 0.999;
+        //
+        // With edge smoothing on this is the ONLY route to the screen even at a
+        // full matte alpha: the direct draw lands in egui's single-sample pass,
+        // where no amount of samples on our side could soften an edge.
+        let use_matte = self.composite < 0.999 || msaa > 1;
         if use_matte {
             if callback_resources.get::<Arc<BlitPipeline>>().is_none() {
+                // The blit runs in egui's own pass, which is single-sample
+                // whatever the model's smoothing level is.
                 let b = Arc::new(BlitPipeline::new(device, target_format(), 1));
                 callback_resources.insert(b);
             }
@@ -1788,10 +1865,10 @@ impl CallbackTrait for MeshRenderState {
             let rebuild = callback_resources
                 .get::<PerInstance>()
                 .and_then(|p| p.matte.get(&self.instance))
-                .map(|m| m.size != (w, h))
+                .map(|m| m.size != (w, h) || m.msaa != msaa)
                 .unwrap_or(true);
             if rebuild {
-                let mk_tex = |label: &str, format, usage| {
+                let mk_tex = |label: &str, format, usage, samples| {
                     device.create_texture(&wgpu::TextureDescriptor {
                         label: Some(label),
                         size: wgpu::Extent3d {
@@ -1800,24 +1877,42 @@ impl CallbackTrait for MeshRenderState {
                             depth_or_array_layers: 1,
                         },
                         mip_level_count: 1,
-                        sample_count: 1,
+                        sample_count: samples,
                         dimension: wgpu::TextureDimension::D2,
                         format,
                         usage,
                         view_formats: &[],
                     })
                 };
+                let attach = wgpu::TextureUsages::RENDER_ATTACHMENT;
+                let sampled = attach | wgpu::TextureUsages::TEXTURE_BINDING;
+                // ⭐ The anti-aliasing. The model draws into a MULTISAMPLED colour
+                // + depth pair; the pass resolves that into the single-sample
+                // `c3d_matte_resolve`, and the blit samples the resolved image.
+                // A silhouette edge that covered 3 of 4 samples reads as 75%
+                // coverage instead of snapping to one pixel or the next. The
+                // multisampled image is never sampled and its samples are spent
+                // on the resolve, so it binds for nothing and stores nothing.
                 let color = mk_tex(
                     "c3d_matte_color",
                     target_format(),
-                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    if msaa > 1 { attach } else { sampled },
+                    msaa,
                 );
+                let resolved = (msaa > 1)
+                    .then(|| mk_tex("c3d_matte_resolve", target_format(), sampled, 1));
                 let depth = mk_tex(
                     "c3d_matte_depth",
                     crate::model::pipeline::CONTROLLER_DEPTH_FORMAT,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    attach,
+                    msaa,
                 );
-                let color_view = color.create_view(&Default::default());
+                let color_view = resolved
+                    .as_ref()
+                    .unwrap_or(&color)
+                    .create_view(&Default::default());
+                let ms_color_view =
+                    (msaa > 1).then(|| color.create_view(&Default::default()));
                 let depth_view = depth.create_view(&Default::default());
                 let alpha_buf = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("c3d_matte_alpha"),
@@ -1845,8 +1940,10 @@ impl CallbackTrait for MeshRenderState {
                 });
                 per_instance(callback_resources).matte.insert(self.instance, MatteTarget {
                     color_view,
+                    ms_color_view,
                     depth_view,
                     size: (w, h),
+                    msaa,
                     alpha_buf,
                     bind_group,
                 });
@@ -1868,12 +1965,23 @@ impl CallbackTrait for MeshRenderState {
                 let mut pass = _egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("c3d_matte_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &mt.color_view,
-                        resolve_target: None,
+                        // Multisampled attachment + single-sample resolve when
+                        // smoothing is on; the plain image when it is not.
+                        view: mt.ms_color_view.as_ref().unwrap_or(&mt.color_view),
+                        resolve_target: mt
+                            .ms_color_view
+                            .as_ref()
+                            .map(|_| &mt.color_view),
                         depth_slice: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
+                            // The samples exist only to be resolved; storing them
+                            // costs a full extra image write per frame.
+                            store: if mt.ms_color_view.is_some() {
+                                wgpu::StoreOp::Discard
+                            } else {
+                                wgpu::StoreOp::Store
+                            },
                         },
                     })],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -2129,8 +2237,9 @@ impl CallbackTrait for MeshRenderState {
             return;
         }
 
-        // Widget matte path: the controller was already rendered offscreen in
-        // `prepare`; composite that image at the matte alpha and stop.
+        // Offscreen path: `prepare` already rendered the controller into the
+        // matte target, whether for the composite fade or for edge smoothing;
+        // composite that image and stop.
         let per = callback_resources.get::<PerInstance>();
         let frame = per.and_then(|p| p.frame.get(&self.instance));
         if frame.is_some_and(|(m, _)| m.0) {
@@ -2145,6 +2254,13 @@ impl CallbackTrait for MeshRenderState {
             }
         }
 
+        // Drawing the parts here is only safe single-sample. With smoothing on,
+        // the cached pipeline is multisampled and egui's pass is not, so wgpu
+        // would reject it — and `prepare` rendered them offscreen regardless, so
+        // a missing target costs a frame, not the effect.
+        if msaa_samples() > 1 {
+            return;
+        }
         // No draw lists yet (no `prepare` this frame): every part, opaque.
         let none = XrayOrder::default();
         let order = frame.map_or(&none, |(_, xo)| xo);
@@ -2240,6 +2356,36 @@ pub fn paint_controller_model(
     let paint_callback = Callback::new_paint_callback(vis_rect, state);
     ui.painter_at(vis_rect)
         .add(egui::epaint::Shape::Callback(paint_callback));
+}
+
+#[cfg(test)]
+mod msaa_tests {
+    use super::{msaa_samples, set_msaa_samples};
+
+    /// wgpu accepts only a power-of-two sample count, in a texture AND in every
+    /// pipeline that draws into it, so the setting can never be allowed to hand it
+    /// a 3 or a 6: the mismatch is a validation error at draw time, not something
+    /// a user could read a fix from.
+    #[test]
+    fn the_smoothing_level_snaps_to_a_sample_count() {
+        let was = msaa_samples();
+        for (asked, got) in [
+            (0u32, 1u32),
+            (1, 1),
+            (2, 2),
+            (3, 4),
+            (4, 4),
+            (5, 4),
+            (6, 4),
+            (7, 4),
+            (8, 8),
+            (16, 4),
+        ] {
+            set_msaa_samples(asked);
+            assert_eq!(msaa_samples(), got, "{asked} samples asked for");
+        }
+        set_msaa_samples(was);
+    }
 }
 
 #[cfg(test)]

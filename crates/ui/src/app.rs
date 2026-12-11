@@ -1067,6 +1067,9 @@ impl FlexInputApp {
                 .filter(|s| !s.is_empty())
                 .map(std::path::PathBuf::from),
         );
+        // …and the model's edge smoothing, so the first frame already builds its
+        // pipeline and offscreen target at the user's sample count.
+        crate::model::set_msaa_samples(app_settings.c3d_msaa.samples());
         // ⭐ Before any controller can try to reconnect. A pairing that lands
         // while this is still unset would write its link key to the working
         // directory, and the user would find the bond missing on the next

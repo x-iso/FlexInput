@@ -483,6 +483,77 @@ pub fn xray_color_defaults(accent: [f32; 3]) -> Scheme {
     s
 }
 
+/// A built-in X-ray ghost palette that colours the four face buttons the way a
+/// console family colours them. Only the faces are set: every other group keeps
+/// the highlight accent turned by its input class, so picking one of these adds
+/// a convention without erasing the class separation the effect was built on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FaceColourPreset {
+    /// Stable param key, used as `face:<key>` in the preset dropdown.
+    pub key: &'static str,
+    /// The dropdown's word for it.
+    pub label: &'static str,
+    /// What the dropdown says it does.
+    pub tip: &'static str,
+    /// The ghost colours, in group order: A (south), B (east), X (west), Y (north).
+    pub faces: [[u8; 3]; 4],
+}
+
+impl FaceColourPreset {
+    /// This preset as an `xray_colors` map: the four face groups, nothing else.
+    pub fn colours(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut m = serde_json::Map::new();
+        for (&g, c) in [
+            MaterialGroup::FaceA,
+            MaterialGroup::FaceB,
+            MaterialGroup::FaceX,
+            MaterialGroup::FaceY,
+        ]
+        .iter()
+        .zip(self.faces)
+        {
+            m.insert(g.key().to_string(), serde_json::json!([c[0], c[1], c[2]]));
+        }
+        m
+    }
+}
+
+/// The built-in face-colour presets, in dropdown order.
+///
+/// Each family disagrees about which button is which colour, and that is the
+/// whole point of having three: an Xbox player reading the ghosts sees green
+/// where the letter says A, a PlayStation player sees blue there, a Nintendo
+/// (SNES) player sees red. The values are the consoles' own symbol colours,
+/// lifted a little toward the brightness a ghost is drawn at, since a ghost is
+/// translucent over the shell rather than a moulded plastic cap.
+pub const FACE_COLOUR_PRESETS: &[FaceColourPreset] = &[
+    FaceColourPreset {
+        key: "xbox",
+        label: "xbox faces",
+        tip: "A green, B red, X blue, Y yellow — the Xbox button colours.",
+        faces: [[46, 204, 113], [240, 71, 71], [61, 139, 255], [250, 210, 60]],
+    },
+    FaceColourPreset {
+        key: "ds4",
+        label: "DS4 faces",
+        tip: "Cross blue, Circle red, Square pink, Triangle green — the\n\
+              PlayStation symbol colours, on the faces as this viewer names them.",
+        faces: [[64, 156, 255], [255, 82, 82], [236, 96, 188], [86, 214, 128]],
+    },
+    FaceColourPreset {
+        key: "nintendo",
+        label: "nintendo faces",
+        tip: "A red, B purple, X yellow, Y green — the SNES button colours,\n\
+              which is where Nintendo's own colour way comes from.",
+        faces: [[226, 74, 74], [110, 96, 235], [244, 197, 66], [80, 190, 96]],
+    },
+];
+
+/// The built-in face-colour preset with this key (`xbox` / `ds4` / `nintendo`).
+pub fn face_colour_preset(key: &str) -> Option<&'static FaceColourPreset> {
+    FACE_COLOUR_PRESETS.iter().find(|p| p.key == key)
+}
+
 /// Build an [`XrayColours`](crate::model::XrayColours) from a
 /// `"group" → [r, g, b(, a)]` map (the shape of the node's `xray_colors` param
 /// and of a pin's override).
@@ -1124,6 +1195,65 @@ mod tests {
         assert_eq!(c.get(MaterialGroup::Trigger as usize), Some([0.0, 1.0, 0.0]));
         assert_eq!(c.get(MaterialGroup::Bumper as usize), Some([1.0, 0.0, 0.0]));
         assert_eq!(c.get(MaterialGroup::FaceA as usize), None);
+    }
+
+    /// A preset is an `xray_colors` map, so the renderer and the editor both read
+    /// it by group key — and a preset that set a shell would be a colour that can
+    /// never do anything (the shells are not inputs).
+    #[test]
+    fn the_face_colour_presets_colour_only_the_four_faces() {
+        for p in FACE_COLOUR_PRESETS {
+            let m = p.colours();
+            assert_eq!(m.len(), 4, "{} sets more than the faces", p.key);
+            for g in MaterialGroup::INPUT_GROUPS {
+                let is_face = matches!(
+                    g,
+                    MaterialGroup::FaceA | MaterialGroup::FaceB | MaterialGroup::FaceX | MaterialGroup::FaceY
+                );
+                assert_eq!(
+                    m.contains_key(g.key()),
+                    is_face,
+                    "{}: {g:?} should be {} in the preset",
+                    p.key,
+                    if is_face { "set" } else { "left to the class hue" }
+                );
+            }
+        }
+        assert_eq!(face_colour_preset("xbox").map(|p| p.key), Some("xbox"));
+        assert_eq!(face_colour_preset("not-a-preset"), None);
+    }
+
+    /// The three presets only earn their keep if they disagree about A (that is
+    /// what the three consoles do) and if their four colours read apart from each
+    /// other — four ghosts of one colour over the overlapping diamond of face
+    /// buttons is exactly the blob the effect exists to avoid.
+    #[test]
+    fn the_face_colour_presets_are_three_different_conventions() {
+        let dominant = |c: [u8; 3]| match c[0].max(c[1]).max(c[2]) {
+            v if v == c[0] => "r",
+            v if v == c[1] => "g",
+            _ => "b",
+        };
+        let by = |key: &str| face_colour_preset(key).expect("a shipped preset").faces;
+        assert_eq!(dominant(by("xbox")[0]), "g", "Xbox A is green");
+        assert_eq!(dominant(by("ds4")[0]), "b", "a Cross is blue");
+        assert_eq!(dominant(by("nintendo")[0]), "r", "an SNES A is red");
+
+        let spread = |c: [u8; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+        for p in FACE_COLOUR_PRESETS {
+            for (i, c) in p.faces.into_iter().enumerate() {
+                assert!(spread(c) > 40, "{}: face {i} is a grey — it carries no hue cue", p.key);
+                for (j, d) in p.faces.into_iter().enumerate() {
+                    if i == j {
+                        continue;
+                    }
+                    let d2 = (c[0] as i32 - d[0] as i32).pow(2)
+                        + (c[1] as i32 - d[1] as i32).pow(2)
+                        + (c[2] as i32 - d[2] as i32).pow(2);
+                    assert!(d2 > 60i32.pow(2), "{}: faces {i} and {j} read alike: {c:?} {d:?}", p.key);
+                }
+            }
+        }
     }
 
     #[test]
