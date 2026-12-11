@@ -1660,8 +1660,8 @@ pub(crate) fn build_processing_graph_rec(
         if node.module_id != "device.source" { continue; }
         let Some(dev_id) = node.params.get("device_id").and_then(|v| v.as_str()) else { continue; };
         let opted_in = node.params.get("digital_triggers").and_then(|v| v.as_bool()).unwrap_or(false);
-        // Both backends: an SDL-surfaced Switch Pro is digital-only too, and
-        // so is an original Joy-Con.
+        // Every transport and both Joy-Con generations: an SDL-surfaced Switch Pro
+        // is digital-only too, and so is a Joy-Con.
         let digital_only = crate::canvas::remapper_icons::phys_pad_slug(dev_id)
             .is_some_and(crate::canvas::remapper_icons::slug_has_digital_triggers);
         if opted_in || digital_only {
@@ -1831,6 +1831,21 @@ pub(crate) fn build_processing_graph_rec(
         // An AutoMap curve on a motion sensor runs on the sensor's whole range;
         // its stored In/Out only choose what the graph shows.
         crate::canvas::viewer::apply_motion_run_ranges(node, &mut params);
+        // A digital-only pad (a Switch Pro, a Joy-Con of either generation) has no
+        // choice about the "Digital triggers" override: it is always on for it, and
+        // the engine's source-side trigger stand-in reads that off the node's
+        // `digital_triggers` param. Both modes persist the forced value when they
+        // DRAW the toggle (the advanced header, the Easy input card), but a pad
+        // whose card was never opened has no param at all — so carry the same
+        // slug-derived decision the sink-side bridge already uses onto the node,
+        // rather than relying on a widget having been rendered once.
+        if node.module_id == "device.source" {
+            if let Some(dev_id) = device_id.as_deref() {
+                if digital_trigger_devs.contains(dev_id) {
+                    params.insert("digital_triggers".into(), serde_json::Value::Bool(true));
+                }
+            }
+        }
         // RWS Aim: trace the Flick input (pin 1) to the physical stick feeding it
         // so the engine can source-block that stick downstream while still reading
         // it internally (from the pre-block snapshot).
@@ -3794,6 +3809,36 @@ mod subpatch_bus_tests {
             assert_eq!(dev, "gilrs:pad:0", "node {}", n.0);
             assert!(pins.contains(&"gyro_x".to_string()), "{pins:?}");
             assert_eq!(config_passthrough_device(&s, &[], n.0).as_deref(), Some("gilrs:pad:0"));
+        }
+    }
+
+    /// The override a digital-only pad has no choice about must reach the engine
+    /// from the pad's SLUG, not from a toggle that happens to have been drawn: the
+    /// engine's source-side trigger stand-in reads the node's `digital_triggers`
+    /// param, and a pad whose controls were never opened carries no such param.
+    #[test]
+    fn a_digital_only_pad_carries_the_trigger_override_it_cannot_turn_off() {
+        let p = egui::Pos2::ZERO;
+        let pad = |id: &str| {
+            let mut n = node("device.source", &[], &[SignalType::AutoMap]);
+            n.params.insert("device_id".into(), json!(id));
+            n.params.insert("output_pin_ids".into(), json!(["automap_pass"]));
+            n
+        };
+        for (id, want) in [
+            ("btc:switch_pro:da2d160f0169", Some(true)),
+            ("jc2:joycon2_r:001122334455", Some(true)),
+            ("gilrs:xinput:0", None),
+        ] {
+            let mut s: Snarl<NodeData> = Snarl::new();
+            s.insert_node(p, pad(id));
+            let (graph, _) = build_processing_graph(&s, Default::default());
+            let snap = graph.nodes.iter().find(|n| n.module_id == "device.source").expect("the pad");
+            assert_eq!(
+                snap.params.get("digital_triggers").and_then(|v| v.as_bool()),
+                want,
+                "{id}"
+            );
         }
     }
 

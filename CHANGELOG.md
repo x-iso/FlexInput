@@ -63,6 +63,28 @@ All notable changes to FlexInput are documented here. This project adheres to
   carrying a custom curve or threshold marks its section header with a dot, drawn
   at a fixed 96 px into the row - right over the "Response curve" label, which is
   wider than that. It now sits on the header's right edge.
+- **A trigger bound on Choose works on a pad that has no trigger travel.** A Switch
+  Pro's (or a Joy-Con's) ZL/ZR are buttons, not pressure-sensitive axes. Read
+  through SDL or the raw-HID layout the pad still reports an analog trigger, at 0
+  or at 1; read through FlexInput's own Bluetooth dongle, or through gilrs, it
+  reports only the digital button, and `left_trigger` / `right_trigger` never
+  reach its bus at all. So a card bound to **L.Trigger** / **R.Trigger** - the only
+  trigger names Choose's Gamepad tab offers, and the names every generic preset
+  uses - read a pin that was never published and never fired, while the **Digital
+  triggers** override that is always on for these pads only ever drove a virtual
+  pad's AutoMap sink. That override now runs at the source as well: the button
+  stands the analog pin in, a press reading as a full pull and rest as a trigger
+  at rest, so a card, a curve, a Splitter or a Collector all see a trigger on every
+  transport. The pad's own digital pin is untouched and still mappable, the override
+  is carried onto the graph from the pad's slug rather than waiting for its toggle
+  to have been drawn once, and a Response Curve can pick that trigger too.
+- **A Switch 2 Joy-Con's ZL/ZR could be mapped as buttons only.** The device crate
+  knows these halves have no trigger travel, so Easy mode forced the **Digital
+  triggers** override on for them; the UI's slug list - which the graph build and
+  the Advanced device header both read - missed `joycon2_l` and `joycon2_r`, so a
+  pad whose controls were only ever opened in Advanced mode found the override
+  opt-in, defaulted off, and its ZL/ZR never reached an analog trigger anywhere.
+  The two lists are now the same list, with a test holding them against each other.
 
 ## [0.18.6] - 2026-12-07
 

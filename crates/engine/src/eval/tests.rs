@@ -2816,6 +2816,93 @@ mod trigger_tests {
         assert!((v - 0.3).abs() < 1e-4, "digital triggers off must pass analog through, got {v}");
     }
 
+    // A pad with no trigger travel at all — a Switch Pro's ZL/ZR, a Joy-Con's —
+    // publishes only the digital button. The override both modes force ON for it
+    // stands the analog pin in at the SOURCE: a press reads as a full pull, rest
+    // as a trigger at rest. Without this, `left_trigger`/`right_trigger` are
+    // absent from the bus, and every consumer that names the trigger by its
+    // analog pin (a card, a curve, a Splitter) reads nothing at all.
+    #[test]
+    fn a_digital_only_pad_stands_its_button_in_for_the_analog_trigger() {
+        let dev_id = "btc:switch_pro:da2d160f0169";
+        let mut src = empty_node(1, "device.source");
+        src.device_id = Some(dev_id.to_string());
+        src.params.insert("digital_triggers".into(), Value::Bool(true));
+        let graph = ProcessingGraph { nodes: vec![src], ..Default::default() };
+        let k = |pin: &str| (dev_id.to_string(), pin.to_string());
+
+        let mut dev = HashMap::new();
+        dev.insert(k("btn_lt_dig"), Signal::Bool(true));
+        dev.insert(k("btn_rt_dig"), Signal::Bool(false));
+        let out = preprocess_dev_sigs(&graph, &dev);
+        assert_eq!(out.get(&k("left_trigger")).map(|s| s.as_float()), Some(1.0),
+            "a pressed ZL must read as a full pull of L.Trigger");
+        assert_eq!(out.get(&k("right_trigger")).map(|s| s.as_float()), Some(0.0),
+            "a released ZR must read as a trigger at rest, not as a pin that never appears");
+        // The pad's own button is left alone, and the stand-in covers the
+        // trigger pair only: nothing else gains a pin the pad never published.
+        assert_eq!(out.get(&k("btn_lt_dig")).map(|s| s.as_bool()), Some(true));
+        assert!(out.get(&k("btn_lb")).is_none(), "L has no analog twin to stand in");
+        assert!(out.get(&k("left_stick_x")).is_none(), "no other pin is invented");
+    }
+
+    // ⛔ No stand-in without the override. A pad that publishes only the digital
+    // button and has NOT opted in must not gain an analog trigger off it — the
+    // same rule `digital_bridge_disabled_does_not_leak` guards at the sink, seen
+    // from the source, and the reason the bridge stays for a pad whose signals
+    // reach AutoMap with no `device.source` node to read the param from.
+    #[test]
+    fn the_analog_trigger_is_not_invented_without_the_override() {
+        let dev_id = "gilrs:xinput:0";
+        let src = source_node(1, dev_id, 0.0);
+        let graph = ProcessingGraph { nodes: vec![src], ..Default::default() };
+        let mut dev = HashMap::new();
+        dev.insert((dev_id.to_string(), "btn_rt_dig".to_string()), Signal::Bool(true));
+        let out = preprocess_dev_sigs(&graph, &dev);
+        assert!(
+            out.get(&(dev_id.to_string(), "right_trigger".to_string())).is_none(),
+            "no override, so no invented analog trigger"
+        );
+    }
+
+    // The reported bug, end to end: a card bound to the pad's ANALOG trigger on
+    // a pad with no travel. Before the source-side stand-in the card read a pin
+    // that was never published, so ZR did nothing at all — and the pin picker's
+    // gamepad board only ever offers `left_trigger`/`right_trigger`, so this is
+    // the binding a user is left holding. The pad's digital pin still works on
+    // its own (`a_digital_trigger_card_goes_by_the_analog_travel_it_bridges`).
+    #[test]
+    fn an_analog_trigger_card_fires_on_a_pad_with_no_travel() {
+        let dev = "btc:switch_pro:da2d160f0169";
+        let mut src = empty_node(1, "device.source");
+        src.device_id = Some(dev.to_string());
+        src.params.insert("digital_triggers".into(), Value::Bool(true));
+        let mut remap = empty_node(2, "module.remapper");
+        remap.params.insert("_automap_device_id".into(), Value::String(dev.into()));
+        remap.params.insert("mappings".into(), serde_json::json!(
+            [{ "in": ["right_trigger"], "out": ["mouse_left"] }]
+        ));
+        remap.input_sources = vec![Some((0, 0))];
+        remap.n_outputs = 1;
+        let sink = keymouse_sink_from_remap(3, 2);
+        let graph = ProcessingGraph { nodes: vec![src, remap, sink], ..Default::default() };
+
+        let held = |dig: bool, state: &mut HashMap<usize, NodeState>| {
+            let mut sigs = HashMap::new();
+            // The pad publishes its ZR as a button and nothing else.
+            sigs.insert((dev.to_string(), "btn_rt_dig".to_string()), Signal::Bool(dig));
+            let mut out = TickOutput::default();
+            eval_graph_tick(&graph, state, &sigs, 0.016, &mut out);
+            out.sink_outputs
+                .get_pin("virtual.keymouse:0", "mouse_left")
+                .is_some_and(|s| s.as_bool())
+        };
+        let mut state = HashMap::new();
+        assert!(!held(false, &mut state), "at rest");
+        assert!(held(true, &mut state), "ZR pressed must fire the card");
+        assert!(!held(false, &mut state), "ZR released must let it go");
+    }
+
     /// Build a `device.source` node carrying a `deadzone` param so
     /// `preprocess_dev_sigs` picks it up for the named device.
     fn source_node(uid: usize, device_id: &str, deadzone: f32) -> NodeSnap {

@@ -1079,7 +1079,9 @@ fn digital_trigger_toggle(
             "Make the analog triggers act digital: each snaps to a full pull once it \
              crosses the digital threshold set in Calibration (default: 10% of the pull), \
              and 0 below it. The LT/RT digital buttons follow the same threshold. \
-             Output stays analog-typed, so it still drives analog wires at full/zero.",
+             Output stays analog-typed, so it still drives analog wires at full/zero. A pad \
+             whose triggers ARE buttons (a Switch Pro, a Joy-Con) gets the other half: its \
+             button drives the analog trigger, a press reading as a full pull.",
         );
     });
 }

@@ -96,9 +96,14 @@ pub fn joycon_half(dev_id: &str) -> Option<JoyConHalf> {
 }
 
 /// Whether a pad's ZL/ZR (or LT/RT) are buttons with no travel, by its pad
-/// slug — so the digital-trigger bridge is always on for it.
+/// slug — so the digital-trigger bridge is always on for it. Every Switch-family
+/// pad qualifies, both Joy-Con generations; `ControllerKind::has_analog_triggers`
+/// is the same list from the device side.
 pub fn slug_has_digital_triggers(slug: &str) -> bool {
-    matches!(slug, "switch_pro" | "joycon_l" | "joycon_r" | "joycon_pair")
+    matches!(
+        slug,
+        "switch_pro" | "joycon_l" | "joycon_r" | "joycon_pair" | "joycon2_l" | "joycon2_r"
+    )
 }
 
 pub fn skin_from_device_id(dev_id: &str) -> Skin {
@@ -1328,10 +1333,49 @@ mod prefix_tests {
         assert!(device_card_svg(K::JoyCon2L, None, None) == DEV_JOYCON_L);
         assert!(device_card_svg(K::JoyConR, None, None) == DEV_JOYCON_R);
         assert!(device_card_svg(K::JoyConPair, None, None) == DEV_JOYCON_PAIR);
-        for slug in ["switch_pro", "joycon_l", "joycon_r", "joycon_pair"] {
+        for slug in [
+            "switch_pro",
+            "joycon_l",
+            "joycon_r",
+            "joycon_pair",
+            "joycon2_l",
+            "joycon2_r",
+        ] {
             assert!(slug_has_digital_triggers(slug), "{slug}");
         }
         assert!(!slug_has_digital_triggers("dualsense"));
+    }
+
+    /// The slug table here and the kind table in the device crate must agree on
+    /// which pads have no trigger travel. They are the same fact asked two ways —
+    /// the device side knows the kind, the UI reaches it through the id's slug —
+    /// and drift between them means a pad gets the digital-trigger override in one
+    /// mode and not the other. Joy-Con 2 was missing here: Easy mode forced the
+    /// override on for its ZL/ZR (it reads `has_analog_triggers`) while Advanced
+    /// mode treated them as analog-capable, so its triggers could reach a virtual
+    /// pad's analog LT/RT in neither.
+    #[test]
+    fn the_digital_trigger_slug_list_matches_the_kinds_without_travel() {
+        use flexinput_devices::ControllerKind as K;
+        for kind in [
+            K::XInput,
+            K::DualShock4,
+            K::DualSense,
+            K::SwitchPro,
+            K::JoyCon2L,
+            K::JoyCon2R,
+            K::JoyConL,
+            K::JoyConR,
+            K::JoyConPair,
+            K::Generic,
+        ] {
+            assert_eq!(
+                slug_has_digital_triggers(kind.id_slug()),
+                !kind.has_analog_triggers(),
+                "{kind:?} (slug {:?}) disagrees between the two tables",
+                kind.id_slug()
+            );
+        }
     }
 
     /// Under the Switch skin the paddle pins are SL/SR, with which half in the

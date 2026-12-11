@@ -54,9 +54,10 @@ pub(crate) fn digital_trigger_header_toggle(
             }
         }
         resp.on_hover_text(
-            "Drive the virtual pad's analog triggers from this controller's digital \
-             ZL/ZR buttons. A press maps to a full pull; otherwise the real analog \
-             value is used.",
+            "On a pad whose ZL/ZR are buttons with no travel (a Switch Pro, a Joy-Con), a press \
+             reads as a full pull of the analog trigger wherever it is bound - a card, a curve, a \
+             virtual pad. On a pad with real travel, that travel snaps to full or zero at the \
+             threshold set in Calibration, and the LT/RT buttons follow the same line.",
         );
     });
 }
@@ -582,11 +583,12 @@ fn bus_pin_neutral_label(pin_id: &str) -> String {
 
 /// AutoMap curve header: which signal on the connected bus the curve reshapes
 /// (`am_curve_pin`). Offers the Float and Vec2 signals the bus's devices carry
-/// — what they report right now, so a pad without analog triggers offers none —
-/// or, with no device resolvable upstream, every canonical one. A MIDI port's
-/// controllers show up once they move. Gyro, Accel and each touch point are
-/// offered whole too, ahead of their single axes: every axis on one graph, one
-/// channel each.
+/// — what they report right now, so a pad with no trigger travel still offers its
+/// trigger (the engine stands the digital button in for it) while a pad with
+/// neither pin offers none — or, with no device resolvable upstream, every
+/// canonical one. A MIDI port's controllers show up once they move. Gyro, Accel
+/// and each touch point are offered whole too, ahead of their single axes: every
+/// axis on one graph, one channel each.
 ///
 /// Only the pick is stored: the curve stays exactly as drawn whatever signal it
 /// is moved to (the engine reads a Vec2 by its length on its own). Returns true
@@ -600,7 +602,21 @@ pub(crate) fn automap_curve_pin_picker(
 ) -> bool {
     let devs = remapper_upstream_device_ids(snarl, node, 0, automap_parent);
     let family = devs.iter().find_map(|d| family_slug_from_device_id(d));
-    let carried = |pin: &str| devs.iter().any(|d| live_signals.contains_key(&(d.clone(), pin.to_string())));
+    // A pad whose ZL/ZR are buttons with no travel publishes no analog trigger
+    // at all — the engine stands its button in for one, at the source, so the
+    // curve really does have that trigger to shape. Offer the trigger whichever
+    // way the pad reports it.
+    let has_pin = |d: &str, pin: &str| live_signals.contains_key(&(d.to_string(), pin.to_string()));
+    let twin = |pin: &str| match pin {
+        "left_trigger" => Some("btn_lt_dig"),
+        "right_trigger" => Some("btn_rt_dig"),
+        _ => None,
+    };
+    let carried = |pin: &str| {
+        devs.iter().any(|d| {
+            has_pin(d, pin) || twin(pin).is_some_and(|t| has_pin(d, t))
+        })
+    };
     let shapeable = |t: SignalType| matches!(t, SignalType::Float | SignalType::Vec2);
     // The pins a bus-shaping module upstream adds to the bus — a 3DOF to 2D's
     // `gyro_2d`, RWS Aim's `mouse_move`. No physical pad publishes them, so they are

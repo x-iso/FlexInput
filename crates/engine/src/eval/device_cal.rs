@@ -97,6 +97,10 @@ pub(crate) struct DeviceCal {
     /// digital threshold, else 0.0 (staying Float). The `btn_lt_dig` /
     /// `btn_rt_dig` buttons are re-derived from the same threshold so the
     /// pad's own early-firing L2/R2 flag no longer leaks through.
+    ///
+    /// A pad with no analog trigger to snap (a Switch Pro, a Joy-Con) gets the
+    /// other half of the same override: its digital button stands in for the
+    /// analog pin, at full pull while pressed (see Pass 4).
     digital_triggers: bool,
     /// Per-side digital threshold on the calibrated (0..1) trigger value.
     /// Written by the Calibration window's yellow pin. Defaults to 0.5.
@@ -891,7 +895,7 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
     // used for digital-ONLY pads) because the user explicitly asked for this
     // pad's real analog travel to read as digital everywhere downstream. Pads
     // without an analog `left_trigger`/`right_trigger` (e.g. Switch Pro) have
-    // nothing to snap here and fall through to that sink-side bridge unchanged.
+    // nothing to snap here; they get the opposite treatment in Pass 4.
     imu_override.clear();
     IMU_SCRATCH.with(|s| *s.borrow_mut() = imu_override);
     for (dev_id, (_, _, cal)) in params {
@@ -943,6 +947,46 @@ pub(crate) fn preprocess_dev_sigs_into<S: std::hash::BuildHasher>(
                 Signal::Float(if over { 1.0 } else { 0.0 }),
             );
             out.set_pin(&dev_id, &dig_pin, Signal::Bool(over));
+        }
+    }
+
+    // ── Pass 4: digital-only pads stand the button in for the analog trigger ──
+    //
+    // A pad whose ZL/ZR are buttons with no travel (a Switch Pro, a Joy-Con of
+    // either generation) publishes no `left_trigger`/`right_trigger` at all, so
+    // a binding on the ANALOG trigger — the name the pin picker offers and every
+    // generic preset uses — reads nothing and never fires. The "Digital triggers"
+    // override, which both modes force ON for exactly these pads, means "a press
+    // maps to a full pull", so stand the analog pin in HERE, at the source:
+    // Float 1.0 while its digital twin is pressed, 0.0 at rest. That is the same
+    // rule the raw-HID layouts already apply (`raw_pad::RawLayout::apply`), and
+    // it puts the trigger on every consumer's bus — a Remapper card, a Response
+    // Curve, a Collector, a Splitter — not only on a virtual pad's AutoMap sink.
+    //
+    // ⛔ Only where the analog pin is ABSENT, so a pad with real travel is never
+    // overwritten (Pass 3 already snapped it), and only for a pad that opted in,
+    // so a pressed digital button can't reach an analog trigger behind the
+    // override's back. A pad whose signals reach consumers with no `device.source`
+    // node has no override to read and still falls through to that sink-side
+    // bridge, which is what `digital_bridge_*` in `eval::tests` guards.
+    //
+    // The UI's own view of the pad (`last_signals`, the raw poll) is NOT touched:
+    // Learn still captures a Switch Pro's ZR as its button, which is the honest
+    // reading of the hardware and reaches this same trigger once mapped.
+    for (dev_id, (_, _, cal)) in params {
+        if !cal.digital_triggers {
+            continue;
+        }
+        for (analog_pin, dig_pin) in
+            [("left_trigger", "btn_lt_dig"), ("right_trigger", "btn_rt_dig")]
+        {
+            if out.get_pin(dev_id, analog_pin).is_some() {
+                continue;
+            }
+            let Some(dig) = out.get_pin(dev_id, dig_pin).copied() else {
+                continue;
+            };
+            out.set_pin(dev_id, analog_pin, Signal::Float(if dig.as_bool() { 1.0 } else { 0.0 }));
         }
     }
 

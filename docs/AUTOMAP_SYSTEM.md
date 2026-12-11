@@ -95,6 +95,11 @@ pub const ALL_PINS: &[AutoMapPin] = &[
 - `btn_lt_dig` / `btn_rt_dig` for digital-only triggers (Switch Pro ZL/ZR)
 - `left_trigger` / `right_trigger` for analog triggers
 - Bridge logic ensures digital presses reach analog destinations
+- A pad with no travel publishes no analog trigger pin at all (dongle, gilrs), so
+  device preprocessing stands its button in at the SOURCE once the pad's
+  `digital_triggers` override is on - always, for those pads. The sink-side bridge
+  below is then the fallback for a pad with no `device.source` node to carry it
+  (see `preprocess_dev_sigs_into` in `crates/engine/src/eval/device_cal.rs`)
 
 ---
 
