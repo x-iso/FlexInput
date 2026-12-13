@@ -1243,6 +1243,47 @@ mod calibrated_pin_tests {
         assert!((run(false, None) - glam::Vec2::new(0.2, 0.0)).length() < 1e-6, "raw keeps the hardware's lean");
         assert!(run(true, Some(center)).x.abs() < 1e-6, "calibrated recentres to rest");
     }
+
+    /// The pad's own lightbar colour reaches the viewer, which is what puts it on
+    /// the model's LED strip. Either encoding the feedback pins carry (the 0..1 a
+    /// graph float gives, or the 0..255 of a Byte unit), and nothing at all while
+    /// no one drives the bar - which is what leaves the strip its plastic colour
+    /// rather than a dead black one.
+    #[test]
+    fn the_lightbar_reaches_the_models_led() {
+        let ctx = egui::Context::default();
+        let run = |pins: &[(&str, f32)]| {
+            let sig: HashMap<(String, String), Signal> = pins
+                .iter()
+                .map(|(pin, v)| ((DEV.to_string(), (*pin).to_string()), Signal::Float(*v)))
+                .collect();
+            controller3d_live(
+                &sig,
+                &[DEV.to_string()],
+                &ctx,
+                1,
+                0.0,
+                [1.0; 3],
+                [0.0; 2],
+                0.0,
+                1.0,
+                false,
+                &HashMap::new(),
+            )
+            .led
+        };
+        assert_eq!(
+            run(&[("lightbar_r", 1.0), ("lightbar_g", 0.5), ("lightbar_b", 0.0)]),
+            Some([1.0, 0.5, 0.0])
+        );
+        // A Byte-unit feedback pin carries 0..255, which the relay normalises.
+        assert_eq!(run(&[("lightbar_r", 255.0)]), Some([1.0, 0.0, 0.0]));
+        // A bar driven off is still a bar being driven: the strip goes its plastic
+        // colour through the relay's zero add, not the highlight path.
+        assert_eq!(run(&[("lightbar_r", 0.0)]), Some([0.0, 0.0, 0.0]));
+        // Nothing at all on the bus: no relay.
+        assert_eq!(run(&[]), None);
+    }
 }
 
 #[cfg(test)]

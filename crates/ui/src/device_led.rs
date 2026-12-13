@@ -51,6 +51,35 @@ pub fn drain_requests() -> Vec<(String, LedRequest)> {
     REQUESTS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
 }
 
+/// The lightbar signals a display should relay for devices whose bar the graph
+/// is NOT driving this tick: the device-card default, as `lightbar_r/g/b` floats
+/// in 0..1.
+///
+/// This exists because the I/O thread sends the default straight to the backends
+/// (`app::threads`), so it never rides the feedback bus the displays read - which
+/// left a pad lit blue by its own swatch drawing a bare grey LED strip. The
+/// precedence mirrors what the pad is actually sent: the bus wins where it speaks
+/// (a game colour routed back, or a module wired to the bar), the default fills
+/// every bar it leaves silent.
+pub fn relay_defaults(
+    driven: &std::collections::HashSet<String>,
+    defaults: &HashMap<String, [u8; 3]>,
+) -> Vec<((String, String), flexinput_core::Signal)> {
+    const PINS: [(&str, usize); 3] = [("lightbar_r", 0), ("lightbar_g", 1), ("lightbar_b", 2)];
+    defaults
+        .iter()
+        .filter(|(dev, _)| !driven.contains(*dev))
+        .flat_map(|(dev, rgb)| {
+            PINS.into_iter().map(move |(pin, i)| {
+                (
+                    (dev.clone(), pin.to_string()),
+                    flexinput_core::Signal::Float(rgb[i] as f32 / 255.0),
+                )
+            })
+        })
+        .collect()
+}
+
 /// The default-colour swatch for `device_id`, the HidHide eye's size. Filled
 /// with the colour when one is set, empty with a slash when not. Click opens a
 /// colour picker; right-click clears it. Draws nothing and returns `None` for a
@@ -130,5 +159,36 @@ mod tests {
             ]
         );
         assert!(drain_requests().is_empty());
+    }
+
+    /// The pad's own default bar reaches displays only where the graph leaves the
+    /// bar silent - so a colour the patch drives is never overwritten, and a
+    /// device with no default contributes nothing at all.
+    #[test]
+    fn the_default_bar_fills_only_a_silent_bar() {
+        let defaults: HashMap<String, [u8; 3]> = [
+            ("gilrs:dualsense:0".to_string(), [0, 0, 182]),
+            ("sdl:ps4:0".to_string(), [255, 0, 0]),
+        ]
+        .into_iter()
+        .collect();
+        let driven = ["sdl:ps4:0".to_string()].into_iter().collect();
+        let got = relay_defaults(&driven, &defaults);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(got.iter().all(|((dev, _), _)| dev == "gilrs:dualsense:0"), "{got:?}");
+        let blue = |pin: &str| {
+            got.iter()
+                .find(|((_, p), _)| p == pin)
+                .and_then(|(_, s)| match s {
+                    flexinput_core::Signal::Float(v) => Some(*v),
+                    _ => None,
+                })
+        };
+        assert_eq!(blue("lightbar_r"), Some(0.0));
+        assert_eq!(blue("lightbar_b"), Some(182.0 / 255.0));
+        // Nothing driven: every device with a default speaks.
+        assert_eq!(relay_defaults(&Default::default(), &defaults).len(), 6);
+        // No defaults at all: no relay, and the strip keeps its plastic colour.
+        assert!(relay_defaults(&driven, &HashMap::new()).is_empty());
     }
 }

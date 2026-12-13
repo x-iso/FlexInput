@@ -164,6 +164,16 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Fixed
 
+- **A pad lit by its own LED swatch now lights the 3D viewer's strip.** The strip
+  relays the bar's colour - added into its plastic and burned in as an emissive -
+  but the only colour it could ever see was one the patch or a game routed back
+  through the AutoMap feedback bus. The default set on the device card goes
+  straight from the I/O thread to the pad and never rides that bus, so a
+  DualSense glowing its swatch's blue drew a bare grey strip. The displays now
+  fall back to that default for any bar the bus leaves silent, per device, in the
+  same precedence the I/O thread already sends the hardware with: a driven bar
+  still wins, a pad with no default keeps the strip its plastic colour, and a
+  DualShock 4 gets it the same way.
 - **Hiding a wired controller no longer takes it away for good.** The first time
   FlexInput hides a pad it replugs it in software — disable the devnode, re-enable it —
   so a program that already had the pad open lets go of it. On a Steam Controller that

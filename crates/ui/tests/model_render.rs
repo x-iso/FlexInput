@@ -123,6 +123,10 @@ struct Look {
     /// The ink a printed mark is laid down in (rgb, and a flag: 0 = a tone of the
     /// part). Mirrors `Uniforms::mark_tint`.
     mark_col: [f32; 4],
+    /// The highlight/emissive the frame loop hands a part — for the LED strip, the
+    /// device's own lightbar colour. Mirrors `Uniforms::glow`/`glow_color`.
+    glow: f32,
+    glow_col: [f32; 4],
 }
 
 impl Look {
@@ -140,6 +144,8 @@ impl Look {
             glyph: None,
             detail: 0.0,
             mark_col: [0.0; 4],
+            glow: 0.0,
+            glow_col: [0.0; 4],
         }
     }
 
@@ -190,8 +196,8 @@ fn render(m: &Mesh, look: &Look) -> Option<(u32, u32, Vec<u8>)> {
         mvp: m.mvp,
         model: Mat4::IDENTITY.to_cols_array_2d(),
         base_color: look.base,
-        glow_color: [1.0, 0.6, 0.2, 1.0],
-        glow: 0.0,
+        glow_color: look.glow_col,
+        glow: look.glow,
         global_alpha: 1.0,
         _pad0: [0.0; 2],
         cam_pos: m.cam,
@@ -447,6 +453,63 @@ fn a_real_button_in_each_setting() {
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/model_render.png");
     sheet.save_png(&out).expect("the sheet saves");
     println!("wrote {}", out.display());
+}
+
+/// The LED strip's relay has to reach the screen. The frame loop carries the
+/// device's lightbar colour onto that part two ways - added into its plastic, and
+/// as an emissive glow - and the glow is what makes a grey strip read as a lit
+/// bar. A uniform reshuffle that leaves `glow`/`glow_color` unread shows up as the
+/// strip staying the palette's grey whatever the pad is doing, so the channels are
+/// measured rather than the picture trusted.
+#[test]
+#[ignore]
+fn the_emissive_glow_lights_the_strip() {
+    let m = dualsense_part("extra");
+    // The bundled palette's strip colour for a DualSense, unlit; then the same
+    // plastic with a full red bar relayed onto it - the albedo mix and emissive
+    // lift the relay uses, with the additive half left OUT so what is measured is
+    // the glow term itself.
+    let grey = 64.0 / 255.0;
+    let bare = Look::stock([grey, grey, grey, 1.0]);
+    let mut relayed = Look::stock([grey, grey, grey, 1.0]);
+    relayed.glow = 0.85;
+    relayed.glow_col = [1.0, 0.0, 0.0, 1.0];
+
+    let (Some((_, _, off)), Some((_, _, on))) = (render(&m, &bare), render(&m, &relayed)) else {
+        eprintln!("no adapter: the glow cannot be measured on this machine");
+        return;
+    };
+    let mean = |rgba: &[u8], ch: usize| -> f32 {
+        let (mut sum, mut n) = (0f64, 0usize);
+        for px in rgba.chunks_exact(4) {
+            if px[3] > 8 {
+                sum += px[ch] as f64;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            0.0
+        } else {
+            (sum / n as f64) as f32
+        }
+    };
+    assert!(mean(&off, 0) > 1.0, "the strip drew nothing at all");
+    println!(
+        "strip unlit r{:.0} g{:.0} b{:.0} -> red bar r{:.0} g{:.0} b{:.0}",
+        mean(&off, 0),
+        mean(&off, 1),
+        mean(&off, 2),
+        mean(&on, 0),
+        mean(&on, 1),
+        mean(&on, 2),
+    );
+    // The bar's red lands, and the other channels give way to it: the glow is a mix
+    // toward the bar's colour rather than an addition on top of it.
+    assert!(mean(&on, 0) > mean(&off, 0) + 20.0, "the glow never lit the strip");
+    assert!(
+        mean(&on, 2) < mean(&on, 0) - 30.0,
+        "the strip stayed the plastic's own grey"
+    );
 }
 
 /// The light is a setting, not a constant: the same part under two lamps has to

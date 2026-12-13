@@ -2047,20 +2047,36 @@ impl eframe::App for FlexInputApp {
 
         // Merge live LED/lightbar feedback into the signal map so displays can
         // relay it (the 3D viewer's LED strip). These are sink-bound OUTPUT
-        // pins ("lightbar_*"), so they never collide with input pin names.
+        // pins ("lightbar_*"), so they never collide with input pin names. A bar
+        // the graph leaves silent falls back to the device-card default, which is
+        // the colour the pad is really showing - see `device_led::relay_defaults`.
         //
         // The rest of the bus can't be merged — a virtual pad's sink pins share
         // their names with the source pins it publishes as a device — so the
         // canvas gets its own snapshot instead. Small map (one entry per driven
         // sink pin on the active tab), cloned once per frame.
-        {
+        let driven: std::collections::HashSet<String> = {
             let bus = self.sink_bus.read().unwrap();
+            let mut driven = std::collections::HashSet::new();
             for ((dev, pin), sig) in bus.iter() {
                 if pin.starts_with("lightbar_") {
+                    driven.insert(dev.clone());
                     self.last_signals.insert((dev.clone(), pin.clone()), *sig);
                 }
             }
             self.last_sink_bus.clone_from(&bus);
+            driven
+        };
+        // The device-card default: the colour the pad is actually lit with while
+        // the patch drives nothing. The I/O thread sends it straight to the
+        // backends, so it never rides the bus just read - which left a pad glowing
+        // its swatch's colour drawing a bare grey LED strip. Read once the bus
+        // guard is gone, so the two locks are never held at once.
+        {
+            let defaults = self.led_defaults.read().unwrap();
+            for (k, s) in crate::device_led::relay_defaults(&driven, &defaults) {
+                self.last_signals.insert(k, s);
+            }
         }
         // Refresh device list from I/O thread. Both gilrs and MIDI device
         // listings are populated there, so the UI never contends with the
