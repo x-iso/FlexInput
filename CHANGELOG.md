@@ -263,35 +263,6 @@ All notable changes to FlexInput are documented here. This project adheres to
   reader failed on it", and a Bluetooth pad whose data-path write is refused is
   asked again over the control pipe, which is the form a link with no interrupt
   OUT endpoint uses.
-- **A rear paddle's word stands the way the rest of the pad's printing does.** The
-  plane a mark is flattened onto comes from the part's own facing, but which way
-  is UP inside that plane was decided by how steep the face happened to be: a
-  near-vertical one took the pad's front as its up, which runs a paddle's word
-  along the length of the paddle and leaves it reading sideways from whatever
-  angle the back of a pad is looked at from. A face turned toward the pad's back
-  now takes the pad's top edge as its up, so `L4` and `R4` stand the same way up
-  as the `LT` over them, while a face seen dead side-on (a Joy-Con rail) keeps the
-  front as its up, which is how those legends are moulded.
-- **A printed mark no longer prints on the inside of the pad.** The flattening
-  that gives a mark its own coordinates flattens the whole mesh, both ways round,
-  and nothing in this renderer is backface-culled (the OBJ winding order is not
-  guaranteed, and the x-ray pass has to draw both sides), so orbiting the viewer
-  below the pad showed the back of a button's own skin carrying the glyph,
-  mirrored. The bundled caps are one-sided shells with no underside of their own,
-  which is how a Start and a Select read as printing on the back of the pad. A
-  mark now belongs to the outside of the faces its plane points at: the cap's face
-  takes it, and the walls, the inner skin and the far face of a closed part take
-  nothing at all.
-- **A Steam Controller's rear paddles print on the hand they are on.** The
-  artwork is keyed by part name, and a model in ceski's fork has its parts renamed
-  into SDL's order as it loads — where `paddle1` is the RIGHT upper paddle, not
-  the left — so those four paddles, already translated to `paddle_r1`,
-  `paddle_l1`, `paddle_r2` and `paddle_l2`, matched no artwork at all and printed
-  nothing, while a mapping keyed off the bare numbers alone labels a Joy-Con half
-  correctly and every other paddled pad onto the wrong hand. Both spellings answer
-  now, and a test
-  holds each paddle's word against which side of its own pad its mesh sits on,
-  using the pad's trackpads to say which side that is.
 - **A pinned 3D viewer's Inspector no longer breaks its own row.** The sentence
   under its **X-ray** colours was drawn as a single inline label in the compact
   Inspector, so it wrapped over a band of its own and pushed the section's
