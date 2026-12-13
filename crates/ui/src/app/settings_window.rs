@@ -14,6 +14,86 @@ use super::*;
 /// gap, unhide, return, replug, in front of the user.
 pub(crate) const HIDHIDE_BLIP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// What one apply did to the device nodes it cycled in software, carried from the
+/// apply's worker thread to the UI thread. `cycled` are the nodes the helper replugged
+/// to close the handles another program had on the pad; `stuck` is the ones it could
+/// not bring back running at all. The UI then decides what the user hears: `stuck` is
+/// settled at once, and a `cycled` node the helper believes it restored is judged by
+/// whether the pad is back to be read a few seconds on — which is the one thing the
+/// helper cannot see, since it is not the program reading the pad.
+pub(crate) struct ReplugReport {
+    pub cycled: Vec<String>,
+    pub stuck: Vec<String>,
+    /// Pads the helper masked but left alone on purpose, because a software cycle is
+    /// not known to bring this kind of pad back — it takes the pad out of every
+    /// program's list for good instead. Only a hand re-connect ends whatever already
+    /// had it open, so the user is asked for one.
+    pub hand_replug: Vec<String>,
+}
+
+/// Which pad a device node belongs to, by name where the device list can say and by
+/// what its ids mean where it can't (a pad that is off the list IS the symptom).
+#[cfg(windows)]
+fn pad_name_for_instance(app: &FlexInputApp, instance_id: &str) -> String {
+    let up = instance_id.to_uppercase();
+    app
+        .devices
+        .iter()
+        .find(|d| d.instance_path.as_deref().is_some_and(|p| p.to_uppercase() == up))
+        .map(|d| d.display_name.clone())
+        .or_else(|| {
+            app.vid_pid_of_instance(instance_id).map(|(vid, pid)| {
+                format!(
+                    "{} {vid:04X}:{pid:04X}",
+                    flexinput_devices::ControllerKind::detect("", Some(vid), Some(pid))
+                        .display_name()
+                )
+            })
+        })
+        .unwrap_or_else(|| "Controller".to_string())
+}
+
+/// A Steam Controller FlexInput is taking exclusive control of. The apply cycled its
+/// device nodes so the mask could close the handles another program already had on it,
+/// which takes the pad out of enumeration for a moment. Its connect-time gyro
+/// measurement waits for that and the warm-up overlay shows the wait — measuring a pad
+/// that is about to vanish is how the gyro ends up uncalibrated after startup.
+/// `confirmed` waits for the apply's reply: the helper may have cycled nothing at all
+/// (the pad was already hidden, the whitelist entry missing, masking sticky), and a
+/// prompt waiting for a hand-over that never happens is worse than no prompt.
+pub(crate) struct TakeoverWatch {
+    pub(crate) vid: u16,
+    pub(crate) pid: u16,
+    /// When the apply that should cycle it went out, reset to when the helper said it
+    /// did cycle it.
+    since: std::time::Instant,
+    confirmed: bool,
+    /// The pad is back on the desk; the measurement can start. Read by
+    /// [`FlexInputApp::takeover_stage`], which ends the watch on that frame.
+    back: bool,
+}
+
+/// What to tell the user when a pad's device node was cycled and did not come back:
+/// which pad, and the one thing that fixes it.
+#[cfg(windows)]
+fn replug_notice_text(app: &FlexInputApp, instance_id: &str) -> String {
+    let named = pad_name_for_instance(app, instance_id);
+    format!("{named}: FlexInput could not bring it back after hiding it — unplug it and \
+            plug it back in")
+}
+
+/// The other case, and the common one: the pad was masked and NOT cycled, so nothing
+/// about it changed for a program that already holds it open. The pad drives the game
+/// and FlexInput's own virtual at the same time until it is re-connected, and only the
+/// user can do that. Worded for a cable and for Bluetooth alike, since either can be
+/// what a pad is on.
+#[cfg(windows)]
+fn hand_replug_notice_text(app: &FlexInputApp, instance_id: &str) -> String {
+    let named = pad_name_for_instance(app, instance_id);
+    format!("{named}: hidden — re-connect it (unplug it, or power it off and on) so \
+            anything already holding it lets go")
+}
+
 /// Whether a pad that is missing from enumeration right now keeps its mask:
 /// always with sticky masking, and for the first `grace` of the gap without it
 /// (`HIDHIDE_BLIP_GRACE`). `None` is a pad that has never been remembered, so
@@ -366,10 +446,24 @@ impl FlexInputApp {
         // FlexInput's own exe stays whitelisted so it keeps reading the hidden pads.
         #[cfg(windows)]
         {
+            // A Steam Controller newly under the mask is about to have its device nodes
+            // cycled (`server::ids_to_replug`), which takes the pad out of enumeration
+            // for a moment so Steam's already-open handles close. The UI says so up
+            // front and the connect-time gyro measurement waits for it; if the apply
+            // turns out to have cycled nothing, `takeover_stage` drops the note again.
+            let shown_before: std::collections::HashSet<(u16, u16)> =
+                prev_targets.iter().map(|&(v, p, _)| (v, p)).collect();
+            if let Some(&(vid, pid, _)) = targets.iter().find(|&&(v, p, _)| {
+                !shown_before.contains(&(v, p))
+                    && flexinput_devices::steam_haptics::is_steam_controller(Some(v), Some(p))
+            }) {
+                self.note_takeover(vid, pid);
+            }
             let whitelist: Vec<String> = HidHideClient::current_exe_path().into_iter().collect();
             let sticky = self.settings.hidhide_sticky;
             let inst_cache = std::sync::Arc::clone(&self.hidhide_instance_cache);
             let kept_report = std::sync::Arc::clone(&self.hidhide_kept_report);
+            let replug_report = std::sync::Arc::clone(&self.hidhide_replug_report);
             std::thread::spawn(move || {
                 // (vid,pid) → HID instance ids (slow SetupAPI; safe off the UI/IO thread).
                 let resolved: Vec<(String, bool)> = targets
@@ -409,6 +503,31 @@ impl FlexInputApp {
                             "[hidhide] applied: active={} hidden={} (requested {}, kept on exit {})",
                             st.active, st.hidden.len(), blacklist.len(), keep.len()
                         );
+                        if !st.cycled.is_empty() {
+                            eprintln!(
+                                "[hidhide] software-replugged {:?}{}",
+                                st.cycled,
+                                if st.stuck.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(", could not put back {:?}", st.stuck)
+                                }
+                            );
+                        }
+                        if !st.hand_replug.is_empty() {
+                            eprintln!(
+                                "[hidhide] masked with no replug (the user must re-connect \
+                                 these): {:?}",
+                                st.hand_replug
+                            );
+                        }
+                        if let Ok(mut r) = replug_report.lock() {
+                            *r = Some(ReplugReport {
+                                cycled: st.cycled,
+                                stuck: st.stuck,
+                                hand_replug: st.hand_replug,
+                            });
+                        }
                         if let Ok(mut r) = kept_report.lock() {
                             *r = Some(keep);
                         }
@@ -444,6 +563,201 @@ impl FlexInputApp {
 
     #[cfg(not(any(windows, target_os = "linux")))]
     pub(crate) fn drain_hidhide_requests(&mut self) {}
+
+    /// Queue one line of the transient notice overlay, once: the same line arriving
+    /// twice would just sit there longer, which is not what a 3-second notice means.
+    pub(crate) fn push_notice(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        if !self.notices.iter().any(|(have, _)| *have == line) {
+            self.notices.push((line, std::time::Instant::now()));
+        }
+    }
+
+    /// Take the last apply's replug report. A node the helper could not put back
+    /// running is settled the moment it is heard: no software step is going to fix
+    /// it, and the user is the only thing standing between the pad and a reboot.
+    #[cfg(windows)]
+    pub(crate) fn poll_hidhide_replug(&mut self) {
+        let report = self.hidhide_replug_report.lock().ok().and_then(|mut r| r.take());
+        let Some(report) = report else { return };
+        for id in &report.stuck {
+            eprintln!(
+                "[hidhide] {id}: no software step brought this node back running — only a \
+                 physical replug will"
+            );
+            self.push_notice(replug_notice_text(self, id));
+        }
+        // Masked and deliberately left where it is: the pad keeps feeding whatever had
+        // it open — the double input masking exists to stop — until it is re-plugged.
+        for id in &report.hand_replug {
+            eprintln!(
+                "[hidhide] {id}: masked without a replug; asking the user to re-connect it \
+                 so a program already holding it lets go"
+            );
+            self.push_notice(hand_replug_notice_text(self, id));
+        }
+        // A pad the helper actually cycled, for the pad we expect to be handed over:
+        // the wait restarts from the reply, since the cycle only just ran. An apply
+        // that cycled something else (or nothing) means there is no hand-over coming
+        // for ours, and a prompt waiting for one that never happens is worse than no
+        // prompt at all.
+        let (tvid, tpid) = match self.takeover.as_ref() {
+            Some(t) => (t.vid, t.pid),
+            None => (0, 0),
+        };
+        if self.takeover.is_some() {
+            let mine = report
+                .cycled
+                .iter()
+                .any(|id| self.vid_pid_of_instance(id) == Some((tvid, tpid)));
+            if mine {
+                if let Some(t) = self.takeover.as_mut() {
+                    t.confirmed = true;
+                    t.since = std::time::Instant::now();
+                }
+            } else {
+                eprintln!(
+                    "[hidhide] {tvid:04X}:{tpid:04X}: this apply cycled no node of it, no hand-over to wait for"
+                );
+                self.takeover = None;
+            }
+        }
+        if !report.cycled.is_empty() {
+            self.hidhide_cycled = Some((std::time::Instant::now(), report.cycled));
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn poll_hidhide_replug(&mut self) {}
+
+    /// Note that a Steam Controller is about to be taken over: its device nodes are
+    /// being cycled by the apply just spawned, which drops the pad out of enumeration
+    /// for a moment. The connect-time gyro measurement waits for that, and the warm-up
+    /// overlay shows the wait instead of asking the user to lay flat a pad that is on
+    /// its way out.
+    #[cfg(windows)]
+    pub(crate) fn note_takeover(&mut self, vid: u16, pid: u16) {
+        eprintln!("[hidhide] {vid:04X}:{pid:04X}: taking exclusive control (its device nodes are being replugged)");
+        self.takeover = Some(TakeoverWatch {
+            vid,
+            pid,
+            since: std::time::Instant::now(),
+            confirmed: false,
+            back: false,
+        });
+    }
+
+    /// Where that hand-over stands this frame, for the warm-up overlay and the
+    /// measurement's pacing: `Pending` while the pad is being taken over, `Back` once
+    /// it is on the desk again (which also ends the watch), and `None` when nothing is
+    /// in flight — including a note the apply never confirmed, which is dropped after
+    /// [`TAKEOVER_MAX`] so a pad is never made to wait for a cycle that is not coming.
+    #[cfg(windows)]
+    pub(crate) fn takeover_stage(&mut self) -> Option<crate::warmup_overlay::Takeover> {
+        /// The pad has to be seen back this long after the cycle ran: its node is
+        /// re-enabled, re-bound, and FlexInput's reader finds it again on its 2 s poll.
+        const TAKEOVER_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+        /// Long enough for the apply's round trip plus the cycle, and for a pad that
+        /// came back by itself: past this the watch is dropped, whatever it was waiting
+        /// for. The stuck / hand-replug notices are what cover a pad that never came.
+        const TAKEOVER_MAX: std::time::Duration = std::time::Duration::from_secs(20);
+        let (vid, pid, confirmed, elapsed) = match self.takeover.as_ref() {
+            Some(t) => (t.vid, t.pid, t.confirmed, t.since.elapsed()),
+            None => return None,
+        };
+        if self.takeover.as_ref().is_some_and(|t| t.back) {
+            self.takeover = None;
+            return Some(crate::warmup_overlay::Takeover::Back);
+        }
+        if elapsed >= TAKEOVER_MAX {
+            eprintln!(
+                "[hidhide] {vid:04X}:{pid:04X}: no hand-over to wait for (the apply cycled \
+                 nothing for it, or the pad never came back)"
+            );
+            self.takeover = None;
+            return None;
+        }
+        if confirmed && elapsed >= TAKEOVER_SETTLE {
+            // By ids, not by name: an Easy-mode patch usually has a virtual pad of the
+            // very same vendor/product out there, and counting that as the physical pad
+            // being back would start the measurement on a pad that is not on the desk.
+            let own = self.own_virtual_device_ids();
+            let present = self
+                .devices
+                .iter()
+                .any(|d| (d.vid, d.pid) == (Some(vid), Some(pid)) && !own.contains(&d.id));
+            if present {
+                if let Some(t) = self.takeover.as_mut() {
+                    t.back = true;
+                }
+                eprintln!(
+                    "[hidhide] {vid:04X}:{pid:04X}: back after the replug, its gyro measurement can start"
+                );
+                return Some(crate::warmup_overlay::Takeover::Back);
+            }
+        }
+        Some(crate::warmup_overlay::Takeover::Pending)
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn takeover_stage(&mut self) -> Option<crate::warmup_overlay::Takeover> {
+        None
+    }
+
+    /// The other half: a node the helper says it restored is believed only once the
+    /// pad is back in the device list. Absent this long means the software replug did
+    /// not do it however PnP described it — which is also the answer to whether a
+    /// synthetic replug is possible for this kind of pad at all, and that answer is
+    /// what the next line of the log is for.
+    #[cfg(windows)]
+    pub(crate) fn poll_hidhide_cycled(&mut self) {
+        /// Long enough for the node to re-bind and for the 2 s enumeration poll to
+        /// see it back, with room for the cable's own debounce.
+        const SETTLE: std::time::Duration = std::time::Duration::from_secs(8);
+        let Some((at, ids)) = self.hidhide_cycled.clone() else { return };
+        if at.elapsed() < SETTLE {
+            return;
+        }
+        self.hidhide_cycled = None;
+        for id in ids {
+            let Some((vid, pid)) = self.vid_pid_of_instance(&id) else { continue };
+            // By ids, not by name: an Easy-mode patch usually has a virtual pad of
+            // the very same vendor/product out there, and counting that as the
+            // physical pad coming back would report a success that never happened.
+            let own = self.own_virtual_device_ids();
+            let back = self
+                .devices
+                .iter()
+                .any(|d| (d.vid, d.pid) == (Some(vid), Some(pid)) && !own.contains(&d.id));
+            if back {
+                eprintln!(
+                    "[hidhide] {vid:04X}:{pid:04X} came back by itself after the software replug"
+                );
+            } else {
+                eprintln!(
+                    "[hidhide] {vid:04X}:{pid:04X} is still missing {}s after its node was \
+                     cycled: the software replug did not take",
+                    at.elapsed().as_secs()
+                );
+                self.push_notice(replug_notice_text(self, &id));
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn poll_hidhide_cycled(&mut self) {}
+
+    /// Which controller an instance id belongs to, out of the (vid,pid) → instances
+    /// map the last apply filled. `None` for a node of no pad we resolved.
+    #[cfg(windows)]
+    fn vid_pid_of_instance(&self, instance_id: &str) -> Option<(u16, u16)> {
+        let up = instance_id.to_uppercase();
+        self.hidhide_instance_cache.lock().ok().and_then(|c| {
+            c.iter()
+                .find(|(_, ids)| ids.iter().any(|i| i.to_uppercase() == up))
+                .map(|(k, _)| *k)
+        })
+    }
 
     /// The user asked to hide or show something: on Linux a dismissed password
     /// prompt may come up again, and the set is re-sent even if it's the same.

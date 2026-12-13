@@ -259,6 +259,19 @@ impl HelperState {
         if deactivate {
             hh.set_active(false);
         }
+        // Every node this helper has cycled: if a cycle left it not running, hand back
+        // a working node rather than a pad every program believes was unplugged for
+        // good. Only ids we cycled — never a node the user disabled.
+        for id in applied.cycled.iter() {
+            if !crate::orchestrator::devnode_needs_help(id.as_str()) {
+                continue;
+            }
+            let rep = crate::orchestrator::revive_devnode(id.as_str());
+            diag_log(&format!(
+                "[helper] hidhide: teardown found {id} not running: {}",
+                rep.summary()
+            ));
+        }
         diag_log(&format!(
             "[helper] cleared HidHide masking on teardown (kept {})",
             keep.len()
@@ -737,7 +750,14 @@ fn handle_hidhide_apply(
 ) -> Response {
     let Some(hh) = crate::hidhide::HidHide::open() else {
         diag_log("[helper] hidhide apply: driver not present");
-        return Response::HidHideState { present: false, active: false, hidden: vec![] };
+        return Response::HidHideState {
+            present: false,
+            active: false,
+            hidden: vec![],
+            cycled: vec![],
+            stuck: vec![],
+            hand_replug: vec![],
+        };
     };
     let was_active = hh.is_active();
     // What was already hidden before this apply: a device hidden only now may be open in
@@ -747,10 +767,31 @@ fn handle_hidhide_apply(
     } else {
         std::collections::HashSet::new()
     };
-    // Keep FlexInput (+ the helper) able to see the pads it hides.
-    if !whitelist.is_empty() {
-        hh.ensure_whitelisted(&whitelist);
-    }
+    // Keep FlexInput (+ the helper) able to see the pads it hides. This has to be
+    // verified rather than assumed: the replug below closes the handles on the very
+    // node FlexInput reads the pad through, so if HidHide did not take the whitelist
+    // entry, the re-arrived node is hidden from FlexInput too — a pad the app hid and
+    // can then never see again, with nothing in the log to say so. Without the replug
+    // the app keeps the handles it already has, which is the lesser failure.
+    let whitelisted = if whitelist.is_empty() {
+        diag_log("[helper] hidhide apply: no whitelist path given — the hide would cut FlexInput off");
+        false
+    } else {
+        let list = hh.ensure_whitelisted(&whitelist);
+        let up: std::collections::HashSet<String> =
+            list.iter().map(|s| s.to_uppercase()).collect();
+        let missing: Vec<&String> =
+            whitelist.iter().filter(|p| !up.contains(&p.to_uppercase())).collect();
+        if missing.is_empty() {
+            true
+        } else {
+            diag_log(&format!(
+                "[helper] hidhide apply: HidHide did not accept the whitelist entries {missing:?} — \
+                 hiding without them cuts FlexInput off, so no device will be replugged"
+            ));
+            false
+        }
+    };
     // MERGE rather than replace: a user may run HidHide with their own blacklist
     // entries from other tools. Drop only OUR previous entries, then add our new
     // ones — never clobber third-party entries. (`blacklist` is our desired set,
@@ -781,23 +822,77 @@ fn handle_hidhide_apply(
     hh.set_active(active);
     let hidden = hh.blacklist();
     let active_now = hh.is_active();
-    // Replug each device this apply hid for the first time, so a program that already had
-    // it open - Steam, with a Steam Controller - lets go of it. Only physical HID nodes
-    // (the ids are the HID instances HidHide masks), and only once: a device already
+    // Replug each Steam Controller node this apply hid for the first time, so a
+    // program that already had it open - Steam, with a Steam Controller - lets go of
+    // it. Only physical HID nodes (the ids are the HID instances HidHide masks), only
+    // this pad kind (see `cycle_reaches_this_pad`), and only once: a device already
     // hidden is never cycled again, and the replug itself changes nothing in the list.
     // "Once" is measured across applies, not within one: the app may hand us an empty
     // set while a replugged pad is out of enumeration and then the same set again when
     // it returns, and that return is not a fresh grab by anyone.
     let cycled_before: std::collections::HashSet<String> =
         prev_cycled.iter().map(|s| s.to_uppercase()).collect();
-    let replugged: Vec<String> = if active_now {
+    let replugged: Vec<String> = if active_now && whitelisted {
         ids_to_replug(&blacklist, &hidden_before, &cycled_before)
     } else {
         Vec::new()
     };
+    // Freshly hidden pads a cycle would NOT bring back. Every pad but the Steam
+    // Controller has been worse than leaving alone: a wired DualSense's node came
+    // back `started` with problem code 0, `disable -> CR_SUCCESS | enable ->
+    // CR_SUCCESS` in the log two runs running, and the pad still never returned to
+    // enumeration until it was unplugged by hand. The hide itself works from here
+    // on — nothing that opens the pad afterwards gets it — but a program that
+    // already holds it open keeps reading it, and only a hands-on re-connect ends
+    // that. So the app is told which pads it must ask the user about.
+    let hand_replug: Vec<String> = if active_now {
+        ids_needing_a_hand_replug(&blacklist, &hidden_before, &cycled_before)
+    } else {
+        Vec::new()
+    };
+    let mut stuck: Vec<String> = Vec::new();
     for id in &replugged {
-        let cycled = crate::orchestrator::replug_devnode(id);
-        diag_log(&format!("[helper] hidhide: replugged newly hidden {id}: {cycled}"));
+        // How the node and its ancestors read before anything is touched, so a cycle
+        // that Windows calls successful while the pad still goes away is at least
+        // traceable to a rung. Only reached for the pads `cycle_reaches_this_pad` lets
+        // through; for everything else the rungs were measured and do not help.
+        diag_log(&format!(
+            "[helper] hidhide: cycling {id}; tree before: {}",
+            crate::orchestrator::devnode_chain_text(id)
+        ));
+        let rep = crate::orchestrator::replug_devnode(id);
+        if rep.stuck() {
+            stuck.push(id.clone());
+            diag_log(&format!(
+                "[helper] hidhide: replug of {id} FAILED: {} | tree: {}",
+                rep.summary(),
+                crate::orchestrator::devnode_chain_text(id),
+            ));
+        } else {
+            diag_log(&format!("[helper] hidhide: replugged newly hidden {id}: {}", rep.summary()));
+        }
+    }
+    // And the ids cycled by an EARLIER apply: if one of those cycles never finished,
+    // the pad has been gone from every program's list, FlexInput's included, since it
+    // happened, and this is the chance to fix it. (Ids cycled just now already got the
+    // whole ladder above.) Only ids this helper cycled are considered, so a node the
+    // user disabled by hand is left alone.
+    for id in &prev_cycled {
+        if !crate::orchestrator::devnode_needs_help(id) {
+            continue;
+        }
+        let rep = crate::orchestrator::revive_devnode(id);
+        if rep.stuck() {
+            stuck.push(id.clone());
+            diag_log(&format!(
+                "[helper] hidhide: {id} was hidden and not running, and every rung failed: {} \
+                 | tree: {}",
+                rep.summary(),
+                crate::orchestrator::devnode_chain_text(id),
+            ));
+        } else {
+            diag_log(&format!("[helper] hidhide: recovered {id}: {}", rep.summary()));
+        }
     }
     // Record what we applied (sticky `we_activated`: once we switched it on, we own
     // switching it off at teardown even if a later apply leaves it on). The cycled
@@ -809,22 +904,91 @@ fn handle_hidhide_apply(
             our_blacklist: blacklist.clone(),
             we_activated: prev_activated || (active && !was_active),
             keep: keep_on_exit,
-            cycled: cycled_record(&cycled_before, &replugged, &new_set),
+            cycled: cycled_record(&cycled_before, &replugged),
         });
     }
     diag_log(&format!(
-        "[helper] hidhide apply: active={active_now} hidden={} (was_active={was_active}, replugged={})",
+        "[helper] hidhide apply: active={active_now} hidden={} (was_active={was_active}, \
+         replugged={}, stuck={}, hand_replug={}) whitelist={whitelisted}",
         hidden.len(),
-        replugged.len()
+        replugged.len(),
+        stuck.len(),
+        hand_replug.len(),
     ));
-    Response::HidHideState { present: true, active: active_now, hidden }
+    if !hand_replug.is_empty() {
+        // Which ids, and what they are: the count alone cannot say whether the app
+        // is about to nag the user about the right pad.
+        diag_log(&format!("[helper] hidhide: masked without a replug: {hand_replug:?}"));
+    }
+    Response::HidHideState {
+        present: true,
+        active: active_now,
+        hidden,
+        cycled: replugged,
+        stuck,
+        hand_replug,
+    }
+}
+
+/// `VID_xxxx&PID_yyyy` out of a devnode instance id. Input is upper-cased, as every
+/// set here is.
+fn vid_pid_of_id(id_up: &str) -> Option<(u16, u16)> {
+    let at = |tag: &str| {
+        let start = id_up.find(tag)? + tag.len();
+        u16::from_str_radix(id_up.get(start..start + 4)?, 16).ok()
+    };
+    Some((at("VID_")?, at("PID_")?))
+}
+
+/// Whether a software devnode cycle is known to bring this pad back: the Steam
+/// Controller's dongle and puck ids, whose nodes FlexInput has cycled for a long
+/// time with the pad re-appearing on its own afterwards. For anything else the cycle
+/// has only ever produced a pad that vanishes for good (see
+/// [`ids_needing_a_hand_replug`]), and the escalation ladder in
+/// [`crate::orchestrator::replug_devnode`] does not change that — PnP reports the
+/// node running while no program can see the device any more.
+fn cycle_reaches_this_pad(id_up: &str) -> bool {
+    matches!(vid_pid_of_id(id_up), Some((0x28DE, 0x1302..=0x1305)))
+}
+
+/// Whether this id is a node HidHide can mask and a program can read a pad through:
+/// a `HID\…` collection (wired, or a Bluetooth stack that exposes the collection
+/// directly) or a `BTHHID\…` one (Windows' own Bluetooth HID). Not the `USB\…`
+/// composite or interface parents above them, which HidHide cannot mask.
+fn maskable_hid_node(id_up: &str) -> bool {
+    id_up.starts_with("HID\\") || id_up.starts_with("BTHHID\\")
+}
+
+/// Which of this apply's ids have to be replugged by the user's hands instead: the
+/// ones newly hidden (so a program may well be sitting on them already) that are
+/// maskable HID nodes, have not already been cycled by this helper, and are not a
+/// Steam Controller. Deliberately excludes ids already in `cycled_before`: a pad whose
+/// mask survived a gap in enumeration is not a fresh grab by anyone, and nagging on
+/// every apply is how the old loop read.
+fn ids_needing_a_hand_replug(
+    blacklist: &[String],
+    hidden_before: &std::collections::HashSet<String>,
+    cycled_before: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    blacklist
+        .iter()
+        .filter(|id| {
+            let up = id.to_uppercase();
+            maskable_hid_node(&up)
+                && !hidden_before.contains(&up)
+                && !cycled_before.contains(&up)
+                && !cycle_reaches_this_pad(&up)
+        })
+        .cloned()
+        .collect()
 }
 
 /// Which of this apply's ids get the software replug: the ones the system was not
-/// already hiding (`hidden_before`, the blacklist as it stood), and among those not
-/// the ones this helper already replugged while they were ours (`cycled_before`).
-/// Non-HID ids are skipped: HidHide masks HID instances, and cycling a USB composite
-/// parent takes every interface under it down with it.
+/// already hiding (`hidden_before`, the blacklist as it stood), among those not the
+/// ones this helper already replugged while they were ours (`cycled_before`), and
+/// among those only the Steam Controller's ([`cycle_reaches_this_pad`]). Non-HID ids
+/// are skipped: HidHide masks HID instances, and cycling a USB composite parent
+/// takes every interface under it down with it.
 fn ids_to_replug(
     blacklist: &[String],
     hidden_before: &std::collections::HashSet<String>,
@@ -834,24 +998,28 @@ fn ids_to_replug(
         .iter()
         .filter(|id| {
             let up = id.to_uppercase();
-            up.starts_with("HID\\") && !hidden_before.contains(&up) && !cycled_before.contains(&up)
+            up.starts_with("HID\\")
+                && cycle_reaches_this_pad(&up)
+                && !hidden_before.contains(&up)
+                && !cycled_before.contains(&up)
         })
         .cloned()
         .collect()
 }
 
-/// The cycled record to carry into the next apply: what this helper cycled before
-/// and the app is STILL hiding, plus what it cycled this time. An id the app stops
-/// hiding leaves the record, so a pad the user shows and hides again is a fresh hide
-/// and is owed the replug. Upper-cased, like every set here.
+/// The cycled record to carry into the next apply: everything this helper has ever
+/// replugged while it runs. The record's job is to keep one pad from being cycled more
+/// than once in a FlexInput session: a pad the user de-selects and selects again is the
+/// same pad, not a fresh grab by anyone, and cycling it again only makes it vanish a
+/// second time (and restarts whatever its re-arrival triggered). It lives as long as the
+/// helper does, so the next FlexInput start is owed a fresh cycle. Upper-cased, like
+/// every set here.
 fn cycled_record(
     cycled_before: &std::collections::HashSet<String>,
     replugged: &[String],
-    hiding: &std::collections::HashSet<String>,
 ) -> Vec<String> {
     let mut cycled: Vec<String> = cycled_before
         .iter()
-        .filter(|id| hiding.contains(*id))
         .cloned()
         .chain(replugged.iter().map(|id| id.to_uppercase()))
         .collect();
@@ -1629,6 +1797,12 @@ mod tests {
     const PAD: &str = r"HID\VID_28DE&PID_1304&MI_02&COL01\8&66A53BD&0&0000";
     const SLOT: &str = r"HID\VID_28DE&PID_1304&MI_03&COL01\8&66A53BD&0&0002";
 
+    /// A wired DualSense's node, exactly as SetupAPI reported it on the machine this
+    /// behaviour was settled on: one top-level collection per interface, so the
+    /// collection's PDO is `HID\…&MI_03` with no `&ColNN`.
+    const SONY: &str = r"HID\VID_054C&PID_0CE6&MI_03\8&E0337B5&0&0000";
+    const SONY_EDGE: &str = r"HID\VID_054C&PID_0DF2&MI_03\4&35A48F2&0&0000";
+
     /// A pad the system was not hiding gets the software replug, so a program that
     /// already had it open (Steam, with a Steam Controller) lets go of it.
     #[test]
@@ -1655,31 +1829,32 @@ mod tests {
         // Apply 1: fresh hide of a whole puck → both nodes cycled.
         let first = ids_to_replug(&[PAD.into(), SLOT.into()], &set(&[]), &set(&[]));
         assert_eq!(first.len(), 2);
-        // The gap: the app sends an empty set, our entries leave the blacklist, so
-        // the record is dropped with them.
+        // The gap: the app sends an empty set, our entries leave the blacklist.
         // Apply 2: the pad is back and the puck is hidden again. The record from
         // apply 1 says these nodes were cycled a second ago → nobody grabbed them.
         let again = ids_to_replug(&[PAD.into(), SLOT.into()], &set(&[]), &set(&[PAD, SLOT]));
         assert!(again.is_empty(), "the pad's return is not a fresh grab: {again:?}");
     }
 
-    /// A pad the user shows and hides again inside one session is a fresh hide: it
-    /// was open to every program while it was shown, so it is owed the replug. The
-    /// record carrying over keeps only ids the app is still hiding, which is what
-    /// makes that true.
+    /// De-selecting a pad and selecting it again is the same case: the record survives
+    /// the pad leaving the target set, so one pad is cycled once per FlexInput session
+    /// and not once per selection. Whatever opened the pad while it was shown is what
+    /// the mask refuses from here on; cycling it a second time only takes the pad away
+    /// from the user again.
     #[test]
-    fn showing_a_pad_and_hiding_it_again_owes_a_replug() {
-        let hiding = set(&[PAD, SLOT]);
+    fn showing_a_pad_and_hiding_it_again_does_not_cycle_it_twice() {
         // A first hide of both nodes: both cycled, both carried in the record.
-        let rec = cycled_record(&set(&[]), &[PAD.into(), SLOT.into()], &hiding);
-        assert_eq!(rec.len(), 2, "both still hidden, so both carried");
-        // The user shows the pad: the app's set is empty, and the record goes with it.
+        let rec = cycled_record(&set(&[]), &[PAD.into(), SLOT.into()]);
+        assert_eq!(rec.len(), 2, "both cycled, so both carried");
+        // The user de-selects the pad: nothing is hidden, and the record STAYS.
         let rec: std::collections::HashSet<String> =
-            cycled_record(&rec.iter().cloned().collect(), &[], &set(&[])).into_iter().collect();
-        assert!(rec.is_empty(), "nothing is hidden, so nothing is carried");
-        // Hiding it again is a fresh hide: open to Steam the whole time it was shown.
+            cycled_record(&rec.iter().cloned().collect(), &[]).into_iter().collect();
+        assert_eq!(rec.len(), 2, "a session's cycle is owed once, not per selection");
+        // Selecting it again therefore cycles nothing.
         let got = ids_to_replug(&[PAD.into()], &set(&[]), &rec);
-        assert_eq!(got, vec![PAD]);
+        assert!(got.is_empty(), "re-selecting is not a fresh grab: {got:?}");
+        // Nor is it asked about: it is a Steam Controller, which the cycle does reach.
+        assert!(ids_needing_a_hand_replug(&[PAD.into()], &set(&[]), &rec).is_empty());
     }
 
     /// Only HID nodes are cycled: HidHide masks those, and disabling a USB composite
@@ -1690,6 +1865,68 @@ mod tests {
         let parent = r"USB\VID_28DE&PID_1304\FXB9962502F17";
         let got = ids_to_replug(&[parent.into(), PAD.into()], &set(&[]), &set(&[]));
         assert_eq!(got, vec![PAD]);
+    }
+
+    /// The bug that settled this: hiding a wired DualSense cycled its node, PnP
+    /// answered `disable -> CR_SUCCESS | enable -> CR_SUCCESS` and left the node
+    /// started with problem code 0, and the pad never came back to FlexInput until it
+    /// was unplugged. So a pad the cycle is not known to bring back is never cycled.
+    #[test]
+    fn a_pad_no_cycle_reaches_is_never_cycled() {
+        let got = ids_to_replug(&[SONY.into(), SONY_EDGE.into()], &set(&[]), &set(&[]));
+        assert!(got.is_empty(), "a cycle that cannot bring the pad back: {got:?}");
+        // The Steam Controller's ids still are, both dongle and puck range.
+        let got = ids_to_replug(&[PAD.into(), SONY.into()], &set(&[]), &set(&[]));
+        assert_eq!(got, vec![PAD]);
+    }
+
+    /// …and the fresh hide of such a pad is what the user is asked to re-connect:
+    /// masked from anything that opens it from now on, but still feeding whatever
+    /// already had it open.
+    #[test]
+    fn a_freshly_masked_pad_asks_for_a_hand_replug() {
+        let got = ids_needing_a_hand_replug(&[SONY.into()], &set(&[]), &set(&[]));
+        assert_eq!(got, vec![SONY]);
+        // Already hidden: nothing new grabbed the pad, so nothing to ask.
+        assert!(ids_needing_a_hand_replug(&[SONY.into()], &set(&[SONY]), &set(&[])).is_empty());
+        // Already cycled by this helper: asking again every apply is the old loop.
+        assert!(ids_needing_a_hand_replug(&[SONY.into()], &set(&[]), &set(&[SONY])).is_empty());
+        // A Steam Controller is cycled in software instead, not asked about.
+        assert!(ids_needing_a_hand_replug(&[PAD.into()], &set(&[]), &set(&[])).is_empty());
+        // A USB parent is not masked at all, so it is nobody's business to re-plug.
+        let parent = r"USB\VID_054C&PID_0CE6\6&1824F623&0&2";
+        assert!(ids_needing_a_hand_replug(&[parent.into()], &set(&[]), &set(&[])).is_empty());
+    }
+
+    /// A Bluetooth pad's collection is asked about too: Windows exposes it as
+    /// `BTHHID\…`, or as a `HID\{class-guid}…` node, and neither is cycled, so the
+    /// user has to hear about it in the same way.
+    #[test]
+    fn a_bluetooth_pad_is_asked_about_as_well() {
+        let bt = r"BTHHID\VID_054C&PID_0CE6\7&1234abcd&0&0002";
+        let got = ids_needing_a_hand_replug(&[bt.into()], &set(&[]), &set(&[]));
+        assert_eq!(got, vec![bt]);
+        // Its `BTHENUM` parent is not a maskable node, so it is not asked about.
+        let parent = r"BTHENUM\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0CE6\8&ABC&0&C"
+            .to_string();
+        assert!(ids_needing_a_hand_replug(&[parent], &set(&[]), &set(&[])).is_empty());
+    }
+
+    /// Every HID node this apply hides for the first time is accounted for exactly
+    /// once: cycled in software, or handed to the user. Neither list is allowed to
+    /// leave a masked pad unmentioned.
+    #[test]
+    fn a_fresh_hide_is_split_between_the_two_lists() {
+        let ids = [PAD.into(), SONY.into(), SONY_EDGE.into()];
+        let cycled = ids_to_replug(&ids, &set(&[]), &set(&[]));
+        let hand = ids_needing_a_hand_replug(&ids, &set(&[]), &set(&[]));
+        assert_eq!(cycled, vec![PAD]);
+        assert_eq!(hand, vec![SONY, SONY_EDGE]);
+        let both: usize = cycled
+            .iter()
+            .filter(|c| hand.iter().any(|h| h.to_uppercase() == c.to_uppercase()))
+            .count();
+        assert_eq!(both, 0, "a pad cannot be both cycled and asked about");
     }
 
     /// SetupAPI writes ids in whatever case it pleads, and every set here is

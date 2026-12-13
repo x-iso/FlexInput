@@ -581,6 +581,7 @@ impl Default for Match {
             device_type: String::new(),
             name: String::new(),
             capture: None,
+            waiting: false,
             down: Down::new(String::new()),
             started: 0.0,
             end: None,
@@ -714,11 +715,29 @@ enum MatchEnd {
     Lost,
 }
 
+/// A connect-time prompt started while a Steam Controller is being taken over shows
+/// this stage first: FlexInput is cycling the pad's device nodes so the mask can close
+/// the handles another program already has on it, which drops the pad out of
+/// enumeration for a moment. Measuring a pad that is about to vanish is how the gyro
+/// ends up uncalibrated after startup, so the prompt waits and says why. Where the
+/// hand-over stands comes from the app each frame — it is the one that can see the pad
+/// come back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Takeover {
+    /// Its nodes are being cycled: the pad is out of enumeration, or on its way out.
+    Pending,
+    /// It is back and streaming; the measurement proper can begin.
+    Back,
+}
+
 #[derive(Clone)]
 struct Match {
     dev: String,
     device_type: String,
     name: String,
+    /// True for as long as the pad is being handed over: the prompt draws the wait,
+    /// nothing is sampled, and the timing windows restart when it ends.
+    waiting: bool,
     /// The capture the pad runs on, and the key it came under. `None` for
     /// a pad whose model has never been learned: the session still lays it
     /// flat — the measured neutral state becomes the pad's static gyro
@@ -751,7 +770,22 @@ fn step_match(
     live: &LiveSignals,
     spike_settings: &SpikeSettings,
     now: f64,
+    takeover: Option<Takeover>,
 ) {
+    if m.waiting {
+        // Nothing to sample yet: the pad is being taken away and handed back, and
+        // arming its capture now would only be undone by the cycle. `None` means no
+        // hand-over is being watched any more — the helper did not cycle this pad,
+        // or the wait ran out — so the prompt carries on like any other.
+        match takeover {
+            Some(Takeover::Pending) => return,
+            _ => {
+                m.waiting = false;
+                m.started = now;
+                m.down = Down::new(m.dev.clone());
+            }
+        }
+    }
     if m.down.armed_at.is_none() {
         arm(tabs, active_tab, spike_settings, &m.dev);
         m.down.armed_at = Some(now);
@@ -879,6 +913,16 @@ pub(crate) fn matching(ctx: &egui::Context) -> Option<String> {
     })
 }
 
+/// Whether that measurement is still in its waiting stage — a Steam Controller whose
+/// device nodes are being cycled, so the pad is off the desk and nothing is being
+/// measured yet. The Calibration window words its status line accordingly.
+pub(crate) fn match_waiting(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<Match>(match_id())
+            .is_some_and(|m| m.end.is_none() && m.waiting)
+    })
+}
+
 /// One line on the running capture, for the Calibration window: the phase,
 /// the samples measured so far, and the seconds elapsed.
 pub(crate) fn learn_status(ctx: &egui::Context) -> Option<(Phase, usize, f64)> {
@@ -896,6 +940,11 @@ pub(crate) fn learn_status(ctx: &egui::Context) -> Option<(Phase, usize, f64)> {
 /// profile's level to the measured state when the pad sits off it. Without
 /// one, the measurement becomes the pad's static gyro calibration. No-op
 /// when a match is already running, or the pad streams no gyro.
+///
+/// `takeover` starts the prompt in its waiting stage: the pad is a Steam
+/// Controller whose device nodes are about to be cycled, so it is not on the desk to
+/// lay flat yet and its gyro is not streaming to measure. The live- gyro check is
+/// skipped for that case — the whole point is to show the prompt before the pad goes.
 pub(crate) fn request_match(
     ctx: &egui::Context,
     tabs: &[PatchTab],
@@ -903,8 +952,9 @@ pub(crate) fn request_match(
     live: &LiveSignals,
     dev: &str,
     device_type: &str,
+    takeover: bool,
 ) {
-    if !live.contains_key(&(dev.to_string(), "gyro_x".to_string())) {
+    if !takeover && !live.contains_key(&(dev.to_string(), "gyro_x".to_string())) {
         return;
     }
     if ctx.data(|d| {
@@ -922,6 +972,7 @@ pub(crate) fn request_match(
         device_type: device_type.to_string(),
         name,
         capture,
+        waiting: takeover,
         down: Down::new(dev.to_string()),
         started: now,
         end: None,
@@ -980,7 +1031,8 @@ fn match_alpha(m: &Match, now: f64) -> Option<f32> {
 
 /// Run the capture and the connect-time measurement, and draw their prompts
 /// (call once per frame from `FlexInputApp::update`, beside the other
-/// overlays). No-op without a session.
+/// overlays). No-op without a session. `takeover` is where a Steam Controller's
+/// hand-over stands, for a prompt that started in its waiting stage.
 pub(crate) fn show(
     ctx: &egui::Context,
     tabs: &mut [PatchTab],
@@ -988,6 +1040,7 @@ pub(crate) fn show(
     live: &LiveSignals,
     spike_settings: &SpikeSettings,
     overlay_fps: u32,
+    takeover: Option<Takeover>,
 ) {
     let now = ctx.input(|i| i.time);
     let mut learn = ctx.data_mut(|d| d.remove_temp::<Learn>(learn_id()));
@@ -1019,7 +1072,7 @@ pub(crate) fn show(
     }
     if let Some(m) = matched.as_mut() {
         if m.end.is_none() {
-            step_match(m, &*tabs, active_tab, live, spike_settings, now);
+            step_match(m, &*tabs, active_tab, live, spike_settings, now, takeover);
         }
         if m.end.is_some() && m.armed {
             spike::capture_stop(&m.dev);
@@ -1378,6 +1431,20 @@ fn paint_match(ui: &egui::Ui, screen: egui::Rect, m: &Match, now: f64) {
                 Color32::GRAY,
             )
         }
+        None if m.waiting => {
+            // The pad is being handed over rather than laid flat: FlexInput is cycling
+            // its device nodes so the mask can close the handles another program
+            // already had on it, which takes the controller out and back again. No
+            // countdown: how long that takes is Windows' business, and the stage ends
+            // when the pad is seen back on the desk.
+            ring(&p, vis, 0.0, 1.0, Some(t));
+            (
+                "Taking exclusive control".into(),
+                crate::settings::tinted_gray(230),
+                "the controller drops out and comes back · its calibration follows".into(),
+                crate::settings::tinted_gray(150),
+            )
+        }
         None => {
             lay_down(ui, &p, vis, t);
             let held = m.down.held(now);
@@ -1487,7 +1554,7 @@ mod tests {
         while t < to {
             t += DT;
             let live = if flip && n % 2 == 1 { b } else { a };
-            step_match(m, &[], 0, live, st, t);
+            step_match(m, &[], 0, live, st, t, None);
             n += 1;
             if m.end.is_some() {
                 break;
@@ -1509,6 +1576,7 @@ mod tests {
             device_type: "testpad".into(),
             name: "Pad".into(),
             capture: Some(("testpad".into(), cap)),
+            waiting: false,
             down: Down::new(dev.to_string()),
             started: 0.0,
             end: None,
@@ -1796,6 +1864,53 @@ mod tests {
         run_match(&mut m, &st, &a, &b, true, 0.0, 70.0);
         assert_eq!(m.end.map(|(_, e)| e), Some(MatchEnd::TimedOut));
         assert_eq!(flexinput_engine::eval::warmup_state(dev), None);
+    }
+
+    /// A Steam Controller being handed over is not on the desk to be laid flat: its
+    /// prompt waits out the cycle. Far past the measurement's fuse, nothing has been
+    /// sampled, nothing has been armed and nothing has timed out — the wait ends when
+    /// the app says the pad is back, not when a clock runs down, because the clock would
+    /// expire on a pad that is merely absent.
+    #[test]
+    fn a_waiting_prompt_measures_nothing_until_the_pad_is_back() {
+        let st = settings();
+        let dev = "gilrs:takeover:0";
+        let mut m = test_match(dev);
+        m.capture = None;
+        m.waiting = true;
+        let live = live_at(dev, [0.05, 0.0, 0.0]);
+        let mut t = 0.0;
+        while t < MATCH_TIMEOUT_S * 2.0 {
+            t += DT;
+            step_match(&mut m, &[], 0, &live, &st, t, Some(Takeover::Pending));
+        }
+        assert!(m.waiting, "the wait is the app's to end, not a timeout's");
+        assert!(m.end.is_none(), "a pad that was never on the desk cannot have timed out");
+        assert!(m.cal.is_none() && !m.armed, "nothing sampled, no capture armed");
+        assert_eq!(flexinput_engine::eval::warmup_state(dev), None);
+        // The pad is back: the stage ends, and its own window starts from here rather
+        // than from the prompt's first frame — otherwise the wait alone would have
+        // spent the fuse.
+        step_match(&mut m, &[], 0, &live, &st, t, Some(Takeover::Back));
+        assert!(!m.waiting, "measuring now");
+        assert_eq!(m.started, t, "the fuse restarts at the hand-over");
+        assert!(m.armed, "the capture is armed now that the pad is here");
+    }
+
+    /// A prompt that was started waiting but whose hand-over never materialised (the
+    /// apply cycled nothing for this pad) must not sit out the session: with no
+    /// hand-over being watched any more it measures like any other pad.
+    #[test]
+    fn a_waiting_prompt_without_a_hand_over_carries_on() {
+        let st = settings();
+        let dev = "gilrs:takeover_none:0";
+        let mut m = test_match(dev);
+        m.capture = None;
+        m.waiting = true;
+        let live = live_at(dev, [0.0; 3]);
+        step_match(&mut m, &[], 0, &live, &st, 1.0, None);
+        assert!(!m.waiting, "nothing to wait for");
+        assert_eq!(m.started, 1.0);
     }
 
     /// Initialization calibration is not a warm-up measurement: a pad with

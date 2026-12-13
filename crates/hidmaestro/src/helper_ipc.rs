@@ -143,11 +143,28 @@ pub enum Response {
     Devices { devices: Vec<DeviceInfo> },
     /// Result of a `HidHideApply`. `present` is false when the HidHide driver
     /// isn't installed (the app then prompts the user to install it). `active`
-    /// and `hidden` are read back from the driver after applying.
+    /// and `hidden` are read back from the driver after applying. `cycled` names the
+    /// device nodes this helper replugged in software; `stuck` is the ones it could
+    /// not bring back running. The app watches the cycled pads — only it can tell
+    /// whether the pad came back where it is read — and asks for a physical replug
+    /// for the ones that did not. `hand_replug` names the pads the helper masked but
+    /// deliberately did NOT cycle, because a cycle is not known to bring this kind of
+    /// pad back: the app asks the user to re-connect those, since a program that
+    /// already holds the pad open keeps reading it until the pad is replugged.
     HidHideState {
         present: bool,
         active: bool,
         hidden: Vec<String>,
+        /// Absent from an older helper's reply, which simply means nothing was cycled.
+        #[serde(default)]
+        cycled: Vec<String>,
+        /// Absent from an older helper's reply, which simply means nothing stuck.
+        #[serde(default)]
+        stuck: Vec<String>,
+        /// Absent from an older helper's reply, which cycled everything, so there is
+        /// nothing to ask about.
+        #[serde(default)]
+        hand_replug: Vec<String>,
     },
     /// An error occurred handling the request.
     Error { message: String },

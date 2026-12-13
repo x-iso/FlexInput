@@ -466,6 +466,17 @@ pub struct FlexInputApp {
     /// gets one connect-time prompt, and a pad that reconnects gets a fresh
     /// one (`warmup_overlay`).
     warmup_handled: HashSet<String>,
+    /// When each connected pad was first seen streaming a gyro, so its connect-time
+    /// measurement starts only once the pad has settled. A pad that appears, vanishes
+    /// and re-appears must not have its measurement begun in the gap.
+    warmup_seen: HashMap<String, std::time::Instant>,
+    /// A Steam Controller being taken over right now: the HidHide apply is cycling its
+    /// device nodes, which drops the pad out of enumeration for a moment so a program
+    /// that already had it open lets go. The connect-time gyro measurement waits for
+    /// that, and the warm-up overlay draws the wait as the prompt's first stage. Set
+    /// once per pad per FlexInput session — `server::cycled_record` is what makes it
+    /// once (`settings_window::note_takeover`, `takeover_stage`).
+    takeover: Option<settings_window::TakeoverWatch>,
     /// Per-frame snapshot of [`Self::sink_bus`] — what the engine actually
     /// routed to each `(device_id, sink pin)` on the last tick, direct wires and
     /// Auto-Map alike. The canvas reads it to tell a device inlet the bus drives
@@ -497,6 +508,17 @@ pub struct FlexInputApp {
     /// The keep-after-exit instance ids of the last SUCCESSFUL apply, handed back
     /// by its worker thread; the UI thread copies them into settings.
     hidhide_kept_report: std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>,
+    /// What the last apply cycled in software, and what it could not put back, as
+    /// handed back by that worker thread. The UI turns these into the notice asking
+    /// for a physical replug — only the UI can tell whether the pad came back where it
+    /// is actually read.
+    hidhide_replug_report: std::sync::Arc<std::sync::Mutex<Option<settings_window::ReplugReport>>>,
+    /// When an apply last cycled device nodes, and which node ids: if the pad behind
+    /// one of them is still missing from enumeration a few seconds later, the software
+    /// replug did not do it, however the helper's own check read.
+    hidhide_cycled: Option<(std::time::Instant, Vec<String>)>,
+    /// Short-lived lines for the notice overlay: the text and when it was queued.
+    notices: Vec<(String, std::time::Instant)>,
     /// App start, for the startup grace before releasing pads a previous
     /// session kept hidden (devices may not be enumerated yet).
     hidhide_started: std::time::Instant,
@@ -1502,6 +1524,8 @@ impl FlexInputApp {
             last_signals: HashMap::new(),
             pad_cals: HashMap::new(),
             warmup_handled: HashSet::new(),
+            warmup_seen: HashMap::new(),
+            takeover: None,
             last_sink_bus: HashMap::new(),
             eval_cache: HashMap::new(),
             logo_texture,
@@ -1513,6 +1537,9 @@ impl FlexInputApp {
             hidhide_last_targets: Vec::new(),
             hidhide_auto_ids: HashSet::new(),
             hidhide_kept_report: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            hidhide_replug_report: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            hidhide_cycled: None,
+            notices: Vec::new(),
             hidhide_started: std::time::Instant::now(),
             hidhide_dirty: true, // reconcile once at startup (apply default-on masking)
             hidhide_last_device_sig: 0,
@@ -2079,12 +2106,21 @@ impl eframe::App for FlexInputApp {
                 self.pad_cals = pad_cals;
             }
         }
+        // Where a Steam Controller's hand-over stands, worked out once a frame: the
+        // pacing below reads it, and the warm-up overlay draws its first stage from it.
+        let takeover = self.takeover_stage();
         // Gyro warm-up: a pad whose model has a capture gets its thermal
         // state measured once, on connect (the overlay lays it flat), and the
         // engine carries the estimate from there. A pad that disconnects
         // drops its model, so a reconnect measures fresh.
         {
             puffin::profile_scope!("warmup_match");
+            /// How long a pad must be here and streaming before its connect-time
+            /// measurement may start, so a pad that is merely flickering into the
+            /// list is not measured off a half-open handle. Not applied to a pad being
+            /// handed over: its prompt starts at once, in its waiting stage.
+            const CONNECT_CALM: std::time::Duration = std::time::Duration::from_secs(2);
+            self.warmup_seen.retain(|id, _| self.devices.iter().any(|d| &d.id == id));
             for d in self.devices.iter().filter(|d| {
                 !matches!(
                     d.kind,
@@ -2095,11 +2131,46 @@ impl eframe::App for FlexInputApp {
                 if self.warmup_handled.contains(&d.id) {
                     continue;
                 }
+                // This pad is the one being taken over: the extended prompt, which
+                // waits out the replug before asking for it to be laid flat. Starting
+                // it here is the point — the pad is still on the desk now, and gone a
+                // moment later.
+                let handing = self
+                    .takeover
+                    .as_ref()
+                    .is_some_and(|t| Some(t.vid) == d.vid && Some(t.pid) == d.pid);
+                if handing {
+                    self.warmup_handled.insert(d.id.clone());
+                    let ty = crate::panels::calibration::device_type_for(
+                        &d.id,
+                        flexinput_devices::steam_haptics::is_steam_controller(d.vid, d.pid),
+                    );
+                    crate::warmup_overlay::request_match(
+                        ctx,
+                        &self.tabs,
+                        self.active_tab,
+                        &self.last_signals,
+                        &d.id,
+                        &ty,
+                        true,
+                    );
+                    continue;
+                }
                 if !self
                     .last_signals
                     .contains_key(&(d.id.clone(), "gyro_x".to_string()))
                 {
                     continue; // not streaming a gyro yet: try again next frame
+                }
+                let first = match self.warmup_seen.get(&d.id) {
+                    Some(at) => *at,
+                    None => {
+                        self.warmup_seen.insert(d.id.clone(), std::time::Instant::now());
+                        continue; // first frame this pad streamed a gyro
+                    }
+                };
+                if first.elapsed() < CONNECT_CALM {
+                    continue;
                 }
                 self.warmup_handled.insert(d.id.clone());
                 let ty = crate::panels::calibration::device_type_for(
@@ -2113,6 +2184,7 @@ impl eframe::App for FlexInputApp {
                     &self.last_signals,
                     &d.id,
                     &ty,
+                    false,
                 );
             }
             self.warmup_handled.retain(|id| {
@@ -2178,6 +2250,10 @@ impl eframe::App for FlexInputApp {
         self.drain_hidhide_requests();
         self.reconcile_hidhide();
         self.publish_hidhide_ui();
+        // A pad whose device node an apply cycled: settled here, a few seconds on,
+        // by whether the pad is back to be read.
+        self.poll_hidhide_replug();
+        self.poll_hidhide_cycled();
         // The light-bar swatch beside the eye: same publish/queue shape.
         self.sync_led_defaults();
         // Raw-pad layouts learned on device nodes: same publish/queue shape.
@@ -2945,6 +3021,7 @@ impl eframe::App for FlexInputApp {
                 &self.last_signals,
                 &self.spike_filter_settings,
                 fps,
+                takeover,
             );
         }
         // ── Real World Calibration ────────────────────────────────────────────
@@ -3023,6 +3100,16 @@ impl eframe::App for FlexInputApp {
                 );
                 self.last_logged_repaint_hz = Some(bg_hz);
             }
+        }
+
+        // ── Transient notices ─────────────────────────────────────────
+        // Self-expiring, so nothing here needs dismissing. Frames are asked for
+        // while one is up: a notice that outlived the last repaint would sit there
+        // until the user moved something.
+        self.notices.retain(|(_, at)| at.elapsed() < NOTICE_LIFETIME);
+        if !self.notices.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            draw_notices(ctx, &self.notices);
         }
 
         // ── Gamepad-nav overlays: cursor ─────────────────────────────────

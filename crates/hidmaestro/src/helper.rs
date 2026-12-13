@@ -340,11 +340,22 @@ pub struct HidHideStatus {
     pub active: bool,
     /// Device instance ids currently in the blacklist, read back after applying.
     pub hidden: Vec<String>,
+    /// The nodes this helper replugged in software, and the ones among them it could
+    /// not bring back running. Only a physical replug puts the second kind right, so
+    /// the app says so — and only the app can tell whether a pad the helper believes
+    /// it restored actually came back to be read.
+    pub cycled: Vec<String>,
+    pub stuck: Vec<String>,
+    /// Pads the helper masked but did NOT cycle, because a software cycle is not known
+    /// to bring this kind of pad back. A program that already had the pad open keeps
+    /// reading it, so the app asks the user to re-connect these by hand.
+    pub hand_replug: Vec<String>,
 }
 
 /// Apply a HidHide masking config via the elevated helper: ensure the `whitelist`
-/// apps stay able to see hidden pads, REPLACE the device blacklist with
-/// `blacklist`, and set the master `active` flag. The helper records what it
+/// apps stay able to see hidden pads, hand over the device `blacklist` (the helper
+/// merges it — it drops only its own previous entries and never touches ones another
+/// tool added), and set the master `active` flag. The helper records what it
 /// changed and undoes it on app exit / parent death — except the `keep_on_exit`
 /// subset, which stays hidden after the app closes. `release` names ids an
 /// earlier session kept, to unhide unless `blacklist` wants them again.
@@ -366,8 +377,8 @@ pub fn hidhide_apply(
         release: release.to_vec(),
     };
     match call(&mut m, &req)? {
-        Response::HidHideState { present, active, hidden } => {
-            Ok(HidHideStatus { present, active, hidden })
+        Response::HidHideState { present, active, hidden, cycled, stuck, hand_replug } => {
+            Ok(HidHideStatus { present, active, hidden, cycled, stuck, hand_replug })
         }
         Response::Error { message } => Err(HelperError::Helper(message)),
         _ => Err(HelperError::Helper("unexpected response to HidHideApply".into())),

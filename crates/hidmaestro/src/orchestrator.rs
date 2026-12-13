@@ -51,6 +51,14 @@ const SPDRP_HARDWAREID: u32 = 0x0000_0001;
 const DIF_REGISTERDEVICE: u32 = 0x0000_0019;
 const DIF_REMOVE: u32 = 0x0000_0005;
 const CR_SUCCESS: u32 = 0x0000_0000;
+// The Config Manager return values a cycle can get back, named so the helper log
+// says "CR_NO_SUCH_DEVNODE" rather than a hex code nobody can read.
+const CR_NOT_IMPLEMENTED: u32 = 0x0000_0001;
+const CR_ACCESS_DENIED: u32 = 0x0000_0005;
+const CR_NO_SUCH_DEVNODE: u32 = 0x0000_000D;
+const CR_INVALID_DEVNODE: u32 = 0x0000_0012;
+const CR_FAIL: u32 = 0x0000_0017;
+const CR_REMOVE_VETOED: u32 = 0x0000_001B;
 const CM_LOCATE_DEVNODE_NORMAL: u32 = 0x0000_0000;
 const CM_LOCATE_DEVNODE_PHANTOM: u32 = 0x0000_0001;
 const INVALID_HANDLE_VALUE: isize = -1;
@@ -213,6 +221,40 @@ extern "system" {
         flags: u32,
     ) -> u32;
     fn CM_Setup_DevNode(dev_inst: u32, flags: u32) -> u32;
+    /// Ask a devnode's parent to re-scan its children — Device Manager's "scan for
+    /// hardware changes" for one subtree.
+    fn CM_Reenumerate_DevNode(dev_inst: u32, flags: u32) -> u32;
+}
+
+/// What one attempt at a software replug did: the step that worked (if any), one
+/// trace line per step with what Windows answered, and how the node reads when it
+/// is done. The whole thing goes to the helper log, because the question this has
+/// to settle is whether Windows can bring a wired pad's node back at all without
+/// hands on the cable.
+#[derive(Default)]
+pub struct CycleReport {
+    /// The rung that left the node running, when one of them did.
+    pub ok_step: Option<&'static str>,
+    /// One line per step attempted, innermost operation first.
+    pub trace: Vec<String>,
+    /// How the node reads at the end.
+    pub state: String,
+}
+
+impl CycleReport {
+    /// True when every rung failed and the node is still not running.
+    pub fn stuck(&self) -> bool {
+        self.ok_step.is_none()
+    }
+
+    /// One line for the log: the outcome plus every step that was tried.
+    pub fn summary(&self) -> String {
+        let steps = self.trace.join(" | ");
+        match self.ok_step {
+            Some(step) => format!("back up after {step} — {steps}"),
+            None => format!("still {} — {steps}", self.state),
+        }
+    }
 }
 
 /// Set a devnode (by PnP instance id) enabled or disabled. This is the
@@ -244,20 +286,38 @@ pub fn set_devnode_enabled(instance_id: &str, enabled: bool) -> Result<(), Orche
     Ok(())
 }
 
-/// Re-enable a devnode, retrying a few times. Used by the reorder engine and its
-/// crash-recovery path: leaving a controller (ours or the user's) disabled is the
-/// one outcome we must never allow, so the re-enable is always insistent.
+/// Re-enable a devnode, retrying a few times, and finding the node even when Windows
+/// has taken it out of the tree. Used by the reorder engine, its crash-recovery path
+/// and the HidHide cycle: leaving a controller (ours or the user's) disabled is the one
+/// outcome we must never allow, so the re-enable is always insistent — and the disable
+/// of a wired composite's child can leave that child a **phantom** (remembered, not
+/// present), which `CM_LOCATE_DEVNODE_NORMAL` cannot find at all. Clearing the disable
+/// flag off the phantom is what lets it start again when it re-arrives.
 fn ensure_devnode_enabled(instance_id: &str) -> bool {
     for attempt in 0..6 {
-        if set_devnode_enabled(instance_id, true).is_ok() {
-            return true;
+        if let Some(dev) = locate_devnode(instance_id, true) {
+            if unsafe { CM_Enable_DevNode(dev, 0) } == CR_SUCCESS {
+                return true;
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(150 + attempt * 100));
     }
     false
 }
 
-/// Replug a device in software: disable its devnode, then re-enable it, insistently.
+/// Locate a devnode by instance id. `phantom` also finds nodes Windows remembers but
+/// has removed from the tree — a wired pad's HID child after a disable, for one —
+/// which is the difference between being able to do something about it and giving up.
+fn locate_devnode(instance_id: &str, phantom: bool) -> Option<u32> {
+    let wide = to_wide(instance_id);
+    let mut dev_inst = 0u32;
+    let flag = if phantom { CM_LOCATE_DEVNODE_PHANTOM } else { CM_LOCATE_DEVNODE_NORMAL };
+    (unsafe { CM_Locate_DevNodeW(&mut dev_inst, wide.as_ptr(), flag) } == CR_SUCCESS)
+        .then_some(dev_inst)
+}
+
+/// Replug a device in software: disable its devnode, then bring it back, insistently,
+/// and CHECK that it is back.
 ///
 /// HidHide only stops a program OPENING a hidden device; one that opened it before the hide
 /// keeps reading it. Steam opens a Steam Controller Puck the moment it can see it - so once
@@ -266,28 +326,322 @@ fn ensure_devnode_enabled(instance_id: &str) -> bool {
 /// replug: the disable closes every handle, HidHide then refuses the reopen to everyone but
 /// FlexInput, which reconnects to the re-enabled device as it would to a plugged one.
 ///
-/// The disable is transient (flags 0, gone at reboot) and the node is written to the
-/// reorder watchdog first, so a helper that dies mid-cycle re-enables it on its next start
-/// (`recover_xinput_reorder`) - a controller left disabled is the one outcome never allowed.
-/// Returns whether the device was cycled; a node that isn't present is left alone.
-pub fn replug_devnode(instance_id: &str) -> bool {
+/// The node being cycled is the one FlexInput reads the pad through, so "the enable said
+/// OK" is not the same thing as "the pad came back": a node left stopped, or left out of
+/// the tree as a phantom, is a controller every program - FlexInput first among them -
+/// believes was unplugged and never plugged in again, with nothing but a physical replug to
+/// fix it. So the cycle is verified and escalates ([`revive_into`]), and every step - what
+/// was tried and what Windows answered - is recorded in the [`CycleReport`] the caller
+/// writes to the helper log. Whether a wired pad's node can be brought back by software at
+/// all is the question that log settles.
+///
+/// The disable is transient (flags 0, gone at reboot) and the nodes are written to the
+/// reorder watchdog first, so a helper that dies mid-cycle re-enables them on its next
+/// start (`recover_xinput_reorder`) - a controller left disabled is the one outcome never
+/// allowed.
+pub fn replug_devnode(instance_id: &str) -> CycleReport {
+    let mut rep = CycleReport::default();
+    let Some(dev) = locate_devnode(instance_id, false) else {
+        rep.state = "no present devnode with that id".to_string();
+        rep.trace.push("locate: nothing present to cycle".to_string());
+        return rep;
+    };
+    write_reorder_watchdog(&watched_nodes(instance_id));
+    let cr = unsafe { CM_Disable_DevNode(dev, 0) };
+    rep.trace.push(format!("disable -> {}", cr_text(cr)));
+    if cr == CR_SUCCESS {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    revive_into(instance_id, &mut rep);
+    if rep.ok_step.is_none() {
+        // One more beat a couple of seconds on: a child PDO Windows is still tearing
+        // down can take the same sequence a second time, and the caller may not make
+        // another apply for a long while (with sticky masking a pad that stays out of
+        // enumeration keeps its mask, so this request is the only chance there is to
+        // put the node back).
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        rep.trace.push("second pass".to_string());
+        revive_into(instance_id, &mut rep);
+    }
+    finish(instance_id, rep)
+}
+
+/// Recovery for a node an earlier cycle left down: the same ladder, without the
+/// opening disable.
+pub fn revive_devnode(instance_id: &str) -> CycleReport {
+    let mut rep = CycleReport::default();
+    write_reorder_watchdog(&watched_nodes(instance_id));
+    revive_into(instance_id, &mut rep);
+    finish(instance_id, rep)
+}
+
+/// Every node one of these cycles may touch: the node itself and the interface it
+/// sits under, written to the watchdog before anything is touched.
+fn watched_nodes(instance_id: &str) -> Vec<String> {
+    let mut ids = vec![instance_id.to_string()];
+    if let Some(f) = interface_node_above(instance_id) {
+        ids.push(f);
+    }
+    ids
+}
+
+/// Record how the node reads now, and take the watchdog off if it is running again.
+fn finish(instance_id: &str, mut rep: CycleReport) -> CycleReport {
+    rep.state = devnode_state_text(instance_id);
+    if rep.ok_step.is_some() {
+        clear_reorder_watchdog();
+    }
+    rep
+}
+
+/// Escalate until the node runs, tracing each rung as it is tried:
+///
+/// 1. clear the disable, finding the node even as a phantom;
+/// 2. ask the nearest ancestor still in the tree to re-scan its children;
+/// 3. cycle the **interface** node the collection sits under, which is what
+///    unplugging and replugging that one interface amounts to;
+/// 4. remove the node's subtree outright and re-enumerate its parent - Device
+///    Manager's "Uninstall device" followed by a scan, the strongest thing
+///    software can do to a device that is still physically attached.
+///
+/// Steps 3 and 4 exist because a wired composite's HID child is not merely
+/// disabled after a cycle of ours: it can be gone from the tree, which no amount
+/// of re-enabling reaches. Whether even step 4 works without hands on the cable is
+/// what the trace answers.
+fn revive_into(instance_id: &str, rep: &mut CycleReport) {
+    let en = enable_located(instance_id);
+    rep.trace.push(format!("enable -> {}", cr_text(en)));
+    if devnode_started(instance_id) {
+        rep.ok_step = Some("re-enabled");
+        return;
+    }
+    if rescan_into(instance_id, rep) && wait_for_devnode_started(instance_id, 2000) {
+        rep.ok_step = Some("ancestor re-scan");
+        return;
+    }
+    if let Some(func) = interface_node_above(instance_id) {
+        let dev = locate_devnode(&func, true);
+        let dis = dev.map(|d| unsafe { CM_Disable_DevNode(d, 0) });
+        rep.trace.push(format!(
+            "cycle interface {func} -> disable {}",
+            dis.map(cr_text).unwrap_or_else(|| "node not found".to_string())
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        rep.trace.push(format!(
+            "enable interface -> {}",
+            cr_text(match dev {
+                Some(d) => unsafe { CM_Enable_DevNode(d, 0) },
+                None => CR_NO_SUCH_DEVNODE,
+            })
+        ));
+        rescan_into(&func, rep);
+        if wait_for_devnode_started(instance_id, 4000) {
+            rep.ok_step = Some("interface cycled");
+            return;
+        }
+    }
+    if let Some(dev) = locate_devnode(instance_id, true) {
+        const CM_REMOVE_NO_RESTART: u32 = 0x0000_0002;
+        let mut veto_type = 0i32;
+        let mut veto_name = [0u16; 260];
+        let cr = unsafe {
+            CM_Query_And_Remove_SubTreeW(
+                dev,
+                &mut veto_type,
+                veto_name.as_mut_ptr(),
+                veto_name.len() as u32,
+                CM_REMOVE_NO_RESTART,
+            )
+        };
+        let veto = if cr == CR_SUCCESS {
+            String::new()
+        } else {
+            let who = String::from_utf16_lossy(&veto_name)
+                .trim_matches('\0')
+                .to_string();
+            if who.is_empty() {
+                format!(" (veto type {veto_type})")
+            } else {
+                format!(" (veto type {veto_type}: {who})")
+            }
+        };
+        rep.trace.push(format!("remove subtree -> {}{veto}", cr_text(cr)));
+        if cr == CR_SUCCESS && rescan_into(instance_id, rep) && wait_for_devnode_started(instance_id, 4000) {
+            rep.ok_step = Some("node removed and re-enumerated");
+        }
+    } else {
+        rep.trace.push("remove subtree: not even a phantom node to remove".to_string());
+    }
+}
+
+/// `CM_Get_DevNode_Status` and friends return small integers; name the ones that
+/// decide what the caller does next, and print the rest.
+fn cr_text(cr: u32) -> String {
+    const NAMES: &[(u32, &str)] = &[
+        (CR_SUCCESS, "CR_SUCCESS"),
+        (CR_NOT_IMPLEMENTED, "CR_NOT_IMPLEMENTED"),
+        (CR_ACCESS_DENIED, "CR_ACCESS_DENIED"),
+        (CR_NO_SUCH_DEVNODE, "CR_NO_SUCH_DEVNODE"),
+        (CR_INVALID_DEVNODE, "CR_INVALID_DEVNODE"),
+        (CR_FAIL, "CR_FAIL"),
+        (CR_REMOVE_VETOED, "CR_REMOVE_VETOED"),
+    ];
+    match NAMES.iter().find(|(c, _)| *c == cr) {
+        Some((_, name)) => (*name).to_string(),
+        None => format!("{cr:#010X}"),
+    }
+}
+
+/// Clear the disable on a node found by instance id, phantom included, and hand
+/// back what Windows answered rather than swallowing it.
+fn enable_located(instance_id: &str) -> u32 {
+    match locate_devnode(instance_id, true) {
+        Some(dev) => unsafe { CM_Enable_DevNode(dev, 0) },
+        None => CR_NO_SUCH_DEVNODE,
+    }
+}
+
+/// Device Manager's "scan for hardware changes" scoped to one subtree: ask the
+/// node's parent to re-enumerate its children, and failing that the parent above
+/// that. Traced, and true when some ancestor took the request.
+fn rescan_into(instance_id: &str, rep: &mut CycleReport) -> bool {
+    let mut cur = match locate_devnode(instance_id, true) {
+        Some(d) => d,
+        None => {
+            rep.trace.push(format!("re-scan above {instance_id}: no node at all"));
+            return false;
+        }
+    };
+    for level in 1..=3 {
+        let mut parent = 0u32;
+        if unsafe { CM_Get_Parent(&mut parent, cur, 0) } != CR_SUCCESS {
+            rep.trace.push(format!("re-scan level {level}: no parent"));
+            return false;
+        }
+        let id = devnode_instance_id(parent).unwrap_or_default();
+        let cr = unsafe { CM_Reenumerate_DevNode(parent, 0) };
+        rep.trace.push(format!("re-scan {id} -> {}", cr_text(cr)));
+        if cr == CR_SUCCESS {
+            return true;
+        }
+        cur = parent;
+    }
+    false
+}
+
+/// The node and its ancestors, innermost first, each with whether Windows still
+/// has it in the tree and what its status and problem code are. One line that
+/// shows how far up the damage goes - a wired pad's collection under its function
+/// node under its composite, or nothing above a node that is gone entirely.
+pub fn devnode_chain_text(instance_id: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = locate_devnode(instance_id, true);
+    for _ in 0..4 {
+        let Some(dev) = cur else { break };
+        let id = devnode_instance_id(dev).unwrap_or_else(|| "?".to_string());
+        let here = if locate_devnode(&id, false).is_some() { "present" } else { "phantom" };
+        let mut status = 0u32;
+        let mut problem = 0u32;
+        let st = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, dev, 0) };
+        out.push(format!(
+            "{id} [{here}, {}]",
+            if st == CR_SUCCESS {
+                format!("status {status:#010X}, problem {problem:#06X}")
+            } else {
+                format!("status query {}", cr_text(st))
+            }
+        ));
+        let mut parent = 0u32;
+        if unsafe { CM_Get_Parent(&mut parent, dev, 0) } != CR_SUCCESS {
+            break;
+        }
+        cur = Some(parent);
+    }
+    if out.is_empty() {
+        return "no node for that id, present or phantom".to_string();
+    }
+    out.join(" <- ")
+}
+
+/// The USB interface (function) node a wired device's collection sits under:
+/// `USB\VID_…&PID_…&MI_03\…` above a `HID\…&MI_03&Col01\…` child. `None` when the
+/// parent is not such a node — a Bluetooth pad's HID node, for one — so the escalation
+/// never reaches for something it shouldn't.
+fn interface_node_above(instance_id: &str) -> Option<String> {
+    let dev = locate_devnode(instance_id, true)?;
+    let mut parent = 0u32;
+    if unsafe { CM_Get_Parent(&mut parent, dev, 0) } != CR_SUCCESS {
+        return None;
+    }
+    let id = devnode_instance_id(parent)?;
+    let up = id.to_uppercase();
+    (up.starts_with("USB\\") && up.contains("&MI_")).then_some(id)
+}
+
+/// Whether the devnode at `instance_id` is started with no problem code — i.e. a
+/// program can actually open it. Public so the HidHide apply can ask before it
+/// bothers with a recovery.
+pub fn devnode_started(instance_id: &str) -> bool {
+    let wide = to_wide(instance_id);
+    let mut dev_inst = 0u32;
+    let mut status = 0u32;
+    let mut problem = 0u32;
     unsafe {
-        let mut dev_inst = 0u32;
-        let wide: Vec<u16> = instance_id.encode_utf16().chain(std::iter::once(0)).collect();
         if CM_Locate_DevNodeW(&mut dev_inst, wide.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS {
             return false;
         }
+        CM_Get_DevNode_Status(&mut status, &mut problem, dev_inst, 0) == CR_SUCCESS
+            && status & DN_STARTED != 0
+            && problem == 0
     }
-    write_reorder_watchdog(&[instance_id.to_string()]);
-    let disabled = set_devnode_enabled(instance_id, false).is_ok();
-    if disabled {
-        std::thread::sleep(std::time::Duration::from_millis(200));
+}
+
+/// How the devnode at `instance_id` currently reads, for the log: out of the tree
+/// entirely, out of the tree but remembered (phantom), present but not running, or
+/// running. The phantom case is the one that matters after a cycle of ours: the node
+/// Windows left behind is invisible to a NORMAL lookup, which is why an enable aimed at
+/// it used to be reported as "no such device" and never attempted.
+fn devnode_state_text(instance_id: &str) -> String {
+    let present = locate_devnode(instance_id, false).is_some();
+    let dev = match locate_devnode(instance_id, true) {
+        Some(d) => d,
+        None => return "not in the device tree, even as a phantom node".to_string(),
+    };
+    let mut status = 0u32;
+    let mut problem = 0u32;
+    if unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, dev, 0) } != CR_SUCCESS {
+        return "status unknown".to_string();
     }
-    let enabled = ensure_devnode_enabled(instance_id);
-    if enabled {
-        clear_reorder_watchdog();
+    if status & DN_STARTED != 0 && problem == 0 {
+        "started".to_string()
+    } else {
+        format!(
+            "{} (status {status:#010X}, problem code {problem:#06X})",
+            if present { "present but not running" } else { "remembered but out of the tree" }
+        )
     }
-    disabled && enabled
+}
+
+/// Poll until the devnode at `instance_id` itself is started, or `timeout_ms`
+/// runs out.
+fn wait_for_devnode_started(instance_id: &str, timeout_ms: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        if devnode_started(instance_id) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether Windows still knows this node — present, or remembered as a phantom — but
+/// it is not running, so [`revive_devnode`] has something it can do. `false` for a node
+/// that is running and for one that is gone from the tree completely.
+pub fn devnode_needs_help(instance_id: &str) -> bool {
+    locate_devnode(instance_id, true).is_some() && !devnode_started(instance_id)
 }
 
 /// Path of the reorder watchdog file. Holds one devnode instance id per line — the

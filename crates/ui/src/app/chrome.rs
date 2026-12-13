@@ -1363,8 +1363,44 @@ pub(crate) fn render_eye_toggle(ui: &mut egui::Ui, bar_h: f32) {
     }
 }
 
+/// How long a notice stays up: long enough to read once, short enough that it is
+/// never something the user has to deal with.
+pub(crate) const NOTICE_LIFETIME: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The transient notice, bottom-centre: one place to say a thing the user needs to
+/// know right now and can ignore afterwards — that a device node FlexInput could not
+/// put back on its own, and so needs unplugging and plugging in again. Painted above
+/// every panel, never interactable, and gone by itself.
+pub(crate) fn draw_notices(ctx: &egui::Context, notices: &[(String, std::time::Instant)]) {
+    if notices.is_empty() {
+        return;
+    }
+    let area = egui::Area::new(egui::Id::new("fxi_notices"))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -34.0))
+        .interactable(false);
+    area.show(ctx, |ui| {
+        let bg = ui.visuals().window_fill();
+        egui::Frame::default()
+            .fill(egui::Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 240))
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                ui.visuals().widgets.noninteractive.bg_stroke.color,
+            ))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    for (line, _) in notices {
+                        ui.label(egui::RichText::new(line).strong());
+                    }
+                });
+            });
+    });
+}
+
 /// Compute the on-screen width that a pill SVG occupies when rendered
-/// at `render_h` logical pixels, preserving the SVG's intrinsic aspect.
+/// at `render_h` logical pixels, preserving its intrinsic aspect.
 pub(crate) fn pill_size_px(svg_bytes: &[u8], render_h: f32) -> (f32, f32) {
     // Cheap aspect probe: parse `viewBox` or width/height from the
     // SVG header without going through usvg. Falls back to 1:1.

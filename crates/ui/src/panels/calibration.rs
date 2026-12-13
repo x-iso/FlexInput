@@ -3710,10 +3710,17 @@ fn warmup_section(
         } else if matching {
             // The connect-time measurement runs over the game for this pad;
             // skip it when there's no flat table handy (the pad keeps its
-            // static calibration until the next connect).
+            // static calibration until the next connect). A Steam Controller
+            // starts in its waiting stage: its device nodes are being cycled
+            // to close what Steam already had open, so it is not on the desk
+            // to measure yet.
+            let line = if crate::warmup_overlay::match_waiting(ui.ctx()) {
+                "taking exclusive control of it · gyro paused"
+            } else {
+                "measuring its neutral state · gyro paused"
+            };
             ui.label(
-                egui::RichText::new("measuring its neutral state · gyro paused")
-                    .size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)),
+                egui::RichText::new(line).size(crate::settings::ui_size(INSTRUCT_SIZE - 1.0)),
             );
             if cal_button(ui, "skip").clicked() {
                 crate::warmup_overlay::cancel_match(ui.ctx());
