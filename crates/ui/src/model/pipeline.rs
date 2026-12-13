@@ -42,12 +42,39 @@ pub struct Uniforms {
     /// silhouette of a FILLED ghost, so the fill variants stay legible without
     /// becoming the hollow `outline` style.
     pub fx2: [f32; 4],
+    /// The light: `xyz` = direction from a surface point TOWARD the light, in
+    /// model space (the shader normalizes it), `w` = power. The stock value is
+    /// the direction this renderer had hardcoded, so nothing changes until the
+    /// viewer is given another one.
+    pub light: [f32; 4],
+    /// Whole-model lighting: `x` = ambient floor, `y` = gloss - how much
+    /// specular the material pass is allowed to add at all. `z`, `w` unused.
+    pub light2: [f32; 4],
+    /// This part's material: `x` = polish 0..1 (matte → mirror-smooth, which
+    /// sets how wide and how bright its highlight is), `y` = detail strength
+    /// 0..1 (how much of the part's texture reaches its colour), `z` = detail
+    /// mode (0 = paint the artwork over the colour, 1 = print it as a shade of
+    /// the colour). `w` = 1 on a lit surface, 0 on a ghost.
+    pub mat: [f32; 4],
+    /// The ink a printed mark is laid down in: `rgb` in 0..1, `w` = 0 to take the
+    /// tone from the part instead (light ink on dark plastic, dark on light).
+    /// Only the print pass reads it; a painted artwork carries its own colours.
+    pub mark_tint: [f32; 4],
+    /// The plane this part's artwork coordinates were projected onto: `xyz` = the
+    /// way that plane faces, in the PART's local space, `w` = 1 when the part's
+    /// UVs came from that projection and 0 when they came from the OBJ's own
+    /// unwrap. See `texture::decal_uvs`: a projection flattens the whole mesh,
+    /// so without this the artwork also arrives, mirrored, on the faces pointing
+    /// the other way — which is how a printed glyph turns up on the back of a
+    /// button. An artist's unwrap places its image face by face instead, so those
+    /// parts leave this off.
+    pub decal: [f32; 4],
 }
 
 impl Uniforms {
-    /// Total size in bytes (240 = 16 * 15), matching the WGSL struct's
+    /// Total size in bytes (320 = 16 * 20), matching the WGSL struct's
     /// 16-byte-aligned layout.
-    pub const SIZE: usize = 240;
+    pub const SIZE: usize = 320;
 
     /// Create default uniforms (identity matrices, white base color, no glow).
     pub fn default_uniform() -> Self {
@@ -67,6 +94,16 @@ impl Uniforms {
             center_radius: [0.0, 0.0, 0.0, 1.0],
             fx: [0.0; 4],
             fx2: [0.0; 4],
+            // The light and shading this shader had hardcoded before there were
+            // uniforms for them: same direction, same 0.35 ambient, and gloss /
+            // polish / detail all off, so a viewer that sets nothing looks
+            // exactly as it did.
+            light: [0.4, 0.8, 0.45, 1.0],
+            light2: [0.35, 0.0, 0.0, 0.0],
+            mat: [0.0; 4],
+            mark_tint: [0.0; 4],
+            // No projection: nothing is masked until a part is given one.
+            decal: [0.0; 4],
         }
     }
 
@@ -107,12 +144,20 @@ pub struct ControllerPipeline {
     /// fragment stage / colour output.
     pub(crate) vis_prepass: RenderPipeline,
     pub(crate) bind_group_layout: BindGroupLayout,
+    /// How every part's detail texture is read: trilinear, wrapping (a shell's
+    /// UVs run past 0..1, and clamping smears the edge texels over the seam).
+    pub(crate) sampler: Sampler,
+    /// Bound for every part that has no artwork, so one bind-group layout serves
+    /// both. Its `mat.y` is 0, so the sampled texel is never used.
+    pub(crate) white: TextureView,
 }
 
 impl ControllerPipeline {
     /// Create a new pipeline from the WGPU device and surface texture format.
+    /// `queue` is needed only to fill the 1×1 white every un-textured part binds.
     pub fn new(
         device: &Device,
+        queue: &Queue,
         target_format: TextureFormat,
         sample_count: u32,
     ) -> Self {
@@ -122,20 +167,76 @@ impl ControllerPipeline {
             source: wgpu::ShaderSource::Wgsl(controller_wgsl::SHADER.into()),
         });
 
-        // Single uniform buffer binding for MVP + model + colors.
+        // Single uniform buffer binding for MVP + model + colors, plus the
+        // part's detail texture and the sampler that reads it. Every part binds
+        // all three (a part with no artwork gets `white`).
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("controller_uniforms"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
+
+        // One trilinear sampler shared by every part, and the 1×1 white that
+        // stands in where a part has no texture. The model is drawn at anything
+        // from a 96 px node to a pinned panel, so mipmapping is not a luxury:
+        // without it a 512 px texture minifies into shimmering aliasing, which
+        // multisampling of the GEOMETRY does nothing about.
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("controller_detail_sampler"),
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::Repeat,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        // The white stands in for a part with no artwork, so one bind-group
+        // layout serves every part. `create_texture_with_data` takes the raw
+        // bytes and does the copy's row padding itself, which the 1×1 case needs
+        // no special-casing around.
+        let white_tex = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("c3d_white_1x1"),
+                size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::MipMajor,
+            &[255, 255, 255, 255],
+        );
+        let white = white_tex.create_view(&TextureViewDescriptor::default());
 
         // Pipeline layout references the bind group layout.
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -155,11 +256,22 @@ impl ControllerPipeline {
                 vertex: VertexState {
                     module: &shader_module,
                     entry_point: Some("vs_main"),
-                    buffers: &[VertexBufferLayout {
-                        array_stride: 24, // vec3<f32> pos + vec3<f32> normal = 6 * 4 bytes
-                        step_mode: VertexStepMode::Vertex,
-                        attributes: &vertex_buffer_layout(),
-                    }],
+                    // Two vertex buffers: (pos, normal) and the UVs that go with
+                    // the same corners. Split rather than one 32-byte stride so
+                    // every consumer of the (pos, normal) soup - the visibility
+                    // samples above all - keeps its 6-float indexing.
+                    buffers: &[
+                        VertexBufferLayout {
+                            array_stride: 24, // vec3<f32> pos + vec3<f32> normal = 6 * 4 bytes
+                            step_mode: VertexStepMode::Vertex,
+                            attributes: &vertex_buffer_layout(),
+                        },
+                        VertexBufferLayout {
+                            array_stride: 8, // vec2<f32> uv
+                            step_mode: VertexStepMode::Vertex,
+                            attributes: &uv_buffer_layout(),
+                        },
+                    ],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(FragmentState {
@@ -243,11 +355,18 @@ impl ControllerPipeline {
                 vertex: VertexState {
                     module: &shader_module,
                     entry_point: Some("vs_main"),
-                    buffers: &[VertexBufferLayout {
-                        array_stride: 24,
-                        step_mode: VertexStepMode::Vertex,
-                        attributes: &vertex_buffer_layout(),
-                    }],
+                    buffers: &[
+                        VertexBufferLayout {
+                            array_stride: 24,
+                            step_mode: VertexStepMode::Vertex,
+                            attributes: &vertex_buffer_layout(),
+                        },
+                        VertexBufferLayout {
+                            array_stride: 8,
+                            step_mode: VertexStepMode::Vertex,
+                            attributes: &uv_buffer_layout(),
+                        },
+                    ],
                     compilation_options: Default::default(),
                 },
                 fragment: None,
@@ -283,6 +402,8 @@ impl ControllerPipeline {
             translucent,
             vis_prepass,
             bind_group_layout,
+            sampler,
+            white,
         }
     }
 }
@@ -446,6 +567,15 @@ fn vertex_buffer_layout() -> [VertexAttribute; 2] {
     ]
 }
 
+/// The second vertex buffer: the same corners' texture coordinates.
+fn uv_buffer_layout() -> [VertexAttribute; 1] {
+    [VertexAttribute {
+        format: VertexFormat::Float32x2,
+        offset: 0,
+        shader_location: 2, // uv
+    }]
+}
+
 // ── Per-part GPU buffers ──────────────────────────────────────────────────────
 
 /// GPU-side buffers for a single controller part (one mesh). Each part carries
@@ -454,24 +584,37 @@ fn vertex_buffer_layout() -> [VertexAttribute; 2] {
 #[derive(Clone)]
 pub struct PartBuffers {
     pub(crate) vertex_buf: Buffer,
+    /// Texture coordinates for the same corners, as `vec2` per vertex.
+    uv_buf: Buffer,
     pub(crate) vert_count: u32,
     uniform_buf: Arc<Buffer>,
     bind_group: BindGroup,
     xray_uniform_buf: Arc<Buffer>,
     xray_bind_group: BindGroup,
+    /// The plane `uvs` were projected onto, as `Uniforms::decal`. Zero (no
+    /// projection) when they came from the OBJ's unwrap. Whoever built the
+    /// projection sets this; the frame loop copies it into every draw's uniforms,
+    /// because a projected artwork has to be masked to the faces it belongs to.
+    pub decal: [f32; 4],
 }
 
 impl PartBuffers {
     /// Create GPU buffers from interleaved vertex data.
-    /// `vertices` must have length divisible by 6 (vec3 pos + vec3 normal per vertex).
+    /// `vertices` must have length divisible by 6 (vec3 pos + vec3 normal per
+    /// vertex); `uvs` is two floats per corner of it, and a part whose OBJ had
+    /// none can pass an empty slice (it gets a centred UV). `texture` is this
+    /// part's artwork, or `None` to bind the pipeline's blank.
     pub fn new(
         device: &Device,
         pipeline: &ControllerPipeline,
         vertices: &[f32],
+        uvs: &[f32],
+        texture: Option<&TextureView>,
         uniforms: &Uniforms,
     ) -> Self {
         assert_eq!(vertices.len() % 6, 0);
         let vert_count = (vertices.len() / 6) as u32;
+        let texture = texture.unwrap_or(&pipeline.white);
 
         // Upload vertex data to GPU.
         let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -479,6 +622,25 @@ impl PartBuffers {
             contents: bytemuck::cast_slice(vertices),
             usage: BufferUsages::VERTEX,
         });
+
+        // The UV buffer has to exist and be big enough even for a mesh the OBJ
+        // gave no texture coordinates to, because every pipeline here declares
+        // the second vertex buffer. All-zero UVs sample one texel of whatever is
+        // bound, and such a part gets a detail strength of 0 besides.
+        let uv_buf = if uvs.len() == vertices.len() / 3 {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("controller_uv_buffer"),
+                contents: bytemuck::cast_slice(uvs),
+                usage: BufferUsages::VERTEX,
+            })
+        } else {
+            device.create_buffer(&BufferDescriptor {
+                label: Some("controller_uv_buffer_zeros"),
+                size: (vert_count * 8) as u64,
+                usage: BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            })
+        };
 
         // Main + x-ray uniform buffers with matching bind groups.
         let mk = |label: &str| -> (Arc<Buffer>, BindGroup) {
@@ -490,10 +652,20 @@ impl PartBuffers {
             let bg = device.create_bind_group(&BindGroupDescriptor {
                 label: Some(label),
                 layout: &pipeline.bind_group_layout,
-                entries: &[BindGroupEntry {
-                    binding: 0,
-                    resource: buf.as_entire_binding(),
-                }],
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(texture),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::Sampler(&pipeline.sampler),
+                    },
+                ],
             });
             (buf, bg)
         };
@@ -502,11 +674,15 @@ impl PartBuffers {
 
         Self {
             vertex_buf,
+            uv_buf,
             vert_count,
             uniform_buf,
             bind_group,
             xray_uniform_buf,
             xray_bind_group,
+            // Carried, not uploaded: the caller's `uniforms` already say what the
+            // first draw reads, and every later draw is built by the frame loop.
+            decal: [0.0; 4],
         }
     }
 
@@ -524,6 +700,7 @@ impl PartBuffers {
     pub fn draw(&self, pass: &mut RenderPass<'_>) {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
+        pass.set_vertex_buffer(1, self.uv_buf.slice(..));
         pass.draw(0..self.vert_count, 0..1);
     }
 
@@ -531,6 +708,7 @@ impl PartBuffers {
     pub fn draw_xray(&self, pass: &mut RenderPass<'_>) {
         pass.set_bind_group(0, &self.xray_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
+        pass.set_vertex_buffer(1, self.uv_buf.slice(..));
         pass.draw(0..self.vert_count, 0..1);
     }
 }

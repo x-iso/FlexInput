@@ -139,6 +139,15 @@ fn ghost_uniforms(tint: [f32; 3], fx: [f32; 4], fx2: [f32; 4]) -> Uniforms {
         center_radius: [0.0, 0.0, 0.0, 1.0],
         fx,
         fx2,
+        // A ghost is emissive through the shell, so the light and the material
+        // are present but switched off: `mat.w` 0 is what keeps the specular and
+        // the artwork out of the ghost pass, exactly as the renderer sets it.
+        light: [0.4, 0.8, 0.45, 1.0],
+        light2: [0.35, 0.0, 0.0, 0.0],
+        mat: [0.0; 4],
+        mark_tint: [0.0; 4],
+        // No projected artwork in the ghost pass, so no plane to mask by.
+        decal: [0.0; 4],
     }
 }
 
@@ -162,10 +171,10 @@ fn render(fx: [f32; 4], fx2: [f32; 4], tint: [f32; 3]) -> Option<Vec<u8>> {
     // The production pipelines and per-part buffers, both seeded from the same
     // uniform value: a Rust struct that outgrew the buffer would show up here
     // as an `fx` the shader never sees.
-    let pipeline = ControllerPipeline::new(&device, FORMAT, 1);
+    let pipeline = ControllerPipeline::new(&device, &queue, FORMAT, 1);
     let u = ghost_uniforms(tint, fx, fx2);
-    let front = PartBuffers::new(&device, &pipeline, &front_quad(), &u);
-    let edge = PartBuffers::new(&device, &pipeline, &edge_quad(), &u);
+    let front = PartBuffers::new(&device, &pipeline, &front_quad(), &[], None, &u);
+    let edge = PartBuffers::new(&device, &pipeline, &edge_quad(), &[], None, &u);
     front.update_uniforms(&queue, &u);
     edge.update_uniforms(&queue, &u);
 

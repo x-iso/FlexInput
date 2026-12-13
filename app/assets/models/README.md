@@ -20,7 +20,7 @@ Each controller lives in its own folder:
 <Model Name>/
   info.txt          # part list + per-part transforms (see below)
   <part>.obj        # one mesh per part (positions + normals)
-  colors.fxcol      # optional editable default colour palette (JSON)
+  colors.fxcol      # optional default palette: colours + materials (JSON)
 ```
 
 ## Adding a custom model
@@ -43,7 +43,18 @@ Each controller lives in its own folder:
 4. Optionally add `colors.fxcol` (`"group_key": [r, g, b]`) for the default
    palette — group keys match the colour editor (`shell`, `shell_secondary`,
    `led`, `touchpad`, `face_a`…`face_y`, `dpad`, `menu`, `bumper`, `trigger`,
-   `left_dome`/`left_cap`/`left_rim`, `right_*`, `logo`).
+   `left_dome`/`left_cap`/`left_rim`, `right_*`, `logo`). A model can author its
+   **materials** in the same file, beside the colours, as
+   `"group_key@finish": [gloss, polish, artwork, print]` — each 0..1 except the
+   last, which is `true`/`false` — optionally followed by four more numbers,
+   `[r, g, b, a]` in 0..1, for the ink the printing is laid down in (leave them
+   off and the ink stays a tone of the plastic, which is how a real pad reads).
+   Fields the array leaves out keep this viewer's default for that group, and a
+   group with no entry at all draws as it always did. Note that **print** needs
+   **artwork** above 0 to reach the part at all, and that the module's own
+   whole-pad **gloss** / **polish** / **artwork** / **input marks** pills
+   outrank the palette once they have been moved — a patch can also override any
+   group of its own, per material, which outranks both.
 
 Models can also live OUTSIDE the app in a user folder with the same structure
 (Settings → "User models folder"); a same-named folder there overrides the

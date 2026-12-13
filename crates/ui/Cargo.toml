@@ -41,6 +41,11 @@ include_dir       = "0.7"
 resvg             = "0.45"
 usvg              = "0.45"
 tiny-skia         = "0.11"
+# Decodes the artwork a user drops into a 3D model's folder. Already in the
+# tree through eframe; named here because `model::texture` decodes directly
+# rather than going through egui's texture manager (the viewer uploads its own
+# wgpu textures, with a mip chain of its own).
+image             = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 serde             = { workspace = true }
 serde_json        = { workspace = true }
 rfd               = { workspace = true }

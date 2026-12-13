@@ -190,13 +190,54 @@ impl<'u> Insp<'u> {
                 // it COMPACT_H), so the icon this sizes is the icon that draws.
                 let w = super::controller3d::c3d_color_pill_w(self.ui, COMPACT_H, g);
                 let Some(r) = self.fit(egui::Rect::NOTHING, w) else { continue };
-                super::controller3d::c3d_color_pill(self.ui, salt, r, g, |c| write(g, c), || read(g));
+                super::controller3d::c3d_color_pill(
+                    self.ui, salt, r, g, |c| write(g, c), || read(g), None, &mut None, &mut None,
+                );
             }
             return;
         }
         let band = curve_rows::band_h(self.ui);
         let ctrl = band - 4.0;
-        super::controller3d::c3d_color_pill_grid(self.ui, salt, self.w, band, ctrl, groups, write, read);
+        super::controller3d::c3d_color_pill_grid(
+            self.ui, salt, self.w, band, ctrl, groups, write, read, |_| None, &mut None, &mut None,
+        );
+    }
+
+    /// [`Self::colour_pills`] for real MATERIALS rather than plain colours: each
+    /// swatch previews the group's own finish (the way the part is shaded on the
+    /// canvas), a click opens that material's window — colour, gloss, polish,
+    /// artwork and print in one place — and a right-click copies or pastes the
+    /// whole material. `fin(g)` reads a group's finish, `opened` collects the
+    /// group whose window a click asked for; the caller keeps that state between
+    /// frames and shows the window, exactly as the module's own editor does.
+    pub fn material_pills(
+        &mut self,
+        groups: &[crate::model::MaterialGroup],
+        salt: impl std::hash::Hash + Copy,
+        mut write: impl FnMut(crate::model::MaterialGroup, [u8; 4]),
+        mut read: impl FnMut(crate::model::MaterialGroup) -> [u8; 4],
+        mut fin: impl FnMut(crate::model::MaterialGroup) -> Option<crate::model::material::Finish>,
+        pasted: &mut Option<(crate::model::MaterialGroup, crate::model::material::Finish)>,
+        opened: &mut Option<(crate::model::MaterialGroup, egui::Pos2)>,
+    ) -> bool {
+        if self.compact {
+            for &g in groups {
+                let w = super::controller3d::c3d_color_pill_w(self.ui, COMPACT_H, g);
+                let Some(r) = self.fit(egui::Rect::NOTHING, w) else { continue };
+                if super::controller3d::c3d_color_pill(
+                    self.ui, salt, r, g, |c| write(g, c), || read(g), fin(g), pasted, opened,
+                ) {
+                    return true;
+                }
+            }
+            false
+        } else {
+            let band = curve_rows::band_h(self.ui);
+            let ctrl = band - 4.0;
+            super::controller3d::c3d_color_pill_grid(
+                self.ui, salt, self.w, band, ctrl, groups, write, read, fin, pasted, opened,
+            )
+        }
     }
 
     /// [`Self::colour`] whose word a compact Inspector leaves off, where the section's caption
@@ -1195,22 +1236,25 @@ fn controller3d_pin_sections(
         ov.c3d_xray_colors = Some(map);
     }
     let published = ui.ctx().data(|d| {
-        d.get_temp::<(String, crate::model::Scheme, serde_json::Map<String, serde_json::Value>)>(
-            egui::Id::new(("c3d_pub", uid)),
-        )
+        d.get_temp::<(
+            String,
+            crate::model::Scheme,
+            serde_json::Map<String, serde_json::Value>,
+            crate::model::material::Finishes,
+        )>(egui::Id::new(("c3d_pub", uid)))
     });
     // The module's X-ray colour map, for the X-ray section's fallback swatches.
     let mod_xray = published
         .as_ref()
-        .map(|(_, _, m)| m.clone())
+        .map(|(_, _, m, _)| m.clone())
         .unwrap_or_default();
     // The model this pin draws, for the X-ray section's preset list (`published`
     // is moved into the Colours block below).
     let model_name = published
         .as_ref()
-        .map(|(m, _, _)| m.clone())
+        .map(|(m, _, _, _)| m.clone())
         .unwrap_or_default();
-    if let Some((model, mut cur, _)) = published {
+    if let Some((model, mut cur, _, fin_pub)) = published {
         if let Some(mats) = ov.c3d_materials.as_ref() {
             c3d_apply_materials(&mut cur, mats);
         }
@@ -1242,7 +1286,8 @@ fn controller3d_pin_sections(
             let r = insp.row(&[150.0])[0];
             if let Some(pick) = insp.combo(r, "preset", "preset", &current, &opts,
                 "Colour presets for this pin: the model's colours as it launched, a plain grey,\n\
-                 or one you saved (the module's Save… puts it in the user models folder).")
+                 or one you saved (the module's Save… puts it in the user models folder).\n\
+                 A saved preset is a full set: each material's finish travels with its colour.")
             {
                 ov.c3d_materials = match pick.as_str() {
                     "original" => None,
@@ -1262,23 +1307,101 @@ fn controller3d_pin_sections(
             insp.colour(r, "accent", "highlight", &mut ov.accent,
                 "What's pressed: buttons, a trigger's pull, a stick's tilt, touches, x-ray ghosts.\n\
                  Its alpha caps how far the highlight bleeds over a part's own colour.");
-            insp.colour_pills(
-                crate::model::material::ROWS.iter().flat_map(|(_, gs)| gs.iter().copied()).collect::<Vec<_>>().as_slice(),
+            // MATERIAL swatches, as the module's own editor draws them: each
+            // previews the plastic it colours, a click opens that material's
+            // window (colour, gloss, polish, artwork, print), and a right-click
+            // copies or pastes the whole thing. The pin's overrides ride in its
+            // own `c3d_materials` map, exactly as the module's ride in its param.
+            let groups = crate::model::material::ROWS
+                .iter()
+                .flat_map(|(_, gs)| gs.iter().copied())
+                .collect::<Vec<_>>();
+            let pin_mats_read = ov.c3d_materials.clone().unwrap_or_default();
+            let mut opened: Option<(crate::model::MaterialGroup, egui::Pos2)> = None;
+            let mut pasted: Option<(crate::model::MaterialGroup, crate::model::material::Finish)> =
+                None;
+            // Every change lands in `ov.c3d_materials` through the closures below,
+            // which is itself the state that says the pin has colours of its own.
+            insp.material_pills(
+                &groups,
                 ("c3d_mat_pill", salt),
                 |g, col| {
-                    ov.c3d_materials.get_or_insert_with(Default::default)
+                    ov.c3d_materials
+                        .get_or_insert_with(Default::default)
                         .insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
                 },
                 |g| cur[g as usize],
+                |g| {
+                    Some(
+                        super::controller3d::read_finish(&pin_mats_read, g, fin_pub[g as usize])
+                            .unwrap_or(fin_pub[g as usize]),
+                    )
+                },
+                &mut pasted,
+                &mut opened,
             );
+            if let Some((g, f)) = pasted {
+                super::controller3d::c3d_write_finish(
+                    ov.c3d_materials.get_or_insert_with(Default::default),
+                    g,
+                    fin_pub[g as usize],
+                    f,
+                );
+            }
+            // Which material this pin has open is remembered between frames, as in
+            // the module's editor: the window stays until it is closed or another
+            // swatch takes its place. Its id is pinned to the pin, so a module body
+            // and a pinned copy can each have one open at once.
+            let edit_id = egui::Id::new(("c3d_pin_mat_edit", uid));
+            if let Some((g, pos)) = opened {
+                insp.ui.ctx().data_mut(|d| d.insert_temp(edit_id, (g.key(), pos)));
+            }
+            let editing: Option<(&'static str, egui::Pos2)> =
+                insp.ui.ctx().data(|d| d.get_temp(edit_id));
+            if let Some((key, pos)) = editing {
+                match crate::model::material::MaterialGroup::ALL
+                    .iter()
+                    .copied()
+                    .find(|m| m.key() == key)
+                {
+                    Some(g) => {
+                        let mats = ov.c3d_materials.get_or_insert_with(Default::default);
+                        let (changed, keep) = super::controller3d::c3d_material_window(
+                            insp.ui,
+                            egui::Id::new(("c3d_pin_matwin", uid)),
+                            g,
+                            pos,
+                            fin_pub[g as usize],
+                            cur[g as usize],
+                            mats,
+                            &model,
+                        );
+                        let _ = changed;
+                        if !keep {
+                            insp.ui.ctx().data_mut(|d| {
+                                d.remove::<(&'static str, egui::Pos2)>(edit_id)
+                            });
+                        }
+                    }
+                    None => insp.ui.ctx().data_mut(|d| {
+                        d.remove::<(&'static str, egui::Pos2)>(edit_id)
+                    }),
+                }
+            }
             let rs = insp.row(&[80.0, 80.0, 80.0]);
             if insp.button(rs[0], "Reset", "Drop this pin's colours and follow the module's again") {
                 ov.c3d_materials = None;
             }
-            if insp.button(rs[1], "Save…", "Save this pin's colours to a .fxcol file") {
-                controller3d_scheme_save(&cur);
+            if insp.button(rs[1], "Save…", "Save this pin's colours and finishes to a .fxcol file") {
+                // The whole set this pin draws: its colours over the module's,
+                // and its `@finish` entries over the module's finishes — the same
+                // stacking `render_pinned_element_impl` uses, so the file holds
+                // the look the user is looking at.
+                let mut fin = fin_pub;
+                c3d_apply_finishes(&mut fin, &pin_mats_read);
+                controller3d_scheme_save(&cur, &fin);
             }
-            if insp.button(rs[2], "Load…", "Load colours from a .fxcol file into this pin") {
+            if insp.button(rs[2], "Load…", "Load colours and finishes from a .fxcol file into this pin") {
                 controller3d_scheme_load_async(insp.ui.ctx(), "c3d_pin_matload", uid);
             }
             // This pin's X-ray ghost colours live in their own section below,

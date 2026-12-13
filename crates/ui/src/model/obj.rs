@@ -9,9 +9,18 @@ use std::path::Path;
 
 /// A single mesh with vertices packed as interleaved (pos + normal):
 /// `[x0,y0,z0,nx0,ny0,nz0, x1,y1,z1,nx1,ny1,nz1, ...]`
+///
+/// Texture coordinates ride in a SECOND array, `[u0,v0, u1,v1, ...]`, corner for
+/// corner with `vertices`. Kept apart rather than folded into a wider stride so
+/// every existing consumer of the (pos, normal) soup — the visibility samples,
+/// the bounding/centroid pass — keeps indexing 6 floats per corner, and the GPU
+/// simply binds a second vertex buffer. A mesh the OBJ never gave UVs for still
+/// gets one entry per corner (centred), so the two arrays never fall out of step.
 #[derive(Debug, Clone)]
 pub struct Mesh {
     pub vertices: Vec<f32>,
+    /// Two floats per corner, the same corner order as `vertices`.
+    pub uvs: Vec<f32>,
     /// Triangle count = `vertices.len() / 6`.
     pub tri_count: usize,
 }
@@ -50,6 +59,7 @@ pub struct ControllerModel {
 pub fn parse_obj(text: &str) -> Result<Mesh, ObjError> {
     let mut positions: Vec<Vec3> = Vec::new();
     let mut normals: Vec<Vec3> = Vec::new();
+    let mut uvs: Vec<glam::Vec2> = Vec::new();
 
     // First pass: collect all `v` and `vn` lines.
     for line in text.lines() {
@@ -75,12 +85,22 @@ pub fn parse_obj(text: &str) -> Result<Mesh, ObjError> {
                     normals.push(Vec3::new(vals[0], vals[1], vals[2]));
                 }
             }
+            Some(("vt", rest)) => {
+                // Only u and v: a `vt` with a third (w) component is a 3D/4D
+                // texture coord, which OBJ's 2D sampling cannot use.
+                let vals: Vec<f32> = rest.split_whitespace()
+                    .take(2).filter_map(|s| s.parse().ok()).collect();
+                if vals.len() == 2 {
+                    uvs.push(glam::Vec2::new(vals[0], vals[1]));
+                }
+            }
             _ => {} // ignore vt, f (done in second pass), etc.
         }
     }
 
     let position_count = positions.len();
     let normal_count = normals.len();
+    let uv_count = uvs.len();
 
     if position_count == 0 {
         return Err(ObjError::NoVertices);
@@ -103,27 +123,33 @@ pub fn parse_obj(text: &str) -> Result<Mesh, ObjError> {
             None
         }
     };
-    // `v/vt/vn` → (position index, optional normal index), 0-based.
-    let parse_ref = |s: &str| -> Option<(usize, Option<usize>)> {
+    // One face corner's `v/vt/vn` indices, 0-based. A missing (`v//vn`) or
+    // out-of-range texcoord is simply `None`, which is what lets a part with no
+    // UVs still be drawn.
+    type Corner = (usize, Option<usize>, Option<usize>);
+    let parse_ref = |s: &str| -> Option<Corner> {
         let mut it = s.split('/');
         let p = resolve(it.next()?.parse::<i64>().ok()?, position_count)?;
-        let _vt = it.next(); // texcoord — ignored
+        let t = it
+            .next()
+            .filter(|x| !x.is_empty())
+            .and_then(|x| x.parse::<i64>().ok())
+            .and_then(|r| resolve(r, uv_count));
         let n = it
             .next()
             .filter(|x| !x.is_empty())
             .and_then(|x| x.parse::<i64>().ok())
             .and_then(|r| resolve(r, normal_count));
-        Some((p, n))
+        Some((p, t, n))
     };
 
-    // (position index, normal index) per triangle corner.
-    let mut triangles: Vec<[(usize, Option<usize>); 3]> = Vec::new();
+    // (position, texcoord, normal) indices per triangle corner.
+    let mut triangles: Vec<[Corner; 3]> = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with("f ") { continue; }
 
-        let verts: Vec<(usize, Option<usize>)> =
-            trimmed[1..].split_whitespace().filter_map(parse_ref).collect();
+        let verts: Vec<Corner> = trimmed[1..].split_whitespace().filter_map(parse_ref).collect();
         // Fan-triangulate any polygon with ≥ 3 corners (tri, quad, or n-gon).
         for k in 1..verts.len().saturating_sub(1) {
             triangles.push([verts[0], verts[k], verts[k + 1]]);
@@ -134,18 +160,26 @@ pub fn parse_obj(text: &str) -> Result<Mesh, ObjError> {
         return Err(ObjError::NoFaces);
     }
 
-    // Build interleaved vertex array: (pos.xyz, normal.xyz) per corner.
+    // Build interleaved vertex array: (pos.xyz, normal.xyz) per corner, and the
+    // parallel (u, v) array corner-for-corner with it.
     let mut vertices: Vec<f32> = Vec::with_capacity(triangles.len() * 3 * 6);
+    let mut out_uvs: Vec<f32> = Vec::with_capacity(triangles.len() * 3 * 2);
     for tri in &triangles {
-        for &(p, n) in tri {
+        for &(p, t, n) in tri {
             let pos = positions[p]; // bounds-checked by `resolve`
             let nrm = n.map(|ni| normals[ni]).unwrap_or(Vec3::Z);
             vertices.extend_from_slice(&[pos.x, pos.y, pos.z, nrm.x, nrm.y, nrm.z]);
+            // Centred rather than 0,0: a part with no texcoords is sampled at
+            // one texel, and the middle of a 1×1 or of an unwrapped artwork both
+            // read as "this part has no artwork" far more often than a corner.
+            let uv = t.map(|ti| uvs[ti]).unwrap_or(glam::Vec2::splat(0.5));
+            out_uvs.extend_from_slice(&[uv.x, uv.y]);
         }
     }
 
     Ok(Mesh {
         vertices,
+        uvs: out_uvs,
         tri_count: triangles.len(),
     })
 }
@@ -400,6 +434,30 @@ mod tests {
         assert_eq!(m.vertices.len(), 3 * 6);
         // Each corner's normal is (0,0,1) — floats [3..6] of the first corner.
         assert_eq!(&m.vertices[3..6], &[0.0, 0.0, 1.0]);
+    }
+
+    /// The UV array is the artwork's whole addressing scheme, so it has to stay
+    /// corner-for-corner with the vertex array — and a face written `v//vn`, or a
+    /// mesh with no `vt` at all, must still produce one (the loader cannot leave
+    /// the two arrays out of step, which is what the GPU then reads as garbage).
+    #[test]
+    fn uvs_ride_corner_for_corner_with_the_vertices() {
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 1\nvt 1 1\nvt 1 0\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n";
+        let m = parse_obj(obj).expect("parses");
+        // A corner is six floats of position and normal, and two of UV.
+        assert_eq!(m.uvs.len(), m.vertices.len() / 6 * 2);
+        assert_eq!(&m.uvs[..4], &[0.0, 1.0, 1.0, 1.0]);
+
+        // No texcoord on the corners: still one entry each, centred.
+        let bare = parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n").expect("parses");
+        assert_eq!(bare.uvs.len(), 6);
+        assert!(bare.uvs.iter().all(|u| *u == 0.5), "{:?}", bare.uvs);
+
+        // A texcoord index out of range is treated as "none" rather than
+        // reading a neighbour's UV, which would smear one mark onto another part.
+        let bad = parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\nf 1/9/1 2//1 3//1\n").expect("parses");
+        assert_eq!(bad.uvs.len(), 6);
+        assert!(bad.uvs.iter().all(|u| *u == 0.5), "{:?}", bad.uvs);
     }
 
     #[test]

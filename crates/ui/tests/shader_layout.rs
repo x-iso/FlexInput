@@ -40,6 +40,11 @@ const FIELDS: &[&str] = &[
     "center_radius",
     "fx",
     "fx2",
+    "light",
+    "light2",
+    "mat",
+    "mark_tint",
+    "decal",
 ];
 
 fn parse() -> wgpu::naga::Module {
@@ -165,7 +170,7 @@ fn the_uniform_fields_match_by_name_and_offset() {
     // Rust offsets of the same fields, from the compiler's own layout.
     use std::mem::offset_of;
     type U = flexinput_ui::model::pipeline::Uniforms;
-    let rust_offsets: [(usize, &str); 11] = [
+    let rust_offsets: [(usize, &str); 16] = [
         (offset_of!(U, mvp), "mvp"),
         (offset_of!(U, model), "model"),
         (offset_of!(U, base_color), "base_color"),
@@ -177,6 +182,11 @@ fn the_uniform_fields_match_by_name_and_offset() {
         (offset_of!(U, center_radius), "center_radius"),
         (offset_of!(U, fx), "fx"),
         (offset_of!(U, fx2), "fx2"),
+        (offset_of!(U, light), "light"),
+        (offset_of!(U, light2), "light2"),
+        (offset_of!(U, mat), "mat"),
+        (offset_of!(U, mark_tint), "mark_tint"),
+        (offset_of!(U, decal), "decal"),
     ];
 
     for (name, shader_off, size) in &members {
@@ -208,6 +218,41 @@ fn the_entry_points_the_pipelines_name_exist() {
     assert!(
         names.contains(&"fs_main"),
         "fragment entry `fs_main` missing: {names:?}"
+    );
+}
+
+/// The shader's texture and sampler have to sit at the bindings the bind group
+/// is built with (uniform 0, texture 1, sampler 2), and every part binds all
+/// three - one with no artwork gets the 1x1 white. A binding moved on one side
+/// only is a validation error at the first draw of every frame.
+#[test]
+fn the_detail_texture_sits_where_the_bind_group_puts_it() {
+    let module = parse();
+    let mut bound: Vec<(u32, String)> = module
+        .global_variables
+        .iter()
+        // Sampled images and samplers live in naga's `Handle` space, not
+        // `Function` (which is for local variables) or `Uniform`.
+        .filter(|(_, v)| v.space == wgpu::naga::AddressSpace::Handle)
+        .flat_map(|(_, v)| {
+            let br = v.binding.as_ref()?;
+            let kind = match module.types[v.ty].inner {
+                wgpu::naga::TypeInner::Image { .. } => "texture",
+                wgpu::naga::TypeInner::Sampler { .. } => "sampler",
+                _ => return None,
+            };
+            Some((br.binding, format!("{}:{kind}", br.group)))
+        })
+        .collect();
+    bound.sort();
+    assert_eq!(
+        bound,
+        vec![
+            (1, "0:texture".to_string()),
+            (2, "0:sampler".to_string()),
+        ],
+        "the detail texture is binding 1 and the sampler binding 2 of group 0, \
+         which is what the part bind groups are built with"
     );
 }
 

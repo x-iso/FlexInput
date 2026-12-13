@@ -588,10 +588,14 @@ pub(crate) fn render_pinned_element_impl(
             // colour a group falls back to (the module's, and with nothing set
             // anywhere the highlight turned by the input's class).
             let xray_map = c3d_xray_colors_map(inner_snarl, inner_id);
+            // The finishes the module's renderer draws with, so this pin's
+            // material window can say what a group falls back to and reset to
+            // that rather than to the program's stock plastic.
+            let fin_pub = c3d_node_finishes(inner_snarl, inner_id, &resolved);
             ui.ctx().data_mut(|d| {
                 d.insert_temp(
                     egui::Id::new(("c3d_pub", inner_id.0)),
-                    (resolved.clone(), cur_rgb, xray_map),
+                    (resolved.clone(), cur_rgb, xray_map, fin_pub),
                 )
             });
 
@@ -677,6 +681,16 @@ pub(crate) fn render_pinned_element_impl(
                 Some([lo, hi]) => crate::model::XrayOpacity { min: lo, max: hi },
                 None => c3d_xray_opacity(inner_snarl, inner_id),
             };
+            // The module's light, finish and artwork settings. Not per-pin (yet):
+            // a pinned copy is the same pad lit the same way, which is what makes
+            // the two read as one thing.
+            c3d_apply_look(&mut live, inner_snarl, inner_id, &resolved);
+            // A pin's own material map carries finish overrides too, so this copy
+            // can be glossier than the module, or print marks the module left
+            // off — the same `"<group>@finish"` entries the module's editor writes.
+            if let Some(m) = iv_style_override.as_ref().and_then(|o| o.c3d_materials.as_ref()) {
+                c3d_apply_finishes(&mut live.finish, m);
+            }
             live.fx_time = c3d_fx_time(&ctx);
             render_controller3d_core(
                 ui, instance, rect, &resolved, orientation, bg, outline,

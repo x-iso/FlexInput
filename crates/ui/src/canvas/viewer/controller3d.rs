@@ -439,6 +439,182 @@ pub(crate) fn c3d_calibrated(snarl: &Snarl<NodeData>, node_id: NodeId) -> bool {
         .unwrap_or(false)
 }
 
+/// Default light azimuth and elevation, in degrees: the direction the shader had
+/// hardcoded (0.4, 0.8, 0.45) expressed as an angle around and above the pad, so
+/// a module that never touches these draws exactly as it always did.
+pub(crate) const C3D_DEFAULT_LIGHT_AZ: f32 = 41.6;
+pub(crate) const C3D_DEFAULT_LIGHT_EL: f32 = 53.1;
+
+/// The viewer's lighting and material settings (`light_az` / `light_el` /
+/// `light_power` / `ambient` / `gloss` / `polish` / `detail` / `glyphs`),
+/// written onto `live`.
+///
+/// The light direction is in the viewer's own frame (Y up, +Z toward the camera)
+/// — which is the frame the shader's normals and `cam_pos` already live in, so
+/// no orientation is folded in: a pad turned by its gyro sweeps its sheen
+/// across itself under a lamp that stays where the user put it.
+///
+/// The four finish params are the model-wide BASE, and every group takes them
+/// unless its `materials` entry carries a `@finish` override (the same map its
+/// colour lives in — a material is one thing, edited in one place), so an
+/// existing patch that sets `gloss` alone still glosses the whole pad.
+pub(crate) fn c3d_apply_look(
+    live: &mut crate::model::ControllerLive,
+    snarl: &Snarl<NodeData>,
+    node_id: NodeId,
+    model: &str,
+) {
+    let get = |k: &str, d: f64| {
+        snarl
+            .get_node(node_id)
+            .and_then(|n| n.params.get(k).and_then(|v| v.as_f64()))
+            .unwrap_or(d) as f32
+    };
+    let az = get("light_az", C3D_DEFAULT_LIGHT_AZ as f64).to_radians();
+    let el = get("light_el", C3D_DEFAULT_LIGHT_EL as f64).to_radians();
+    live.light_dir = [el.cos() * az.sin(), el.sin(), el.cos() * az.cos()];
+    live.light_power = get("light_power", 1.0);
+    live.ambient = get("ambient", 0.35);
+    live.finish = c3d_node_finishes(snarl, node_id, model);
+}
+
+/// The finishes every group would draw with if the node carried no per-group
+/// override: what the MODEL authors, with the section's model-wide pills applied
+/// over it wherever they have actually been moved. A param that is absent is not
+/// a user setting - it is the program's stock value - so it must not flatten a
+/// model that shipped its own plastic; a param that is present is a choice about
+/// the whole pad and reaches every group. This is what a material window calls
+/// "the model's own" - the value a reset goes back to - and what a swatch
+/// previews when it has no override of its own, so the tickbox the editor shows
+/// is the switch the renderer actually has.
+pub(crate) fn c3d_default_finishes(
+    snarl: &Snarl<NodeData>,
+    node_id: NodeId,
+    model: &str,
+) -> crate::model::material::Finishes {
+    let mut fin = crate::model::material::default_finishes(model);
+    let node = snarl.get_node(node_id);
+    let moved = |k: &str| node.and_then(|n| n.params.get(k)).and_then(|v| v.as_f64());
+    // One pill per field, named as the params name it - `detail` owns the artwork
+    // share, and `glyphs` the printed marks, which is a switch rather than a
+    // number.
+    if let Some(v) = moved("gloss") {
+        for f in fin.iter_mut() {
+            f.gloss = v as f32;
+        }
+    }
+    if let Some(v) = moved("polish") {
+        for f in fin.iter_mut() {
+            f.polish = v as f32;
+        }
+    }
+    if let Some(v) = moved("detail") {
+        for f in fin.iter_mut() {
+            f.art = v as f32;
+        }
+    }
+    if let Some(v) = node
+        .and_then(|n| n.params.get("glyphs"))
+        .and_then(|v| v.as_bool())
+    {
+        for f in fin.iter_mut() {
+            f.marks = v;
+        }
+    }
+    fin
+}
+
+/// The finishes every group of a node's renderer actually draws with: what the
+/// MODEL's own palette authors, the section's model-wide pills over it wherever
+/// they have been moved, and every `"<group>@finish"` override the node carries
+/// last.
+///
+/// `c3d_apply_look` writes this onto the live state; the Inspector and a pinned
+/// copy ask for it, because a material window has to know what a group falls back
+/// to before it can offer to reset to that.
+pub(crate) fn c3d_node_finishes(
+    snarl: &Snarl<NodeData>,
+    node_id: NodeId,
+    model: &str,
+) -> crate::model::material::Finishes {
+    let mut fin = c3d_default_finishes(snarl, node_id, model);
+    if let Some(mats) = snarl
+        .get_node(node_id)
+        .and_then(|n| n.params.get("materials"))
+        .and_then(|v| v.as_object())
+    {
+        c3d_apply_finishes(&mut fin, mats);
+    }
+    fin
+}
+
+/// The live pad calibrations the app publishes each frame (see `app.rs`), as a
+/// The map key a group's finish override lives under, beside its colour. A
+/// model's own `colors.fxcol` uses the same key for what it authors (see
+/// `material::default_finishes`), so one shape carries both.
+pub(crate) fn finish_key(g: crate::model::MaterialGroup) -> String {
+    crate::model::material::finish_key(g)
+}
+
+/// Read one `materials` entry's finish override: a `[gloss, polish, art, marks]`
+/// array under `"<group>@finish"`. `None` = the group has no override and keeps
+/// the model's base. Components fall back to the base when absent, so a partially
+/// written entry still reads.
+pub(crate) fn read_finish(
+    mats: &serde_json::Map<String, serde_json::Value>,
+    g: crate::model::MaterialGroup,
+    base: crate::model::material::Finish,
+) -> Option<crate::model::material::Finish> {
+    let arr = mats.get(&finish_key(g)).and_then(|v| v.as_array())?;
+    Some(crate::model::material::finish_from_arr(arr, base))
+}
+
+/// Apply every `"<group>@finish"` override in a `materials` map onto a set of
+/// finishes, leaving the groups with no entry at their current value.
+pub(crate) fn c3d_apply_finishes(
+    finish: &mut crate::model::material::Finishes,
+    mats: &serde_json::Map<String, serde_json::Value>,
+) {
+    for &g in crate::model::material::MaterialGroup::ALL.iter() {
+        let base = finish[g as usize];
+        if let Some(f) = read_finish(mats, g, base) {
+            finish[g as usize] = f;
+        }
+    }
+}
+
+/// A finish as it is written into the `materials` map. The four base fields come
+/// first, so an older file still reads; the mark colour trails them and is left
+/// off entirely when the print takes its tone from the part, which is the usual
+/// case and keeps a hand-edited patch short.
+pub(crate) fn finish_json(f: crate::model::material::Finish) -> serde_json::Value {
+    if f.mark_col[3] == 0.0 {
+        serde_json::json!([f.gloss, f.polish, f.art, f.marks])
+    } else {
+        serde_json::json!([
+            f.gloss, f.polish, f.art, f.marks,
+            f.mark_col[0], f.mark_col[1], f.mark_col[2], f.mark_col[3]
+        ])
+    }
+}
+
+/// Store (or clear) one group's finish override. A finish equal to the base the
+/// group would have had anyway is stored as nothing at all, which is what keeps
+/// a reset byte-identical to a patch that was never touched, and lets a
+/// model-wide change reach a group the user only nudged once.
+pub(crate) fn c3d_write_finish(
+    mats: &mut serde_json::Map<String, serde_json::Value>,
+    g: crate::model::MaterialGroup,
+    base: crate::model::material::Finish,
+    f: crate::model::material::Finish,
+) {
+    if f == base {
+        mats.remove(&finish_key(g));
+    } else {
+        mats.insert(finish_key(g), finish_json(f));
+    }
+}
+
 /// The live pad calibrations the app publishes each frame (see `app.rs`), as a
 /// snapshot. Empty (no app, tests, the first frame) = every pad reads stock,
 /// which is what `controller3d_live` falls back to per device.
@@ -1268,8 +1444,66 @@ pub(crate) fn c3d_color_swatch(ui: &mut egui::Ui, col: &mut [u8; 4], tooltip: &s
     fxi_color_swatch(ui, col, tooltip, true)
 }
 
+/// What right-click "Copy material" puts on the app-wide material clipboard: a
+/// group's colour and its finish together, so a whole plastic — colour, gloss,
+/// polish and print — moves from one group (or node) to another in one go.
+#[derive(Clone, Copy)]
+struct C3dMatClip {
+    col: [u8; 4],
+    fin: crate::model::material::Finish,
+    /// Where it came from, which is what the Paste entry says.
+    key: &'static str,
+}
+
 /// A colour pill's swatch, the only part you click for the picker.
 const C3D_SWATCH_W: f32 = 22.0;
+
+/// The width of a material window, and of the colour picker inside it. egui sizes
+/// that picker by `spacing.slider_width` rather than by the room it is given, so
+/// the two are set from one number: the picker fills the window and there is no
+/// empty panel beside it. The width is what the picker's own RGBA row needs (the
+/// copy button and four drag values, about 248 px); narrower and that row spills
+/// past the frame.
+const C3D_MATWIN_W: f32 = 252.0;
+
+/// The longest text a finish slider's value box can hold, which is what its room
+/// is measured from. Measuring the live value instead would make the track change
+/// width as the handle is dragged.
+const C3D_VALUE_PROBE: &str = "0.671116";
+
+/// One finish slider, in the width the window has.
+///
+/// egui lays a `Slider` out as a track `spacing.slider_width` wide and puts its
+/// value box and label BESIDE that, so a track as wide as the window makes every
+/// row overrun the frame — which is what the material window looked like: the
+/// picker one width, and a wider row of controls under it. So the two
+/// decorations are measured and the track is given what is left.
+fn c3d_finish_row(ui: &mut egui::Ui, value: &mut f32, name: &str, tip: &str) {
+    let label_id = ui.style().text_styles[&egui::TextStyle::Body].clone();
+    let value_id = ui.style().text_styles[&ui.style().drag_value_text_style].clone();
+    let (pad, min_w, gap) = {
+        let sp = ui.spacing();
+        (sp.button_padding.x, sp.interact_size.x, sp.item_spacing.x)
+    };
+    let label_w = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), label_id, egui::Color32::PLACEHOLDER)
+        .size()
+        .x;
+    // The value box is a Button around the number: its text plus the frame's
+    // inner margin, and never narrower than a widget's own click target.
+    let value_w = (ui
+        .painter()
+        .layout_no_wrap(C3D_VALUE_PROBE.to_owned(), value_id, egui::Color32::PLACEHOLDER)
+        .size()
+        .x
+        + 2.0 * pad)
+        .max(min_w);
+    ui.spacing_mut().slider_width =
+        (C3D_MATWIN_W - label_w - value_w - 2.0 * gap).max(48.0);
+    ui.add(egui::Slider::new(value, 0.0..=1.0).text(name).show_value(true))
+        .on_hover_text(tip);
+}
 
 /// How wide a [`c3d_color_pill`] drawn `h` tall is: the pad's own icon where
 /// there is one, a word where there isn't, and [`C3D_SWATCH_W`] of swatch. `h`
@@ -1291,9 +1525,22 @@ pub(crate) fn c3d_color_pill_w(ui: &egui::Ui, h: f32, g: crate::model::MaterialG
 
 /// One material colour pill in `r`, in the shape the module's colour editors
 /// draw: a pill saying what it colours — the pad's icon where it has one, a word
-/// where it doesn't — and its swatch at the right, which opens the picker
-/// (right-click to copy or paste). `salt` keys the swatch and its hover.
-/// Returns true when the colour changed.
+/// where it doesn't — and its swatch at the right.
+///
+/// What the swatch does depends on what it is: a plain colour pill (X-ray tints,
+/// the accent) opens the colour picker, as it always has. A MATERIAL pill — one
+/// whose `finish` is `Some` — draws the colour AS the material (shaded by its
+/// own gloss and polish, the way the part is shaded on the canvas) and opens the
+/// material window instead, which carries the picker, the finish and the
+/// artwork together: a group's colour, plastic and print are one decision.
+/// `opened` records which group's window the click asked for, and where beside
+/// the pill it should land; `pasted` records a whole material a right-click
+/// paste put on this group, which its colour arrives through as usual.
+///
+/// Right-click copies or pastes: the colour alone (the same app-wide clipboard
+/// every other swatch in the program uses), and for a material also the whole
+/// thing. Returns true when the colour changed.
+#[allow(clippy::too_many_arguments)] // the module's geometry, passed not repacked
 pub(crate) fn c3d_color_pill(
     ui: &mut egui::Ui,
     salt: impl std::hash::Hash + Copy,
@@ -1301,6 +1548,9 @@ pub(crate) fn c3d_color_pill(
     g: crate::model::MaterialGroup,
     mut write: impl FnMut([u8; 4]),
     mut read: impl FnMut() -> [u8; 4],
+    finish: Option<crate::model::material::Finish>,
+    pasted_mat: &mut Option<(crate::model::MaterialGroup, crate::model::material::Finish)>,
+    opened: &mut Option<(crate::model::MaterialGroup, egui::Pos2)>,
 ) -> bool {
     let font = super::simple_bodies::control_font();
     let icon_side = (r.height() - 6.0).max(8.0);
@@ -1341,7 +1591,103 @@ pub(crate) fn c3d_color_pill(
     );
     cell_ui.spacing_mut().interact_size = sr.size();
     let mut col = read();
-    let changed = c3d_color_swatch(&mut cell_ui, &mut col, g.label());
+    let changed = match finish {
+        None => c3d_color_swatch(&mut cell_ui, &mut col, g.label()),
+        Some(f) => {
+            // The swatch is the material, not a colour chip: the plastic
+            // shaded by its own finish, the same reading the canvas gives the
+            // part — a wide dim sheen for rubber, a small hard glint for
+            // polished plastic — so a row of swatches previews a whole pad.
+            let (_sw_cell, resp) = cell_ui.allocate_exact_size(sr.size(), egui::Sense::click());
+            let mut pasted = false;
+            let p = ui.painter();
+            let base = egui::Color32::from_rgba_unmultiplied(col[0], col[1], col[2], col[3]);
+            p.rect_filled(sr, 2.0, base);
+            // The unlit side of the sample, and the highlight: its size runs
+            // the polish scale (wide → tight), its brightness the gloss.
+            p.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(sr.left() + 1.0, sr.center().y + sr.height() * 0.12), egui::pos2(sr.right() - 1.0, sr.bottom() - 1.0)),
+                1.0,
+                egui::Color32::from_black_alpha(46),
+            );
+            if f.gloss > 0.02 {
+                let rad = (0.09 + 0.20 * (1.0 - f.polish.clamp(0.0, 1.0))) * sr.width();
+                let a = (30.0 + 190.0 * f.gloss.clamp(0.0, 1.0)) as u8;
+                p.circle_filled(
+                    egui::pos2(sr.center().x - sr.width() * 0.22, sr.center().y - sr.height() * 0.22),
+                    rad,
+                    egui::Color32::from_white_alpha(a),
+                );
+            }
+            if resp.clicked() {
+                *opened = Some((g, sr.right_center()));
+            }
+            // Right-click: the same copy/paste every other swatch in the program
+            // has, plus the whole material — a plastic and its print carried over
+            // to another group in one go, which is what makes a pad's shells
+            // match each other without editing four sliders twice.
+            let menu_id = resp.id.with("c3d_mat_menu");
+            if resp.secondary_clicked() {
+                egui::Popup::toggle_id(ui.ctx(), menu_id);
+            }
+            popup_below_widget(
+                &resp,
+                menu_id,
+                egui::PopupCloseBehavior::CloseOnClick,
+                |ui| {
+                    ui.set_min_width(168.0);
+                    if ui.button("Copy colour").clicked() {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(egui::Id::new("fxi_color_clipboard"), col));
+                        ui.ctx().copy_text(if col[3] == 255 {
+                            format!("#{:02X}{:02X}{:02X}", col[0], col[1], col[2])
+                        } else {
+                            format!("#{:02X}{:02X}{:02X}{:02X}", col[0], col[1], col[2], col[3])
+                        });
+                    }
+                    if ui.button("Copy material").clicked() {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new("c3d_mat_clipboard"),
+                                C3dMatClip { col, fin: f, key: g.key() },
+                            )
+                        });
+                    }
+                    // An old clipboard entry may be a bare RGB triple — accept it.
+                    let held_col = ui.ctx().data(|d| {
+                        d.get_temp::<[u8; 4]>(egui::Id::new("fxi_color_clipboard")).or_else(|| {
+                            d.get_temp::<[u8; 3]>(egui::Id::new("fxi_color_clipboard"))
+                                .map(|c| [c[0], c[1], c[2], 255])
+                        })
+                    });
+                    let paste_c = held_col.map_or_else(
+                        || "Paste colour".to_string(),
+                        |c| format!("Paste colour  #{:02X}{:02X}{:02X}", c[0], c[1], c[2]),
+                    );
+                    if ui.add_enabled(held_col.is_some(), egui::Button::new(paste_c)).clicked() {
+                        if let Some(c) = held_col {
+                            col = c;
+                            pasted = true;
+                        }
+                    }
+                    let held_mat =
+                        ui.ctx().data(|d| d.get_temp::<C3dMatClip>(egui::Id::new("c3d_mat_clipboard")));
+                    let paste_m = held_mat.map_or_else(
+                        || "Paste material".to_string(),
+                        |m| format!("Paste material  from {}", m.key),
+                    );
+                    if ui.add_enabled(held_mat.is_some(), egui::Button::new(paste_m)).clicked() {
+                        if let Some(m) = held_mat {
+                            col = m.col;
+                            pasted = true;
+                            *pasted_mat = Some((g, m.fin));
+                        }
+                    }
+                },
+            );
+            pasted
+        }
+    };
     if changed {
         write(col);
     }
@@ -1350,7 +1696,11 @@ pub(crate) fn c3d_color_pill(
     ui.painter().rect_stroke(sr, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()), egui::StrokeKind::Outside);
     // The whole pill says what it colours, not just the swatch.
     ui.interact(egui::Rect::from_min_max(r.min, egui::pos2(sr.left(), r.bottom())), egui::Id::new((salt, g.key(), "hover")), egui::Sense::hover())
-        .on_hover_text(g.label());
+        .on_hover_text(if finish.is_some() {
+            format!("{}\nClick the swatch for its colour, finish and artwork.\nRight-click to copy or paste this material.", g.label())
+        } else {
+            g.label().to_string()
+        });
     changed
 }
 
@@ -1358,7 +1708,11 @@ pub(crate) fn c3d_color_pill(
 /// model-colours editor, the module's X-ray colours editor, and a pinned
 /// viewer's Inspector (which draws the same pills in its column). Each group's
 /// colour comes from `read(g)`; when a swatch changes, `write(g, c)` is called.
-/// `salt` keys the per-pill widgets so the editors don't share state.
+/// `fin(g)` is the group's finish where the pill edits a real material (which
+/// then previews it and opens the material window); `None` makes the pill a
+/// plain colour swatch. `opened` collects the group whose window a click asked
+/// for, and `pasted` a whole material a right-click paste landed on. `salt` keys
+/// the per-pill widgets so the editors don't share state.
 #[allow(clippy::too_many_arguments)] // the module's geometry, passed not repacked
 pub(crate) fn c3d_color_pill_grid(
     ui: &mut egui::Ui,
@@ -1369,6 +1723,9 @@ pub(crate) fn c3d_color_pill_grid(
     groups: &[crate::model::MaterialGroup],
     mut write: impl FnMut(crate::model::MaterialGroup, [u8; 4]),
     mut read: impl FnMut(crate::model::MaterialGroup) -> [u8; 4],
+    mut fin: impl FnMut(crate::model::MaterialGroup) -> Option<crate::model::material::Finish>,
+    pasted: &mut Option<(crate::model::MaterialGroup, crate::model::material::Finish)>,
+    opened: &mut Option<(crate::model::MaterialGroup, egui::Pos2)>,
 ) -> bool {
     let mins: Vec<f32> = groups.iter().map(|g| c3d_color_pill_w(ui, ctrl, *g)).collect();
     let (cells, h) = super::curve_rows::bands(w, &mins, band, 2.0 * super::kit::GAP);
@@ -1377,11 +1734,552 @@ pub(crate) fn c3d_color_pill_grid(
     for (g, cell) in groups.iter().zip(cells) {
         let cell = cell.translate(area.min.to_vec2());
         let r = egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - ctrl * 0.5), egui::vec2(cell.width(), ctrl));
-        if c3d_color_pill(ui, (salt, g.key()), r, *g, |c| write(*g, c), || read(*g)) {
+        if c3d_color_pill(ui, (salt, g.key()), r, *g, |c| write(*g, c), || read(*g), fin(*g), pasted, opened) {
             changed = true;
         }
     }
     changed
+}
+
+/// The material window one swatch opens: that group's colour, its finish and
+/// the artwork printed on it, in one place — because a material is one
+/// decision, and the swatch that previews it is the honest way in. The finish
+/// rides the same `materials` map as the colour, under `"<group>@finish"`;
+/// storing a finish equal to the model's base removes the key instead, so a
+/// reset leaves the map byte-identical to an untouched patch.
+///
+/// `win_salt` namespaces the window: the module's own editor and a pinned
+/// viewer's Inspector can both have one open, and they must not share a position
+/// or a close button.
+///
+/// Returns (changed, keep_open): `keep_open` false means the window was
+/// dismissed and the caller should forget that this group is being edited.
+#[allow(clippy::too_many_arguments)] // the editor's whole context, passed not repacked
+pub(crate) fn c3d_material_window(
+    ui: &mut egui::Ui,
+    win_salt: egui::Id,
+    g: crate::model::MaterialGroup,
+    at: egui::Pos2,
+    base: crate::model::material::Finish,
+    def_col: [u8; 4],
+    mats: &mut serde_json::Map<String, serde_json::Value>,
+    model: &str,
+) -> (bool, bool) {
+    use egui::widgets::color_picker::{color_picker_color32, Alpha};
+    let col = mats
+        .get(g.key())
+        .and_then(|v| v.as_array())
+        .and_then(|a| {
+            if a.len() >= 3 {
+                Some([
+                    a[0].as_u64()? as u8,
+                    a[1].as_u64()? as u8,
+                    a[2].as_u64()? as u8,
+                    a.get(3).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                ])
+            } else {
+                None
+            }
+        })
+        .unwrap_or(def_col);
+    let mut col32 = egui::Color32::from_rgba_unmultiplied(col[0], col[1], col[2], col[3]);
+    let before = col32;
+    let mut fin = read_finish(&*mats, g, base).unwrap_or(base);
+    let fin_before = fin;
+    let mut open = true;
+    egui::Window::new(g.label())
+        .id(win_salt.with(g.key()))
+        .current_pos(at + egui::vec2(8.0, -14.0))
+        .default_pos(at)
+        .resizable(false)
+        .collapsible(false)
+        .open(&mut open)
+        .show(ui.ctx(), |ui| {
+            ui.spacing_mut().slider_width = C3D_MATWIN_W;
+            ui.set_width(C3D_MATWIN_W);
+            color_picker_color32(ui, &mut col32, Alpha::OnlyBlend);
+            ui.add_space(8.0);
+            // The finish. `gloss` is how much highlight there is at all, and
+            // `polish` its width — rubberised grip plastic and a polished
+            // shell reflect the same lamp very differently, and that is two
+            // numbers, which is why there are two sliders. Each takes its room
+            // from the window's width (`c3d_finish_row`), not from a track as
+            // wide as the window with a value box and a name hung off the end.
+            c3d_finish_row(
+                ui,
+                &mut fin.gloss,
+                "gloss",
+                "How glossy this material is: a sheen where the light mirrors off it.\n0 is flat shading (a textured matte pad); 0.2-0.4 reads as smooth\nplastic; higher as a polished or wet shell.",
+            );
+            c3d_finish_row(
+                ui,
+                &mut fin.polish,
+                "polish",
+                "How sharp that sheen is — its width, not its brightness — and it only\nreads once gloss is up. Low is rubberised grip plastic: a wide,\ndim sheen. High is polished plastic: a small hard glint running\nalong the curves.",
+            );
+            c3d_finish_row(
+                ui,
+                &mut fin.art,
+                "artwork",
+                "How much of this material's artwork reaches its colour. 0 turns it off\nfor this group entirely: nothing read, cut or uploaded for it.",
+            );
+            ui.checkbox(&mut fin.marks, "print the pad's marks")
+                .on_hover_text("Print this material's own marks — the letters and shapes the pad\nfamily really has on it (the same drawings the mapping cards use,\nand the words its shoulders and triggers carry) — wherever a part\ncarries them and no texture covers it. Needs artwork above 0.\n\nA d-pad prints nothing of the family's: its arms are moulded parts\nof one cross, so switch it on only to print a mark you have loaded.");
+            // The d-pad's case spelled out where it is switched on: there the
+            // print pass has nothing to print until the user puts a file there.
+            if fin.marks && !crate::model::material::has_builtin_marks(g) {
+                let loaded = crate::model::model_write_dir(model).is_some_and(|dir| {
+                    !c3d_artwork_files(&dir.join("textures").join(format!("{}@mark", g.key())))
+                        .is_empty()
+                });
+                if !loaded {
+                    ui.label(
+                        egui::RichText::new("no glyph loaded: this group has none of its own")
+                            .small()
+                            .color(egui::Color32::from_rgb(210, 160, 160)),
+                    )
+                    .on_hover_text(format!(
+                        "Nothing prints yet. The pad's icon set has no mark for this\ngroup — its arrows are drawings of a whole d-pad, not of one\nmoulded arm — so load one below (as textures/{}@mark) and\nthat is what the print pass lays down.",
+                        g.key()
+                    ));
+                }
+            }
+            // The ink a printed mark is laid down in. By default the print takes
+            // a tone of the part (light ink on dark plastic, dark on light),
+            // which is how a real pad reads either way round; this is for the pad
+            // whose printing is a colour of its own — a white legend on a black
+            // shell that shades mid-grey, or a red letter on a dark face.
+            if fin.marks {
+                let mut own = fin.mark_col[3] > 0.0;
+                ui.horizontal(|ui| {
+                    let toggle = ui.checkbox(&mut own, "mark ink");
+                    let flipped = toggle.changed();
+                    if own {
+                        if flipped && fin.mark_col[3] == 0.0 {
+                            fin.mark_col = [1.0, 1.0, 1.0, 1.0];
+                        }
+                        let mut mc = [
+                            (fin.mark_col[0] * 255.0).round() as u8,
+                            (fin.mark_col[1] * 255.0).round() as u8,
+                            (fin.mark_col[2] * 255.0).round() as u8,
+                            255,
+                        ];
+                        if fxi_color_swatch(ui, &mut mc, "The ink every mark on this material prints in.\nOff (the default) takes a tone of the part itself.", false) {
+                            fin.mark_col = [
+                                mc[0] as f32 / 255.0,
+                                mc[1] as f32 / 255.0,
+                                mc[2] as f32 / 255.0,
+                                1.0,
+                            ];
+                        }
+                    } else if flipped {
+                        fin.mark_col = [0.0; 4];
+                    }
+                });
+            }
+            // What covers this material, and how to take it away again. A texture
+            // PAINTS the group (its own colours over the plastic); a mark PRINTS
+            // it (its shape in the ink above, the plastic still showing through).
+            // Both are files in the model's folder, which is where the artwork
+            // lookup already reads them — the buttons just put the file there and
+            // take it back out.
+            ui.add_space(6.0);
+            match crate::model::model_write_dir(model) {
+                Some(dir) => {
+                    let tex = dir.join("textures").join(g.key());
+                    let mark = dir.join("textures").join(format!("{}@mark", g.key()));
+                    c3d_artwork_file(
+                        ui,
+                        "Load texture\u{2026}",
+                        "Unload texture",
+                        &tex,
+                        format!(
+                            "Pick an image to paint this material with. It is copied into the\nmodel's folder as textures/{}.png, where a viewer showing this\nmodel picks it up on its own; edit or remove the file there.",
+                            g.key()
+                        ),
+                        "Drop this material's texture file: the parts go back to their own\ncolour, and to their printed marks if those are switched on.",
+                    );
+                    c3d_artwork_file(
+                        ui,
+                        "Load mark\u{2026}",
+                        "Unload mark",
+                        &mark,
+                        format!(
+                            "Pick a drawing (an image or an SVG with a transparent background)\nto print on this material instead of the pad family's own marks. It\ngoes in as textures/{}@mark.png and is printed in the mark ink,\nover the material's own colour. Needs \"print the pad's marks\" on.",
+                            g.key()
+                        ),
+                        "Delete this material's own mark file, so its parts print the pad\nfamily's marks again.",
+                    );
+                }
+                None => {
+                    ui.add_enabled(false, egui::Button::new("Load texture\u{2026}"))
+                        .on_hover_text("This model is inside the program's own files, which nothing can\nwrite to. Set a \"3D controller models\" folder in Settings and\ncopy the model there to give it textures of your own.");
+                    ui.add_enabled(false, egui::Button::new("Load mark\u{2026}"))
+                        .on_hover_text("Same: a mark file needs somewhere to be written.");
+                }
+            }
+            if fin != base {
+                if super::kit::body_button(ui, "Reset finish", false)
+                    .on_hover_text("Back to the model's own gloss, polish, artwork and marks (the ones\nset under Light and finish).")
+                    .clicked()
+                {
+                    fin = base;
+                    mats.remove(&finish_key(g));
+                }
+            }
+        });
+    let col_changed = col32 != before;
+    let fin_changed = fin != fin_before;
+    if col_changed || fin_changed {
+        let c = col32.to_array();
+        mats.insert(g.key().to_string(), serde_json::json!([c[0], c[1], c[2], c[3]]));
+        if fin_changed {
+            c3d_write_finish(mats, g, base, fin);
+        }
+    }
+    (col_changed || fin_changed, open)
+}
+
+/// The extensions the viewer will read an artwork file as, and the one a picked
+/// image is copied in under.
+const C3D_ARTWORK_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "svg"];
+
+/// Which artwork files (if any) a stem already has, across every extension the
+/// viewer reads: a group can be painted by `shell_main.png` or `shell_main.svg`,
+/// and it is the stem the editor chose, not the suffix, that it can name.
+fn c3d_artwork_files(stem: &std::path::Path) -> Vec<std::path::PathBuf> {
+    C3D_ARTWORK_EXT
+        .iter()
+        .filter_map(|e| {
+            let p = stem.with_extension(e);
+            p.is_file().then_some(p)
+        })
+        .collect()
+}
+
+/// One artwork file's pair of buttons: put a picked image where the artwork
+/// lookup reads it, and take it back out again. The Unload button only shows when
+/// the file is actually there, so the window never offers to delete something it
+/// did not put there.
+///
+/// Deleting is the honest thing to offer: the file IS the setting — there is no
+/// "this model's texture" flag to clear — and the viewer notices on its own a
+/// moment later, because it re-reads the model's folder on a slow clock.
+fn c3d_artwork_file(
+    ui: &mut egui::Ui,
+    load: &str,
+    unload: &str,
+    stem: &std::path::Path,
+    load_tip: String,
+    unload_tip: &str,
+) {
+    if super::kit::body_button(ui, load, false).on_hover_text(load_tip).clicked() {
+        c3d_texture_pick_async(ui.ctx(), stem.to_path_buf());
+    }
+    let files = c3d_artwork_files(stem);
+    if !files.is_empty() {
+        if super::kit::body_button(ui, unload, false)
+            .on_hover_text(format!(
+                "{unload_tip}\n\nRemoves {}.",
+                files
+                    .iter()
+                    .map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .clicked()
+        {
+            let mut any = false;
+            for p in &files {
+                if std::fs::remove_file(p).is_ok() {
+                    any = true;
+                }
+            }
+            if any {
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+}
+
+/// Pick an image off the disk on its OWN thread (a blocking dialog on the UI
+/// thread starves the overlay's rendering) and copy it into the model's
+/// `textures/` folder under the given stem, keeping whatever extension the picked
+/// file has — a vector the user drew stays a vector, and the viewer rasterizes it
+/// on load either way. Nothing else is needed: the viewer re-probes the model's
+/// files on a slow clock and rebuilds the artwork when a name appears.
+fn c3d_texture_pick_async(ctx: &egui::Context, stem: std::path::PathBuf) {
+    let ctx = ctx.clone();
+    crate::main_pin::release();
+    std::thread::spawn(move || {
+        let Some(src) = rfd::FileDialog::new()
+            .add_filter("Image", C3D_ARTWORK_EXT)
+            .pick_file()
+        else {
+            return;
+        };
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png")
+            .to_ascii_lowercase();
+        let target = stem.with_extension(&ext);
+        if let Some(dir) = target.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if std::fs::copy(&src, &target).is_ok() {
+            ctx.request_repaint();
+        }
+    });
+}
+
+#[cfg(test)]
+mod finish_param_tests {
+    use super::*;
+    use crate::model::material::{Finish, MaterialGroup, N_GROUPS};
+
+    /// The `materials` map keeps holding bare colour arrays, so a patch saved
+    /// before finishes existed still reads exactly as it did — and gains no
+    /// override, which is what keeps its groups on the model's base.
+    #[test]
+    fn plain_colour_entries_carry_no_finish_override() {
+        let mats: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"face_a": [40, 40, 42], "trigger": [9, 9, 10, 200]}"#)
+                .expect("the old format");
+        let base = Finish { gloss: 0.5, polish: 0.2, art: 0.7, marks: true, mark_col: [0.0; 4] };
+        assert_eq!(read_finish(&mats, MaterialGroup::FaceA, base), None);
+        let mut fin = [base; N_GROUPS];
+        c3d_apply_finishes(&mut fin, &mats);
+        assert_eq!(fin[MaterialGroup::FaceA as usize], base);
+    }
+
+    /// egui sizes the 2D colour square by `spacing.slider_width` — a hundred by
+    /// default, whatever room it is handed — which is what left the material window
+    /// wider than its own picker: a small square beside a strip of empty panel. The
+    /// window takes its width from the picker instead, and this checks that the two
+    /// settings together fill the panel with the picker — and that everything under
+    /// it, the finish rows least of all, stays inside the same width rather than
+    /// hanging a value box and a label past the frame.
+    #[test]
+    fn the_picker_fills_the_width_it_is_given() {
+        let ctx = egui::Context::default();
+        let mut content = egui::Rect::ZERO;
+        // `run` returns the pass's FullOutput; only the laid-out rect below matters.
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::Window::new("the material")
+                .fixed_pos(egui::pos2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.spacing_mut().slider_width = C3D_MATWIN_W;
+                    ui.set_width(C3D_MATWIN_W);
+                    let mut c = egui::Color32::from_rgb(120, 130, 140);
+                    egui::widgets::color_picker::color_picker_color32(
+                        ui,
+                        &mut c,
+                        egui::widgets::color_picker::Alpha::OnlyBlend,
+                    );
+                    // The rows under the picker, drawn through the same helper the
+                    // window uses, at the values that make their number boxes widest.
+                    let mut gloss = 0.671116f32;
+                    let mut polish = 0.07516f32;
+                    let mut art = 1.0f32;
+                    c3d_finish_row(ui, &mut gloss, "gloss", "");
+                    c3d_finish_row(ui, &mut polish, "polish", "");
+                    c3d_finish_row(ui, &mut art, "artwork", "");
+                    content = ui.min_rect();
+                });
+        });
+        assert!(content.width() > 0.0, "the window drew nothing");
+        println!(
+            "window {}x{} (picker {C3D_MATWIN_W})",
+            content.width(),
+            content.height()
+        );
+        // The picker's square is as wide as the window: no dead space beside it,
+        // and nothing (the RGBA row or a finish row least of all) spills past its
+        // edge.
+        assert!(
+            (content.width() - C3D_MATWIN_W).abs() < 1.0,
+            "the panel is {} wide for a picker of {C3D_MATWIN_W}",
+            content.width()
+        );
+        // And taller than the square alone, which is the bars, the alpha rail and
+        // the RGBA row stacked under it.
+        assert!(
+            content.height() > C3D_MATWIN_W + 60.0,
+            "the picker drew only {} px tall",content.height()
+        );
+    }
+
+    /// A group's own finish round-trips through the map and lands on its group
+    /// alone; an override equal to the base is what a "reset" writes, and the
+    /// reader treats it as the base.
+    #[test]
+    fn a_groups_finish_round_trips_through_the_map() {
+        let base = Finish { gloss: 0.0, polish: 0.45, art: 0.0, marks: true, mark_col: [0.0; 4] };
+        let f = Finish { gloss: 0.6, polish: 0.9, art: 1.0, marks: false, mark_col: [0.9, 0.7, 0.2, 1.0] };
+        let mut mats = serde_json::Map::new();
+        mats.insert(finish_key(MaterialGroup::ShellMain), finish_json(f));
+        assert_eq!(read_finish(&mats, MaterialGroup::ShellMain, base), Some(f));
+        let mut fin = [base; N_GROUPS];
+        c3d_apply_finishes(&mut fin, &mats);
+        assert_eq!(fin[MaterialGroup::ShellMain as usize], f);
+        assert_eq!(fin[MaterialGroup::FaceB as usize], base);
+        // A stored override that happens to equal the base reads as the base,
+        // and `is_base` is what lets the window drop the key instead of pinning
+        // a value a model-wide change could never reach.
+        let mut same = serde_json::Map::new();
+        same.insert(
+            finish_key(MaterialGroup::ShellMain),
+            finish_json(base),
+        );
+        assert!(read_finish(&same, MaterialGroup::ShellMain, base).is_some_and(|x| x.is_base()));
+    }
+
+    /// The materials on screen, as a user might have them: a couple of colours of
+    /// their own, one group's finish pushed to a glossy one with ink of its own,
+    /// and every other group left on a model-wide base that is NOT the program's
+    /// stock plastic (they moved the section's own gloss/print sliders).
+    fn a_tuned_set() -> (crate::model::Scheme, crate::model::material::Finishes) {
+        let mut cols = [[12u8, 12, 12, 255]; N_GROUPS];
+        cols[MaterialGroup::FaceA as usize] = [200, 40, 40, 255];
+        cols[MaterialGroup::Trigger as usize] = [9, 9, 10, 200];
+        cols[MaterialGroup::BackSide as usize] = [30, 30, 34, 255];
+        let base =
+            Finish { gloss: 0.4, polish: 0.1, art: 0.0, marks: false, mark_col: [0.0; 4] };
+        let mut fin = [base; N_GROUPS];
+        fin[MaterialGroup::ShellMain as usize] = Finish {
+            gloss: 0.9,
+            polish: 0.8,
+            art: 1.0,
+            marks: true,
+            mark_col: [0.9, 0.7, 0.2, 1.0],
+        };
+        (cols, fin)
+    }
+
+    /// A saved preset is a full set: every group's colour AND its finish, so
+    /// loading the file onto a node set up some other way gives back the look it
+    /// was saved from — not only its palette. Written, read back as a file and
+    /// applied through the same two helpers a load uses.
+    #[test]
+    fn a_preset_is_a_full_set_of_materials() {
+        let (cols, fin) = a_tuned_set();
+        let map = c3d_preset_map(&cols, &fin);
+        // Colour and finish side by side, one pair per editable group (the mic is
+        // fixed plastic, so it has neither).
+        let editable = crate::model::material::ROWS.iter().map(|(_, gs)| gs.len()).sum::<usize>();
+        assert_eq!(map.len(), editable * 2, "{map:?}");
+        for (_, groups) in crate::model::material::ROWS {
+            for &g in *groups {
+                assert!(map.contains_key(g.key()), "{} has no colour", g.key());
+                assert!(map.contains_key(&finish_key(g)), "{} has no finish", g.key());
+            }
+        }
+        // Through the file: written as JSON text and read back the way
+        // `c3d_read_preset` does.
+        let text = serde_json::to_string_pretty(&serde_json::Value::Object(map.clone()))
+            .expect("a preset writes");
+        assert!(text.contains("\"shell@finish\""), "{text}");
+        let back: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&text).expect("the preset reads");
+
+        // Applied onto a node that had nothing of its own: the same two helpers a
+        // preset pick uses, from the other node's defaults.
+        let mut got_cols = [[180u8, 180, 180, 255]; N_GROUPS];
+        c3d_apply_materials(&mut got_cols, &back);
+        let mut got_fin = [Finish::BASE; N_GROUPS];
+        c3d_apply_finishes(&mut got_fin, &back);
+        // Group by group, because one group sits outside the format on purpose: the
+        // mic capsule is fixed cloudy-white plastic, so a preset has neither its
+        // colour nor its finish to offer and the node keeps its own.
+        for &g in MaterialGroup::ALL.iter() {
+            if g == MaterialGroup::Mic {
+                assert_eq!(got_cols[g as usize], [180, 180, 180, 255], "the mic is editable?");
+                assert_eq!(got_fin[g as usize], Finish::BASE, "the mic is editable?");
+                continue;
+            }
+            assert_eq!(got_cols[g as usize], cols[g as usize], "{}: colour", g.key());
+            assert_eq!(got_fin[g as usize], fin[g as usize], "{}: finish", g.key());
+        }
+        // And the print's own ink — the part an older `@finish` array left off
+        // entirely — came back with it.
+        assert_eq!(
+            got_fin[MaterialGroup::ShellMain as usize].mark_col,
+            [0.9, 0.7, 0.2, 1.0]
+        );
+    }
+
+    /// The other half of "a full set", and the trade-off it makes: a group the
+    /// user never touched still travels with the finish it was drawn with, so a
+    /// preset outranks a later change to the section's model-wide sliders. That is
+    /// what makes a preset reproduce a pad instead of a palette.
+    #[test]
+    fn a_preset_outranks_a_later_model_wide_change() {
+        let (cols, fin) = a_tuned_set();
+        let back = c3d_preset_map(&cols, &fin);
+        // The same node, its section's gloss since turned up to the program's
+        // stock setting. Every group the preset filled keeps what it was saved
+        // with; the mic, which no preset writes, is the only one that follows.
+        let mut got = [Finish::BASE; N_GROUPS];
+        c3d_apply_finishes(&mut got, &back);
+        for (_, groups) in crate::model::material::ROWS {
+            for &g in *groups {
+                assert_eq!(got[g as usize], fin[g as usize], "{}", g.key());
+            }
+        }
+        // A group the user never opened kept the model-wide finish it was drawn
+        // with, rather than the node's newer stock one.
+        assert!(!got[MaterialGroup::Bumper as usize].marks);
+        assert_eq!(got[MaterialGroup::Bumper as usize].gloss, 0.4);
+    }
+
+    /// A model that authors its own plastic is not flattened by the program's
+    /// stock values: the section's model-wide pills reach the groups only once
+    /// they have actually been moved, because an absent param is nobody's choice.
+    #[test]
+    fn a_models_own_materials_survive_an_untouched_base() {
+        let mut s: Snarl<NodeData> = Snarl::new();
+        let n = s.insert_node(
+            egui::Pos2::ZERO,
+            NodeData {
+                module_id: "display.controller3d".into(),
+                display_name: "display.controller3d".into(),
+                category: "test".into(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                params: std::collections::HashMap::new(),
+                subpatch: None,
+                extra: crate::canvas::node::NodeExtra::default(),
+            },
+        );
+        // A model that authors nothing still starts at the program's base with the
+        // family's marks, exactly as before a palette could author finishes.
+        let plain = c3d_default_finishes(&s, n, "DualSense");
+        assert_eq!(plain, crate::model::material::default_finishes("DualSense"));
+        // Nothing moved: the palette's authored finishes, field for field.
+        let kept = c3d_default_finishes(&s, n, "Steam Controller");
+        assert_eq!(kept, crate::model::material::default_finishes("Steam Controller"));
+        assert!(kept[MaterialGroup::Bumper as usize].gloss > 0.5, "{kept:?}");
+        // One pill moved: that number is now a decision about the whole pad, and
+        // it outranks the model — while the fields no pill owns ride on.
+        s.get_node_mut(n)
+            .unwrap()
+            .params
+            .insert("gloss".into(), serde_json::json!(0.2));
+        let moved = c3d_default_finishes(&s, n, "Steam Controller");
+        assert!(moved.iter().all(|f| f.gloss == 0.2), "{moved:?}");
+        assert_eq!(
+            moved[MaterialGroup::Bumper as usize].polish,
+            kept[MaterialGroup::Bumper as usize].polish
+        );
+        // The printed-marks switch is a decision of its own, made the same way.
+        s.get_node_mut(n)
+            .unwrap()
+            .params
+            .insert("glyphs".into(), serde_json::json!(false));
+        let off = c3d_default_finishes(&s, n, "Steam Controller");
+        assert!(off.iter().all(|f| !f.marks), "{off:?}");
+    }
 }
 
 /// A range control: a plain label, then one range slider filling the rest of the
@@ -1439,15 +2337,44 @@ pub(crate) fn c3d_range_pill(
         .changed()
 }
 
-/// Save a controller colour scheme to a `.fxcol` JSON file. The native dialog
-/// runs on its OWN thread — a blocking dialog on the UI thread starves the
+/// Save a controller's whole material set to a `.fxcol` JSON file. The native
+/// dialog runs on its OWN thread — a blocking dialog on the UI thread starves the
 /// overlay viewport's rendering (white bars, dead hotkeys) until dismissed.
-pub(crate) fn controller3d_scheme_save(scheme: &crate::model::Scheme) {
-    controller3d_scheme_save_in(scheme, None);
+pub(crate) fn controller3d_scheme_save(
+    scheme: &crate::model::Scheme,
+    finish: &crate::model::material::Finishes,
+) {
+    controller3d_scheme_save_in(scheme, finish, None);
 }
 
 /// The same, the file dialog opening in `dir` - a model's presets folder.
-pub(crate) fn controller3d_scheme_save_in(scheme: &crate::model::Scheme, dir: Option<std::path::PathBuf>) {
+pub(crate) fn controller3d_scheme_save_in(
+    scheme: &crate::model::Scheme,
+    finish: &crate::model::material::Finishes,
+    dir: Option<std::path::PathBuf>,
+) {
+    let map = c3d_preset_map(scheme, finish);
+    c3d_save_preset_map(&map, dir);
+}
+
+/// Build the `.fxcol` map for a whole set of materials: every editable group's
+/// colour AND its finish, as the viewer drew them. A colour preset is a full set
+/// on purpose — the look a user tuned (a glossy shell, a matte trigger with its
+/// legends in a colour of its own) is one thing, and saving only the RGB of it
+/// loses half.
+///
+/// The trade-off is deliberate: a file that pins every group's finish also pins
+/// it against the section-level base (`gloss` / `polish` / `artwork` / `print`),
+/// because a `"<group>@finish"` entry outranks that. Loading a preset therefore
+/// makes those sliders stop reaching the pad until it is reset or edited
+/// group-by-group — which is what "apply this saved look" has to mean if the look
+/// included per-group finishes. A hand-written colour-only file (the older shape,
+/// and every built-in preset) carries no `@finish` keys and leaves the groups on
+/// the node's own base.
+pub(crate) fn c3d_preset_map(
+    scheme: &crate::model::Scheme,
+    finish: &crate::model::material::Finishes,
+) -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
     for (_, groups) in crate::model::material::ROWS {
         for &g in *groups {
@@ -1460,8 +2387,19 @@ pub(crate) fn controller3d_scheme_save_in(scheme: &crate::model::Scheme, dir: Op
                 serde_json::json!([c[0], c[1], c[2], c[3]])
             };
             map.insert(g.key().to_string(), v);
+            map.insert(finish_key(g), finish_json(finish[g as usize]));
         }
     }
+    map
+}
+
+/// Hand an already-built map to the save dialog (see
+/// [`controller3d_scheme_save_in`] for how the map comes to be).
+pub(crate) fn c3d_save_preset_map(
+    map: &serde_json::Map<String, serde_json::Value>,
+    dir: Option<std::path::PathBuf>,
+) {
+    let map = map.clone();
     crate::main_pin::release();
     std::thread::spawn(move || {
         let mut dialog = rfd::FileDialog::new()
@@ -1550,6 +2488,17 @@ const C3D_XRAY_TINT_W: f32 = 110.0;
 const C3D_TRIG_GAMMA_W: f32 = 116.0;
 /// The "calibrated inputs" word switch.
 const C3D_CAL_W: f32 = 118.0;
+/// Light and finish: two angles, three material numbers, artwork and a switch.
+/// None wants more room than the X-ray opacity rail, so the module's narrowest
+/// stays what it was.
+const C3D_LIGHT_AZ_W: f32 = 118.0;
+const C3D_LIGHT_EL_W: f32 = 118.0;
+const C3D_LIGHT_POWER_W: f32 = 128.0;
+const C3D_AMBIENT_W: f32 = 104.0;
+const C3D_GLOSS_W: f32 = 96.0;
+const C3D_POLISH_W: f32 = 104.0;
+const C3D_ART_W: f32 = 116.0;
+const C3D_GLYPH_W: f32 = 128.0;
 const C3D_WIDEST_GROUP: f32 = if C3D_XRAY_OP_W > C3D_XRAY_STYLE_W {
     C3D_XRAY_OP_W
 } else {
@@ -1851,7 +2800,8 @@ pub(crate) fn show_controller3d_body(
                     let pr = egui::Rect::from_min_size(egui::pos2(pr.left(), pr.center().y - ctrl * 0.5), egui::vec2(pr.width(), ctrl));
                     if let Some(pick) = super::curve_rows::pill_combo(ui, pr, "preset", &current, &shown,
                         "Colour presets: the model's colours as it launched, a plain grey, or one you saved\n\
-                         (Save… puts it in the user models folder, where this list finds it).",
+                         (Save… puts it in the user models folder, where this list finds it).\n\
+                         A saved preset is a full set: each material's finish travels with its colour.",
                         ("c3d_preset", node_id))
                     {
                         let map: Option<serde_json::Map<String, serde_json::Value>> = match pick.as_str() {
@@ -1884,14 +2834,61 @@ pub(crate) fn show_controller3d_body(
                 // A copy to read from: the grid writes changes into `mats` while
                 // its colour source reads it.
                 let mats_read = mats.clone();
+                // The finish each group falls back to — the model's base with the
+                // printed-marks default already applied, so the tickbox a swatch
+                // opens on shows the switch the renderer has rather than the
+                // model-wide one, and a reset lands on it.
+                let defaults_fin = c3d_default_finishes(snarl, node_id, &resolved);
+                let mut opened: Option<(crate::model::MaterialGroup, egui::Pos2)> = None;
+                let mut pasted: Option<(crate::model::MaterialGroup, crate::model::material::Finish)> = None;
                 if c3d_color_pill_grid(
                     ui, ("c3d_col_pill", node_id.0), w, band, ctrl, &groups,
                     |g, col| {
                         mats.insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
                     },
                     |g| read_col(&mats_read, g, defaults[g as usize]),
+                    |g| Some(read_finish(&mats_read, g, defaults_fin[g as usize]).unwrap_or(defaults_fin[g as usize])),
+                    &mut pasted,
+                    &mut opened,
                 ) {
                     mats_changed = true;
+                }
+                // A whole material pasted onto a group: its colour arrived with
+                // the change the grid already reported, its finish lands here.
+                if let Some((g, f)) = pasted {
+                    c3d_write_finish(&mut mats, g, defaults_fin[g as usize], f);
+                    mats_changed = true;
+                }
+                // A swatch click opens that material's window, and the choice of
+                // which is remembered per node between frames: the window stays
+                // until it is closed or another swatch takes its place.
+                let edit_id = egui::Id::new(("c3d_mat_edit", node_id.0));
+                if let Some((g, pos)) = opened {
+                    ui.ctx().data_mut(|d| d.insert_temp(edit_id, (g.key(), pos)));
+                }
+                let editing: Option<(&'static str, egui::Pos2)> = ui.ctx().data(|d| d.get_temp(edit_id));
+                if let Some((key, pos)) = editing {
+                    match crate::model::material::MaterialGroup::ALL.iter().copied().find(|m| m.key() == key) {
+                        Some(g) => {
+                            let (changed, keep) = c3d_material_window(
+                                ui,
+                                egui::Id::new(("c3d_matwin", node_id.0)),
+                                g,
+                                pos,
+                                defaults_fin[g as usize],
+                                defaults[g as usize],
+                                &mut mats,
+                                &resolved,
+                            );
+                            if changed {
+                                mats_changed = true;
+                            }
+                            if !keep {
+                                ui.ctx().data_mut(|d| d.remove::<(&'static str, egui::Pos2)>(edit_id));
+                            }
+                        }
+                        None => ui.ctx().data_mut(|d| d.remove::<(&'static str, egui::Pos2)>(edit_id)),
+                    }
                 }
                 ui.horizontal(|ui| {
                     if super::kit::body_button(ui, "Reset", false)
@@ -1903,20 +2900,26 @@ pub(crate) fn show_controller3d_body(
                         }
                     }
                     if super::kit::body_button(ui, "Save…", false)
-                        .on_hover_text("Save these colours to a .fxcol file")
+                        .on_hover_text("Save these colours and finishes to a .fxcol file")
                         .clicked()
                     {
-                        // Effective scheme = model default with the user's overrides applied.
+                        // Effective materials = model default with the user's
+                        // overrides applied, colour and finish together, so a
+                        // preset brings back the whole look and not only its RGB.
                         let mut eff = defaults;
+                        let mut eff_fin = defaults_fin;
                         for (_, groups) in crate::model::material::ROWS {
                             for &g in *groups {
                                 eff[g as usize] = read_col(&mats, g, defaults[g as usize]);
+                                if let Some(f) = read_finish(&mats, g, defaults_fin[g as usize]) {
+                                    eff_fin[g as usize] = f;
+                                }
                             }
                         }
-                        controller3d_scheme_save_in(&eff, c3d_presets_dir(&resolved));
+                        controller3d_scheme_save_in(&eff, &eff_fin, c3d_presets_dir(&resolved));
                     }
                     if super::kit::body_button(ui, "Load…", false)
-                        .on_hover_text("Load colours from a .fxcol file")
+                        .on_hover_text("Load colours and finishes from a .fxcol file")
                         .clicked()
                     {
                         controller3d_scheme_load_async(ui.ctx(), "c3d_matload", node_id.0);
@@ -2031,6 +3034,12 @@ pub(crate) fn show_controller3d_body(
                             xcol.insert(g.key().to_string(), serde_json::json!([col[0], col[1], col[2], col[3]]));
                         },
                         |g| read_col(&xcol_read, g, seeds[g as usize]),
+                        // Ghost tints are colours, not materials: no finish to
+                        // preview, no whole material to paste, and the picker
+                        // opens on the swatch as ever.
+                        |_| None,
+                        &mut None,
+                        &mut None,
                     );
                     ui.horizontal(|ui| {
                         if super::kit::body_button(ui, "Reset", false)
@@ -2333,6 +3342,116 @@ pub(crate) fn show_controller3d_body(
             surface.need(C3D_WIDEST_GROUP.max(C3D_PICKER_W));
         }
 
+        // ── Light and finish ──────────────────────────────────────────
+        // Where the lamp is and what the plastic is made of. Folded like the two
+        // colour editors: most patches never touch any of it, and the pad itself
+        // is what the module's height should be spent on. Every default here is
+        // what the shader used to have built in, so opening the fold and changing
+        // nothing changes nothing.
+        if super::curve_rows::section(ui, snarl, node_id, "look", "Light and finish", false) {
+            let (cells, h) = super::curve_rows::bands(
+                w,
+                &[
+                    C3D_LIGHT_AZ_W, C3D_LIGHT_EL_W, C3D_LIGHT_POWER_W, C3D_AMBIENT_W,
+                    C3D_GLOSS_W, C3D_POLISH_W, C3D_ART_W, C3D_GLYPH_W,
+                ],
+                band,
+                2.0 * super::kit::GAP,
+            );
+            let (area, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+            let at = |i: usize| {
+                let c = cells[i].translate(area.min.to_vec2());
+                egui::Rect::from_min_size(egui::pos2(c.left(), c.center().y - ctrl * 0.5), egui::vec2(c.width(), ctrl))
+            };
+            // Every value read up front, as the draw section does: the writer
+            // below takes the snarl mutably, and a reader alive beside it is a
+            // borrow error.
+            let get = |k: &str, d: f64| {
+                snarl
+                    .get_node(node_id)
+                    .and_then(|n| n.params.get(k).and_then(|v| v.as_f64()))
+                    .unwrap_or(d) as f32
+            };
+            let mut az = get("light_az", C3D_DEFAULT_LIGHT_AZ as f64);
+            let mut el = get("light_el", C3D_DEFAULT_LIGHT_EL as f64);
+            let mut power = get("light_power", 1.0);
+            let mut ambient = get("ambient", 0.35);
+            let mut gloss = get("gloss", 0.0);
+            let mut polish = get("polish", 0.45);
+            let mut detail = get("detail", 0.0);
+            let mut glyphs = snarl
+                .get_node(node_id)
+                .and_then(|n| n.params.get("glyphs").and_then(|v| v.as_bool()))
+                .unwrap_or(true);
+            let mut write = |key: &str, v: serde_json::Value| {
+                if let Some(node) = snarl.get_node_mut(node_id) {
+                    node.params.insert(key.into(), v);
+                }
+            };
+
+            // Where the light is. Both angles are the viewer's own: the pad can
+            // be turned by its gyro and the lamp stays put, which is the whole
+            // point of being able to move it.
+            let shown = format!("{az:.0}°");
+            if super::curve_rows::real_pill(ui, node_id, "c3d_light_az", at(0), "light|around", &mut az, &shown, -180.0..=180.0, 1.0,
+                "Where the light sits around the pad, in degrees: 0° in front\nof it, 90° off its right side, 180° behind it. Fixed to how\nyou are looking, so a pad turned by its gyro sweeps its\nsheen across itself.", C3D_DEFAULT_LIGHT_AZ)
+            {
+                write("light_az", serde_json::json!(az as f64));
+            }
+            let shown = format!("{el:.0}°");
+            if super::curve_rows::real_pill(ui, node_id, "c3d_light_el", at(1), "light|above", &mut el, &shown, -60.0..=90.0, 1.0,
+                "How far above the pad the light is: 90° straight over it,\n0° level with it. Low rakes the surfaces and reads as\na product shot; from overhead the tops go flat.", C3D_DEFAULT_LIGHT_EL)
+            {
+                write("light_el", serde_json::json!(el as f64));
+            }
+            let shown = format!("{power:.2}");
+            if super::curve_rows::real_pill(ui, node_id, "c3d_light_power", at(2), "power|light power", &mut power, &shown, 0.0..=3.0, 0.01,
+                "How strong that light is, on a surface facing it and on its\nhighlight alike. 0 leaves only the ambient floor below.", 1.0)
+            {
+                write("light_power", serde_json::json!(power as f64));
+            }
+            let shown = format!("{ambient:.2}");
+            if super::curve_rows::real_pill(ui, node_id, "c3d_ambient", at(3), "ambient", &mut ambient, &shown, 0.0..=1.5, 0.01,
+                "The light every surface gets however it faces - what the shadow\nside of a pad is made of. Down toward 0 and the model reads\nas a silhouette; up toward 1 it flattens.", 0.35)
+            {
+                write("ambient", serde_json::json!(ambient as f64));
+            }
+
+            // What the plastics are made of. `gloss` is how much highlight there
+            // is at all, `polish` how wide it is — rubber and polished plastic
+            // reflect the same light very differently, and that is two numbers.
+            let shown = format!("{gloss:.2}");
+            if super::curve_rows::real_pill(ui, node_id, "c3d_gloss", at(4), "gloss", &mut gloss, &shown, 0.0..=1.0, 0.01,
+                 "How glossy the plastics are: a sheen where the light mirrors off\na surface. 0 is the flat shading every existing patch has, and\nwhat a textured matte pad really is; 0.2-0.4 reads as\nsmooth plastic; higher as a polished or wet shell.\n\nThese four are the whole-model base: any material that carries\na finish of its own (a colour swatch's window) uses that for\nits parts instead, and so does a model whose own `colors.fxcol`\nauthors one - which the base reaches only once one of these\nfour has been moved.", 0.0)
+            {
+                write("gloss", serde_json::json!(gloss as f64));
+            }
+            let shown = format!("{polish:.2}");
+            if super::curve_rows::real_pill(ui, node_id, "c3d_polish", at(5), "polish", &mut polish, &shown, 0.0..=1.0, 0.01,
+                "How sharp that sheen is - its width rather than its brightness,\nand it only reads once gloss is up. Low is rubberised grip\nplastic: a wide dim sheen. High is polished plastic: a\nsmall hard glint running along the shell's curves.", 0.45)
+            {
+                write("polish", serde_json::json!(polish as f64));
+            }
+
+            // Artwork on the parts. The strength is one number because the two
+            // sources are meant to be retuned together; which one a part gets is
+            // decided per part (see `prepare_artwork`).
+            let shown = format!("{detail:.2}");
+            if super::curve_rows::real_pill(ui, node_id, "c3d_detail", at(6), "art|artwork", &mut detail, &shown, 0.0..=1.0, 0.01,
+                "How much of each part's artwork reaches its colour. 0 turns the\ndetail pass off entirely: nothing is read, cut or uploaded.\n\n\
+                 Your own textures go in the model's folder as\n`textures/<part>.png` (its file's name, like `top_shell`) or\n`textures/<group>.png` for a whole material group, and are\npainted with their own colours. Adding or changing a file is\npicked up on its own; the model's folder sits beside its\n`colors.fxcol`.", 0.0)
+            {
+                write("detail", serde_json::json!(detail as f64));
+            }
+            if super::curve_rows::word_toggle(
+                ui, at(7), &mut glyphs, "marks|input marks",
+                "Print each pad family's own marks - A and Cross, the D-pad\narrows, LB and LT - on the parts that carry them, from the\nsame drawings the mapping cards use, so a DualSense shows\nCross where an Xbox One shows A. Inked in a tone of the\npart's own colour, the way a real pad is printed, and only\nwhere the part has no file artwork of its own. Needs\nartwork above 0.",
+                ("c3d_glyphs", node_id),
+            ) {
+                write("glyphs", serde_json::json!(glyphs));
+            }
+        }
+
         // The viewport: what the frame leaves under the rows - or beside them, their column's
         // height or the module's, whichever is more. It had a grip of its own in its corner
         // and a size kept in egui's memory rather than in the patch.
@@ -2371,6 +3490,7 @@ pub(crate) fn show_controller3d_body(
         live.xray_colors = c3d_xray_colors(snarl, node_id);
         live.xray_colors_on_visible = c3d_xray_colors_visible(snarl, node_id);
         live.xray_opacity = c3d_xray_opacity(snarl, node_id);
+        c3d_apply_look(&mut live, snarl, node_id, &resolved);
         live.fx_time = c3d_fx_time(&ctx);
         render_controller3d_core(
             ui, node_id.0 as u64, rect, &resolved, orientation, bg, outline, outline_w, scheme,

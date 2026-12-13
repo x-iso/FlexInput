@@ -125,6 +125,32 @@ pub fn skin_from_device_id(dev_id: &str) -> Skin {
     Skin::Xbox
 }
 
+/// Which glyph family a 3D controller MODEL prints its inputs with, by its
+/// folder name. `skin_from_device_id` reads a live device's id, which a chosen
+/// model override does not have: picking a DualSense model on a patch wired to
+/// an Xbox pad still shows Cross on the buttons, because that is the pad being
+/// drawn. Names come from the bundled folders, and a user's own model is matched
+/// the same loose way (the words it contains) rather than by an exact table.
+pub fn skin_for_model(model: &str) -> Skin {
+    let m = model.to_ascii_lowercase();
+    if m.contains("steam") {
+        return Skin::Steam;
+    }
+    if m.contains("dualsense")
+        || m.contains("dualshock")
+        || m.contains("ds4")
+        || m.contains("ps4")
+        || m.contains("ps5")
+        || m.contains("playstation")
+    {
+        return Skin::Playstation;
+    }
+    if m.contains("switch") || m.contains("joycon") || m.contains("joy-con") {
+        return Skin::SwitchPro;
+    }
+    Skin::Xbox
+}
+
 // ── Embedded SVG bytes ────────────────────────────────────────────────────────
 
 macro_rules! a { ($p:literal) => { include_bytes!(concat!("../../../../app/assets/", $p)) }; }
@@ -1245,6 +1271,56 @@ mod tests {
                 assert!(gp_pin_svg(skin, pin).is_some(), "{pin} unresolved under {skin:?}");
             }
         }
+    }
+
+    /// The 3D viewer prints a model's parts with these same glyphs, so the part
+    /// table and the shipped model folders have to agree: a part named in the
+    /// table that no bundled model has is dead code, and a printed part whose
+    /// family has no glyph draws as a bare button with nothing to say so.
+    #[test]
+    fn every_printed_part_of_a_bundled_model_has_a_glyph() {
+        // Which family each folder's name selects.
+        for (model, want) in [
+            ("DualSense", Skin::Playstation),
+            ("DualShock 4", Skin::Playstation),
+            ("Switch Pro", Skin::SwitchPro),
+            ("Left Joycon", Skin::SwitchPro),
+            ("Joycon Grip", Skin::SwitchPro),
+            ("Steam Controller", Skin::Steam),
+            ("Xbox One", Skin::Xbox),
+            ("Gamecube", Skin::Xbox),
+        ] {
+            assert_eq!(skin_for_model(model), want, "{model}'s glyph family");
+        }
+
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/assets/models");
+        let mut printed = 0usize;
+        let mut models = 0usize;
+        for entry in std::fs::read_dir(&base).expect("the bundled models").flatten() {
+            if !entry.path().join("info.txt").is_file() {
+                continue;
+            }
+            models += 1;
+            let model = entry.file_name().to_string_lossy().to_string();
+            let skin = skin_for_model(&model);
+            for part in std::fs::read_dir(entry.path()).expect("the model folder").flatten() {
+                let path = part.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("obj") {
+                    continue;
+                }
+                let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+                let Some(pin) = crate::model::material::icon_pin_for_part(&stem) else { continue };
+                assert!(
+                    gp_pin_svg(skin, pin).is_some(),
+                    "{model}/{stem}: printed as {pin}, which {skin:?} has no glyph for"
+                );
+                printed += 1;
+            }
+        }
+        // Guards the walk itself: a models folder that matched nothing would make
+        // the loop above pass by checking nothing.
+        assert!(models >= 8, "only {models} bundled models walked from {base:?}");
+        assert!(printed >= 30, "only {printed} printed parts found across {models} models");
     }
 }
 

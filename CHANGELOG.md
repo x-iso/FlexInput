@@ -45,9 +45,154 @@ All notable changes to FlexInput are documented here. This project adheres to
   (off, 2×, 4×, 8×) and takes effect at once; **off** draws the model directly
   again, as before, which is also the way out if a driver objects to the sharper
   route.
+- **The 3D viewer's light is a setting, and every plastic with it.** A new
+  folded **Light and finish** section on the model module puts the key light
+  where you point it — **around** and **above**, the pad's azimuth and
+  elevation, fixed to how you are looking, so a pad turned by its gyro sweeps
+  its sheen across itself — with **light power** for how strong it is and
+  **ambient** for what a surface gets however it faces, the shadow side of the
+  model. The plastic is per material, not per pad: every colour swatch now
+  previews its own finish (the colour shaded by its own gloss and polish, the
+  same reading the canvas gives the part) and opens a window carrying the
+  colour picker beside **gloss**, **polish**, **artwork** and **print the
+  pad's marks** — the picker filling the window it is given, and every row under
+  it measured to fit the same width rather than hanging its value box and name
+  past the frame — so the shell can
+  be a glossy polished moulding while the grip
+  strips stay matte rubber; **Load texture…** puts an image of your choosing on
+  that material, in the model's `textures/` folder where the artwork lookup
+  already reads it. The section's own finish pills set the base every material
+  without one falls back to, so a patch that only ever set **gloss** still
+  glosses the whole pad. Every default is what the shader used to have built
+  in, so a patch that touches none of it draws exactly as it did; a pinned
+  viewer reads the same settings. The highlight is antialiased against the
+  mesh: the sheen is never narrower than the pixel it lands on, which is what
+  stops a hard-polished shell from lighting one polygon after another and
+  reading as the polygon soup a controller model really is.
+- **The 3D viewer's parts take textures.** The OBJs already carried their own
+  unwraps, which nothing read until now: an image in the model's folder lands on
+  the part it is named for, tried as `textures/<part>.png` (the mesh file's own
+  name, like `top_shell`), then `textures/<group>.png` for a whole material
+  group, then `<part>.png` beside the model's `colors.fxcol`. **artwork**
+  sets how much of it reaches the part's colour, and 0 turns the pass off
+  entirely — nothing read, cut or uploaded. Added or changed files are picked up
+  on their own; the images are uploaded with a mip chain, so they stay quiet
+  while the pad turns rather than shimmering. A part whose unwrap stacks the same
+  whole image on face after face (the bundled Steam Controller's shell is laid out
+  that way) is flattened along its own facing instead, so a texture lands once
+  rather than on every face of the part at once.
+- **The 3D viewer prints the pad family's own marks on its buttons.** The same
+  glyphs the mapping cards draw, on the parts that carry them: a DualSense shows
+  Cross where an Xbox One shows A. A face button's vector is a letter cut out of
+  a filled disc, which reads as the icon on screen but upside down printed on a
+  button that is already that disc, so the mark is recovered from it and inked in
+  a tone of the part's own colour, the way a real pad is printed — the triangle
+  inside an A left bare and all. An icon that paints its mark OVER a plate rather
+  than cutting it out of one is lifted off the plate the other way round, which is
+  how a pad's home button gets its logo and the Steam Controller its three dots.
+  A mark never rides the model's own UVs: an unwrap is drawn for the image the
+  artist had in mind (the bundled shell's runs off the edge of its texture
+  entirely), so each part is flattened along its own facing and the mark lands
+  centred and upright however the mesh happened to be unwrapped. The shoulders,
+  triggers and rear paddles print their TEXT, as pads do — L1 and LB and ZL, L4
+  and R5, a Joy-Con's SL and SR — because the icon for those pins winds the word
+  into the plate and gives nothing else back. The word is a legend and not a
+  plate, and it is measured both ways: its width takes three parts in ten of the
+  part's LONGER span while its height takes no more than three and a half in ten
+  of the SHORTER, which is what stops a lone `L` on a bumper standing as tall as
+  the whole part the way a wide `LB` never could. The rear paddles and rails —
+  small parts meant to be read from across a desk — are let run to four in ten
+  across and six and a half down. Off until asked for: the shoulders and triggers,
+  whose parts the viewer draws large and close, and a DualSense's or a Joy-Con's
+  menu pills, which carry their icon on the SHELL beside the button instead. The
+  d-pad prints nothing of the family's at all, switched on or off: our arrows are
+  drawings of a whole cross, not of one moulded arm, so turning its print on asks
+  for a mark of your own — and the material's window says so, in the colour a
+  problem is shown in, until a file is loaded. File artwork wins where a part has
+  it, and **input marks** switches each material group on its own; they all need
+  **artwork** above 0. A material's
+  window can also be given a mark of your own — **Load mark…** puts a drawing (an
+  image, or an SVG with a transparent background) in as `textures/<material>@mark`
+  and prints it in that material's ink over its own colour, in place of the
+  family's — and **Unload texture** / **Unload mark** take either file back off,
+  so the parts fall back to their plain colour and to the pad's own marks.
+- **A printed mark can be given its own ink.** **mark ink** on a material's
+  window picks the colour its print is laid down in. Off — the default — the ink
+  stays a tone of the plastic it lands on, light on dark and dark on light, which
+  is what makes a glyph read on a black button at all. On, the mark prints in
+  that colour whatever the part is: lettering the shade the pad's own printing
+  uses, a legend in the accent colour of the class it belongs to.
+- **A material can be copied.** Right-click a colour swatch — on the model
+  module, on a pinned viewer's Inspector, or in the window a swatch opens — and
+  **Copy** / **Paste** take either its colour alone, through the same clipboard
+  the canvas's colour pills use so a colour can travel between a node and a pin,
+  or the whole finish: colour, gloss, polish, artwork strength, whether it prints
+  and its ink. And a pinned viewer's Inspector carries those swatches with their
+  window rather than flat colour pills, so the finish of the pad in front of you
+  is editable where you are looking at it.
+- **A colour preset is a whole set of materials.** **Save…** on the model
+  module's **Colours** section now writes every material's finish beside its
+  colour — **gloss**, **polish**, **artwork**, whether it prints, and the print's
+  ink — into the same `.fxcol` file, as a `"<group>@finish"` array alongside the
+  plain colour entry it always wrote; the preset dropdown, **Load…**, and a pinned
+  viewer's Inspector read them back through the same wholesale assignment, and a
+  pin's own **Save…** writes the set that pin draws, its module's finishes and its
+  own overrides together. The pad you saved is the pad you get back: a glossy
+  shell stays glossy, a trigger whose legends print in an ink of its own keeps
+  them, and nothing has to be dialled in again group by group. The trade-off is
+  the point: a preset pins every material it fills, so **Light and finish**'s
+  model-wide pills stop reaching those groups until the colours are **Reset** or
+  a material's own window is opened on them — while a hand-written file naming
+  only colours, the older shape (and the built-in **gray** preset), leaves every
+  group on the section's base exactly as before.
+- **A model's own palette can author its materials.** `colors.fxcol` reads
+  `"<group>@finish"` beside the colour entries it always had, so a bundled or
+  downloaded model can ship the plastic it is really made of rather than the flat
+  shading this viewer assumes: a shell polished instead of matte, face buttons that
+  print their legends, legends in an ink of the author's choosing. A field the
+  entry leaves out keeps the default for that group, a group with no entry draws
+  exactly as it always did, and the family's printed-marks switch still decides
+  what a model prints when its palette says nothing — with **artwork** above 0,
+  which is what lets a mark reach the part at all. A patch's own per-material
+  overrides outrank the model, and the **Light and finish** pills outrank it too,
+  but only once one of them has actually been moved: a pill nobody touched is the
+  program's stock value rather than a decision about this pad, so it no longer
+  flattens a model that shipped its own plastic. The bundled Steam Controller's
+  palette takes this up — polished plastic throughout, faces and rear paddles
+  printed, shoulders, triggers and d-pad left bare — and the Switch Pro's palette
+  is re-tuned in colour alone.
 
 ### Fixed
 
+- **A rear paddle's word stands the way the rest of the pad's printing does.** The
+  plane a mark is flattened onto comes from the part's own facing, but which way
+  is UP inside that plane was decided by how steep the face happened to be: a
+  near-vertical one took the pad's front as its up, which runs a paddle's word
+  along the length of the paddle and leaves it reading sideways from whatever
+  angle the back of a pad is looked at from. A face turned toward the pad's back
+  now takes the pad's top edge as its up, so `L4` and `R4` stand the same way up
+  as the `LT` over them, while a face seen dead side-on (a Joy-Con rail) keeps the
+  front as its up, which is how those legends are moulded.
+- **A printed mark no longer prints on the inside of the pad.** The flattening
+  that gives a mark its own coordinates flattens the whole mesh, both ways round,
+  and nothing in this renderer is backface-culled (the OBJ winding order is not
+  guaranteed, and the x-ray pass has to draw both sides), so orbiting the viewer
+  below the pad showed the back of a button's own skin carrying the glyph,
+  mirrored. The bundled caps are one-sided shells with no underside of their own,
+  which is how a Start and a Select read as printing on the back of the pad. A
+  mark now belongs to the outside of the faces its plane points at: the cap's face
+  takes it, and the walls, the inner skin and the far face of a closed part take
+  nothing at all.
+- **A Steam Controller's rear paddles print on the hand they are on.** The
+  artwork is keyed by part name, and a model in ceski's fork has its parts renamed
+  into SDL's order as it loads — where `paddle1` is the RIGHT upper paddle, not
+  the left — so those four paddles, already translated to `paddle_r1`,
+  `paddle_l1`, `paddle_r2` and `paddle_l2`, matched no artwork at all and printed
+  nothing, while a mapping keyed off the bare numbers alone labels a Joy-Con half
+  correctly and every other paddled pad onto the wrong hand. Both spellings answer
+  now, and a test
+  holds each paddle's word against which side of its own pad its mesh sits on,
+  using the pad's trackpads to say which side that is.
 - **A pinned 3D viewer's Inspector no longer breaks its own row.** The sentence
   under its **X-ray** colours was drawn as a single inline label in the compact
   Inspector, so it wrapped over a band of its own and pushed the section's

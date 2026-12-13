@@ -159,6 +159,22 @@ pub struct ControllerLive {
     /// and f32's spacing passes a frame's worth of drift (1/60 s) after about
     /// eleven and a half days, which would quantise the march to a stutter.
     pub fx_time: f64,
+    /// The light this model is shaded by: the direction from a surface point
+    /// TOWARD it, in model space, and its power. The defaults are the direction
+    /// and strength the shader had hardcoded, so a viewer that sets nothing
+    /// looks exactly as it did before there were lights to set.
+    pub light_dir: [f32; 3],
+    pub light_power: f32,
+    /// The light every surface gets however it faces — what the shadow side of a
+    /// pad is made of. Down flattens toward a silhouette, up lifts the whole
+    /// picture toward flat colour.
+    pub ambient: f32,
+    /// How each material group is finished and printed, indexed like the
+    /// scheme's colours: `gloss`/`polish`/`art`/`marks` per group, so the shell
+    /// can be a polished glossy moulding while the grip strips stay matte rubber
+    /// and the touchpad carries no artwork at all. The light stays whole-model
+    /// — a pad is lit by one lamp, not one per part.
+    pub finish: crate::model::material::Finishes,
 }
 
 /// How an x-ray ghost is drawn.
@@ -376,6 +392,16 @@ impl Default for ControllerLive {
             // of the setting. A caller that wants the linear picture sets 1.0.
             trigger_gamma: 0.5,
             fx_time: 0.0,
+            // The shading this renderer had built into its shader: same light
+            // direction, same 0.35 ambient, no specular and no artwork, so
+            // existing patches draw exactly as they did.
+            light_dir: [0.4, 0.8, 0.45],
+            light_power: 1.0,
+            ambient: 0.35,
+            // The shading this renderer had built into its shader, every group
+            // the same: no specular and no artwork, so existing patches draw
+            // exactly as they did.
+            finish: crate::model::material::Finish::ALL_BASE,
         }
     }
 }
@@ -460,6 +486,11 @@ pub struct PartData {
     pub name: String,
     /// Interleaved `[pos.x, pos.y, pos.z, norm.x, norm.y, norm.z]`.
     pub vertices: Vec<f32>,
+    /// Texture coordinates for the SAME corners, as `[u, v]` each. A separate
+    /// array rather than a wider stride so the (pos, normal) indexing every
+    /// other consumer here assumes stays as it is; the GPU binds it as a second
+    /// vertex buffer.
+    pub uvs: Vec<f32>,
     pub tri_count: usize,
     /// Static model-space transform (position + rotation from `info.txt`).
     pub transform: Mat4,
@@ -619,6 +650,19 @@ pub(crate) fn user_models_dir() -> Option<PathBuf> {
     user_models_lock().read().ok()?.clone()
 }
 
+/// The on-disk folder a model's files live in, if it has one: the user models
+/// directory first, then the dev assets folder. `None` when the model only
+/// exists in the binary's embedded copy — which is where a shipped build's
+/// models live, and nothing can be written into it. This is where a texture
+/// added from the viewer goes, beside the `textures/` files the artwork lookup
+/// already reads.
+pub fn model_write_dir(model: &str) -> Option<PathBuf> {
+    match model_src_for(model)? {
+        ModelSrc::Dir(d) => Some(d),
+        ModelSrc::Embedded => None,
+    }
+}
+
 /// All model roots, user directory first (so user models override bundled).
 fn model_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -672,6 +716,85 @@ pub(crate) fn model_file(name: &str, file: &str) -> Option<String> {
             .contents_utf8()
             .map(str::to_string),
     }
+}
+
+/// The same for a BINARY file. `model_file` goes through `read_to_string` and
+/// `contents_utf8`, either of which quietly refuses a PNG rather than returning
+/// it, so artwork has its own reader.
+pub(crate) fn model_file_bytes(name: &str, file: &str) -> Option<Vec<u8>> {
+    match model_src_for(name)? {
+        ModelSrc::Dir(p) => std::fs::read(p.join(file)).ok(),
+        ModelSrc::Embedded => EMBEDDED_MODELS
+            .get_file(format!("{name}/{file}"))?
+            .contents()
+            .to_vec()
+            .into(),
+    }
+}
+
+/// Every image a model carries for the detail pass, as
+/// `(path within the model folder, size, modified)`, tier by tier in the same
+/// order [`model_src_for`] prefers, so the first match for a part wins.
+///
+/// Listing rather than probing one candidate at a time is deliberate: a model
+/// has thirty-odd parts and each would otherwise ask for three files' metadata
+/// every second. Two directory reads cover the lot, and a user dropping a
+/// texture into the folder shows up on the next listing.
+///
+/// The embedded tier has no timestamps, so its entries carry their length and a
+/// zero time: what changes an embedded texture is a new binary, and that changes
+/// the length.
+pub(crate) fn model_artwork_listing(model: &str) -> Vec<(String, u64, u64)> {
+    const IMG: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "svg"];
+    let is_img = |n: &str| {
+        n.rsplit('.').next().is_some_and(|e| IMG.contains(&e.to_ascii_lowercase().as_str()))
+    };
+    // Names are folded to lower case so a `Top_Shell.PNG` next to a
+    // `top_shell.obj` matches the way it does on a case-insensitive disk.
+    let key = |sub: &str, name: &str| {
+        if sub.is_empty() { name.to_ascii_lowercase() } else { format!("{sub}/{}", name.to_ascii_lowercase()) }
+    };
+    let mut out = Vec::new();
+    for d in model_dirs() {
+        let root = d.join(model);
+        if !root.join("info.txt").is_file() {
+            continue;
+        }
+        for sub in ["", "textures"] {
+            let Ok(rd) = std::fs::read_dir(if sub.is_empty() { root.clone() } else { root.join(sub) }) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let Ok(meta) = e.metadata() else { continue };
+                let name = e.file_name().to_string_lossy().to_string();
+                if !meta.is_file() || !is_img(&name) {
+                    continue;
+                }
+                let when = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                out.push((key(sub, &name), meta.len(), when));
+            }
+        }
+    }
+    for sub in ["", "textures"] {
+        let dir = if sub.is_empty() {
+            EMBEDDED_MODELS.get_dir(model)
+        } else {
+            EMBEDDED_MODELS.get_dir(format!("{model}/{sub}"))
+        };
+        let Some(dir) = dir else { continue };
+        for f in dir.files() {
+            let name = f.path().file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if is_img(name) {
+                out.push((key(sub, name), f.contents().len() as u64, 0));
+            }
+        }
+    }
+    out
 }
 
 /// Names of every controller model folder available (those containing an
@@ -801,6 +924,7 @@ fn build_loaded_model(name: &str) -> Option<Arc<LoadedModel>> {
         parts.push(PartData {
             name: p.name.clone(),
             vertices: p.mesh.vertices.clone(),
+            uvs: p.mesh.uvs.clone(),
             tri_count: p.mesh.tri_count,
             transform: tf,
             group: crate::model::material::group_for_part(&p.name) as usize,
@@ -979,6 +1103,10 @@ struct ModelBuffers(HashMap<u64, InstanceBuffers>);
 
 struct InstanceBuffers {
     model: String,
+    /// The artwork fingerprint these parts' bind groups point at: a part's
+    /// texture is bound into its bind group, so a new artwork plan means these
+    /// buffers are rebuilt.
+    artwork: u64,
     parts: Vec<PartBuffers>,
 }
 
@@ -1086,6 +1214,251 @@ struct MatteTarget {
 
 /// Whether this frame's `paint` should composite from the matte target.
 struct MatteActive(bool);
+
+/// The artwork this model's parts are drawn with, resolved and uploaded once and
+/// then kept until the settings or the model's image files move.
+///
+/// A part's texture sits in its BIND GROUP, so any change here rebuilds that
+/// part's GPU buffers too. That is rare — a file dropped into the model's
+/// folder, the detail pass switched on — and a rebuild is a few hundred
+/// kilobytes, so the frame path pays nothing for the option.
+struct ArtworkSet {
+    /// Per part, in `LoadedModel::parts` order: the uploaded artwork (`None`
+    /// draws the part plain), and whether it is PRINTED — inked in a tone of the
+    /// part's own colour, the way an input mark is — rather than PAINTED with the
+    /// artwork's own colours.
+    parts: Vec<(Option<Arc<crate::model::texture::Artwork>>, bool)>,
+    /// A fingerprint of everything this was built from: the model, the settings
+    /// that choose artwork, and the model's image files.
+    fingerprint: u64,
+    /// The settings half on its own, so flipping a switch rebuilds at once while
+    /// the disk is only re-read on the slower clock.
+    settings: u64,
+    /// When the files were last listed, so the probe runs about once a second
+    /// rather than sixty times.
+    looked: std::time::Instant,
+}
+
+#[derive(Default)]
+struct InstanceArtwork(HashMap<u64, Arc<ArtworkSet>>);
+
+/// Uploaded artwork by key, shared across every viewer: one pad's shell texture
+/// on two canvases is one texture, and a glyph is one texture for every part of
+/// that family. A `None` entry is an artwork that failed to load, so a broken
+/// file is not decoded again every second.
+#[derive(Default)]
+struct ArtworkCache(HashMap<String, Option<Arc<crate::model::texture::Artwork>>>);
+
+/// How much of a texture the model is drawn with is a uniform, so only turning
+/// the pass off or on belongs in the plan's fingerprint: which groups want
+/// artwork at all, and which of those are allowed the family's marks. The
+/// amounts (gloss, polish, how much artwork) are uniforms, read every frame,
+/// and never rebuild anything.
+fn artwork_settings(model: &str, finish: &crate::model::material::Finishes) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    model.hash(&mut h);
+    for f in finish.iter() {
+        (f.art > 0.001).hash(&mut h);
+        f.marks.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// How far inside the artwork a printed mark's own projection stays: the
+/// margin on each side that keeps a mark off the texture's edge (and therefore
+/// off whatever tiling an edge could reach). The glyphs land inset in their own
+/// box already, so this only has to absorb a part's side walls, which project
+/// into the same footprint as its face.
+const MARK_PAD: f32 = 0.06;
+
+/// The settings plus every image the model carries: a changed length or
+/// timestamp is a texture the user edited in place, which is the only way to
+/// notice without watching the disk every frame.
+fn artwork_fingerprint(
+    model: &str,
+    finish: &crate::model::material::Finishes,
+    listing: &[(String, u64, u64)],
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    artwork_settings(model, finish).hash(&mut h);
+    for (name, len, when) in listing {
+        name.hash(&mut h);
+        len.hash(&mut h);
+        when.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Decode, rasterize and upload one artwork: a file from the model's folder, or
+/// the pad family's own mark for a part, cut from the same SVG the mapping cards
+/// draw, or a legend word set in type. `g` is the group the part belongs to,
+/// which is what sizes a legend word (`material::legend_size`): a shoulder's
+/// lettering and a paddle's are not the same shape of problem.
+fn load_artwork(
+    device: &wgpu::Device,
+    queue: &Queue,
+    model: &str,
+    label: &str,
+    name: &str,
+    g: crate::model::material::MaterialGroup,
+) -> Option<Arc<crate::model::texture::Artwork>> {
+    let (w, h, rgba) = if name.starts_with("glyph:") || name.starts_with("text:") {
+        crate::model::texture::raster_family_mark(model, name, g)?
+    } else if name.ends_with(".svg") {
+        // A vector the user put in the folder: rasterized whole, never cut or
+        // recovered — the drawing's own alpha is the mark when it prints, and its
+        // own colours when it paints.
+        let bytes = model_file_bytes(model, name)?;
+        crate::model::texture::raster_svg(&bytes, 512)?
+    } else {
+        let bytes = model_file_bytes(model, name)?;
+        crate::model::texture::decode_image(&bytes)?
+    };
+    Some(Arc::new(crate::model::texture::upload(device, queue, label, &rgba, w, h)?))
+}
+
+/// Resolve which artwork each part of `model` draws with, uploading what is new,
+/// and hand back the set this frame binds. Called once a frame, but it re-lists
+/// the model's files at most once a second and uploads each image at most once
+/// per device, so the cost is a hash of a short list.
+fn prepare_artwork(
+    res: &mut CallbackResources,
+    device: &wgpu::Device,
+    queue: &Queue,
+    model: &LoadedModel,
+    instance: u64,
+    finish: &crate::model::material::Finishes,
+) -> Arc<ArtworkSet> {
+    use std::time::{Duration, Instant};
+    let detail_on = finish.iter().any(|f| f.art > 0.001);
+    let settings = artwork_settings(&model.name, finish);
+    if res.get::<InstanceArtwork>().is_none() {
+        res.insert(InstanceArtwork::default());
+    }
+    let slot = res.get_mut::<InstanceArtwork>().expect("just inserted");
+    if !detail_on {
+        // The detail pass is off: nothing is listed, rasterized, uploaded or
+        // bound, and every part draws with its plain colour.
+        let off = Arc::new(ArtworkSet {
+            parts: Vec::new(),
+            fingerprint: 0,
+            settings,
+            looked: Instant::now(),
+        });
+        slot.0.insert(instance, off.clone());
+        return off;
+    }
+    // The cheap way out: the settings are the same and the files were looked at
+    // a moment ago, so the plan still stands and no directory is touched.
+    if let Some(cur) = slot.0.get(&instance) {
+        if cur.settings == settings && cur.looked.elapsed() < Duration::from_secs(1) {
+            return cur.clone();
+        }
+    }
+    let listing = model_artwork_listing(&model.name);
+    let fingerprint = artwork_fingerprint(&model.name, finish, &listing);
+    if let Some(cur) = slot.0.get(&instance) {
+        if cur.fingerprint == fingerprint {
+            // Same files, same settings: only the clock moved. Keep the plan and
+            // its textures, and note when we last looked.
+            let kept = Arc::new(ArtworkSet {
+                parts: cur.parts.clone(),
+                fingerprint,
+                settings,
+                looked: Instant::now(),
+            });
+            slot.0.insert(instance, kept.clone());
+            return kept;
+        }
+    }
+    if res.get::<ArtworkCache>().is_none() {
+        res.insert(ArtworkCache::default());
+    }
+    let cache = res.get_mut::<ArtworkCache>().expect("just inserted");
+    let mut parts = Vec::with_capacity(model.parts.len());
+    for p in model.parts.iter() {
+        let group = crate::model::material::MaterialGroup::from_index(p.group);
+        let gkey = group.key();
+        let lname = p.name.to_ascii_lowercase();
+        // A group with no artwork wants none: its part binds the blank, and
+        // nothing is listed against it, decoded for it or uploaded for it.
+        let f = finish[p.group.min(crate::model::material::N_GROUPS - 1)];
+        if f.art <= 0.001 {
+            parts.push((None, false));
+            continue;
+        }
+        // What reaches the part, in the order the choices are made:
+        //
+        // 1. A file named for the PART or its GROUP paints it — that is what the
+        //    folder is for, and it wins over everything below, because putting a
+        //    texture on a part is how a user says "this part, this picture".
+        // 2. Otherwise, if the group prints at all: a file named `<part>@mark` /
+        //    `<group>@mark` PRINTS it — the artwork read as a shape in the print's
+        //    ink, which is how a sticker or a glyph of one's own lands on a button
+        //    without hiding the plastic under it — and failing that, the pad
+        //    family's own mark for that part, where a real pad carries one: a
+        //    drawing where it has a drawing, a printed word where it has a word
+        //    (`LB`, `SL`, `L4`).
+        let mut picked: Option<(String, bool)> = None;
+        let found = |stem: &str| {
+            ["png", "jpg", "jpeg", "webp", "bmp", "svg"]
+                .iter()
+                .find(|e| listing.iter().any(|(n, _, _)| *n == format!("{stem}.{e}")))
+                .map(|e| format!("{stem}.{e}"))
+        };
+        for stem in [
+            format!("textures/{lname}"),
+            format!("textures/{gkey}"),
+            lname.clone(),
+        ] {
+            if let Some(hit) = found(&stem) {
+                picked = Some((hit, false));
+                break;
+            }
+        }
+        if picked.is_none() && f.marks {
+            for stem in [
+                format!("textures/{lname}@mark"),
+                format!("textures/{gkey}@mark"),
+            ] {
+                if let Some(hit) = found(&stem) {
+                    picked = Some((hit, true));
+                    break;
+                }
+            }
+        }
+        if picked.is_none() && f.marks {
+            picked = crate::model::texture::builtin_mark_key(&model.name, &p.name, &p.vertices)
+                .map(|key| (key, true));
+        }
+        // Whether the source prints or paints rides along with the key, and is
+        // read out once here because the plan stores it beside the texture.
+        let print = picked.as_ref().is_some_and(|(_, pr)| *pr);
+        let art = picked.and_then(|(name, _printed)| {
+            let key = format!("{}/{name}", model.name);
+            if let Some(hit) = cache.0.get(&key) {
+                return hit.clone();
+            }
+            let up = load_artwork(device, queue, &model.name, &key, &name, group);
+            cache.0.insert(key, up.clone());
+            up
+        });
+        parts.push((art, print));
+    }
+    let set = Arc::new(ArtworkSet {
+        parts,
+        fingerprint,
+        settings,
+        looked: Instant::now(),
+    });
+    res.get_mut::<InstanceArtwork>()
+        .expect("inserted above")
+        .0
+        .insert(instance, set.clone());
+    set
+}
 
 /// ⭐ Everything `prepare` hands to `paint`, and the visibility measurement,
 /// PER VIEWER INSTANCE — for the same reason as [`ModelBuffers`].
@@ -1429,6 +1802,7 @@ impl CallbackTrait for MeshRenderState {
                 // and egui's single-sample pass when smoothing is off.
                 let pipeline = Arc::new(ControllerPipeline::new(
                     device,
+                    queue,
                     target_format(),
                     msaa,
                 ));
@@ -1438,6 +1812,19 @@ impl CallbackTrait for MeshRenderState {
             }
         };
 
+        // ── Detail artwork (per part) ──────────────────────────────────
+        // Resolved BEFORE the part buffers, because a part's texture is bound
+        // into its bind group: the plan's fingerprint is what says whether those
+        // buffers have to be rebuilt. Off, it costs nothing at all.
+        let artwork = prepare_artwork(
+            callback_resources,
+            device,
+            queue,
+            &self.model,
+            self.instance,
+            &self.live.finish,
+        );
+
         // ── Per-part GPU buffers, PER VIEWER (rebuilt when its model changes) ──
         if callback_resources.get::<ModelBuffers>().is_none() {
             callback_resources.insert(ModelBuffers::default());
@@ -1445,7 +1832,7 @@ impl CallbackTrait for MeshRenderState {
         let need_rebuild = callback_resources
             .get::<ModelBuffers>()
             .and_then(|m| m.0.get(&self.instance))
-            .map(|b| b.model != self.model.name)
+            .map(|b| b.model != self.model.name || b.artwork != artwork.fingerprint)
             .unwrap_or(true);
         if need_rebuild {
             let defaults = Uniforms::default_uniform();
@@ -1453,12 +1840,53 @@ impl CallbackTrait for MeshRenderState {
                 .model
                 .parts
                 .iter()
-                .map(|pd| PartBuffers::new(device, &pipeline, &pd.vertices, &defaults))
+                .enumerate()
+                .map(|(i, pd)| {
+                    // A printed mark rides its own projection rather than the
+                    // OBJ's unwrap (`texture::decal_uvs` says why); a painted
+                    // file texture keeps the coordinates the artist drew for it,
+                    // UNLESS that unwrap stacks the whole image on every face,
+                    // which paints the picture on all of them at once (`texture::
+                    // unwrap_stacks`), or the part has no coordinates at all.
+                    let printed = artwork.parts.get(i).is_some_and(|(_, pr)| *pr);
+                    let decal;
+                    let projected = printed || pd.uvs.is_empty()
+                        || crate::model::texture::unwrap_stacks(&pd.uvs);
+                    let uvs = if projected {
+                        decal = crate::model::texture::decal_uvs(&pd.vertices, MARK_PAD);
+                        &decal[..]
+                    } else {
+                        &pd.uvs[..]
+                    };
+                    let mut b = PartBuffers::new(
+                        device,
+                        &pipeline,
+                        &pd.vertices,
+                        uvs,
+                        // A part with no artwork binds the pipeline's blank and
+                        // gets a detail strength of 0, so the texel is never read.
+                        artwork.parts.get(i).and_then(|(a, _)| a.as_ref()).map(|a| a.view()),
+                        &defaults,
+                    );
+                    // The projection flattened the mesh, so the artwork it places
+                    // lands on both its sides: tell the shader which way the plane
+                    // faces or a glyph prints mirrored on the back of the button.
+                    b.decal = if projected {
+                        crate::model::texture::decal_plane(&pd.vertices)
+                    } else {
+                        [0.0; 4]
+                    };
+                    b
+                })
                 .collect();
             if let Some(m) = callback_resources.get_mut::<ModelBuffers>() {
                 m.0.insert(
                     self.instance,
-                    InstanceBuffers { model: self.model.name.clone(), parts },
+                    InstanceBuffers {
+                        model: self.model.name.clone(),
+                        artwork: artwork.fingerprint,
+                        parts,
+                    },
                 );
             }
         }
@@ -1706,6 +2134,45 @@ impl CallbackTrait for MeshRenderState {
                 center_radius: center_radius4,
                 fx: [0.0; 4],
                 fx2: [0.0; 4],
+                light: [
+                    self.live.light_dir[0],
+                    self.live.light_dir[1],
+                    self.live.light_dir[2],
+                    self.live.light_power,
+                ],
+                light2: [
+                    self.live.ambient,
+                    self.live.finish[g.min(crate::model::material::N_GROUPS - 1)].gloss,
+                    0.0,
+                    0.0,
+                ],
+                mat: {
+                    // Only a part whose group wants artwork, and actually has
+                    // it, gets a detail strength; the rest cost one bound texel
+                    // and no blending.
+                    let f = self.live.finish[g.min(crate::model::material::N_GROUPS - 1)];
+                    let has_art = artwork.parts.get(i).is_some_and(|(a, _)| a.is_some());
+                    [
+                        f.polish.clamp(0.0, 1.0),
+                        if has_art { f.art.clamp(0.0, 1.0) } else { 0.0 },
+                        if artwork.parts.get(i).is_some_and(|(_, print)| *print) { 1.0 } else { 0.0 },
+                        1.0,
+                    ]
+                },
+                // The ink a printed mark takes. A group that never chose one
+                // carries a zero flag, and the shader picks a tone of the part.
+                mark_tint: {
+                    let f = self.live.finish[g.min(crate::model::material::N_GROUPS - 1)];
+                    [
+                        f.mark_col[0].clamp(0.0, 1.0),
+                        f.mark_col[1].clamp(0.0, 1.0),
+                        f.mark_col[2].clamp(0.0, 1.0),
+                        if f.mark_col[3] > 0.0 { 1.0 } else { 0.0 },
+                    ]
+                },
+                // Which side of the part a projected mark belongs to, carried on
+                // the buffers (it is a property of the mesh, not of the settings).
+                decal: gpu_part.decal,
             };
             gpu_part.update_uniforms(queue, &uniforms);
             // Same matrix the draw uses, kept for the visibility test so its
@@ -1823,6 +2290,26 @@ impl CallbackTrait for MeshRenderState {
                         class.hatch_freq_px(),
                     ],
                     fx2: [sty_ghost.contour(), 0.0, 0.0, 0.0],
+                    // The same light, but a ghost is emissive seen through the
+                    // shell: no specular, no artwork, and `mat.w` 0 says so in
+                    // the shader, which is what keeps an occluded part's ghost
+                    // the flat class colour the effect is built on.
+                    light: [
+                        self.live.light_dir[0],
+                        self.live.light_dir[1],
+                        self.live.light_dir[2],
+                        self.live.light_power,
+                    ],
+                    // No gloss on a ghost: `mat.w` is 0, which zeroes the
+                    // highlight in the shader, so the slot carries nothing a
+                    // ghost could read.
+                    light2: [self.live.ambient, 0.0, 0.0, 0.0],
+                    mat: [0.0; 4],
+                    mark_tint: [0.0; 4],
+                    // A ghost has no artwork at all (`mat` is zero), so the plane
+                    // is irrelevant; leaving it off also keeps the ghost drawing
+                    // every face it is given.
+                    decal: [0.0; 4],
                 };
                 gpu_part.update_xray_uniforms(queue, &ghost);
                 ghosts.push((i, dist));
@@ -2406,6 +2893,9 @@ mod vis_tests {
         PartData {
             name: "quad".into(),
             vertices: Vec::new(),
+            // These tests read `samples` for the occlusion measure, never the
+            // mesh, so there are no UVs to keep in step with it.
+            uvs: Vec::new(),
             tri_count: 0,
             transform: Mat4::IDENTITY,
             group: 0,
@@ -2881,5 +3371,47 @@ mod model_choice_tests {
         // Each pad faces up, tipped toward the player and out to its own side.
         let (lu, ru) = (l.rot * Vec3::Y, r.rot * Vec3::Y);
         assert!(lu.z > 0.2 && lu.x < 0.0 && ru.x > 0.0, "{lu} {ru}");
+    }
+
+    /// The Steam Controller's rear paddles print their word on the hand their
+    /// mesh is actually on.
+    ///
+    /// SDL's numbers are no help to a reader: paddle1..4 run right-upper,
+    /// left-upper, right-lower, left-lower, so keying a mark off the bare numbers
+    /// (`paddle1` must be the left one, surely?) labels every paddle of a fork-
+    /// layout model on the wrong hand. The loader translates the names once
+    /// (`obj::SDL_PART_NAMES`), and the artwork is keyed off what comes out — so
+    /// this checks the mark against the geometry, with the pad's own left handed
+    /// to it by its left trackpad rather than assumed from an axis sign.
+    #[test]
+    fn steam_paddles_print_on_their_own_hand() {
+        let m = load_model_cached("Steam Controller").expect("bundled model loads");
+        let [Some(l), Some(r)] = m.touch_surfaces else { panic!("a surface per pad") };
+        for (part, want) in [
+            ("paddle_l1", "L4"),
+            ("paddle_l2", "L5"),
+            ("paddle_r1", "R4"),
+            ("paddle_r2", "R5"),
+        ] {
+            let p = m.parts.iter().find(|p| p.name == part).expect(part);
+            let pin = crate::model::material::icon_pin_for_part(part)
+                .unwrap_or_else(|| panic!("{part} carries no mark"));
+            let mark = crate::model::material::family_mark("Steam Controller", pin)
+                .unwrap_or_else(|| panic!("{part} ({pin}) has no mark to print"));
+            assert_eq!(mark, format!("text:{want}"), "{part} should print {want}");
+            // Which hand the mesh is on: the part's own assembled-space centroid,
+            // measured against the pad's trackpads rather than an assumed sign.
+            let x = p.centroid.x;
+            let nearer_left = (x - l.center.x).abs() < (x - r.center.x).abs();
+            assert_eq!(
+                nearer_left,
+                want.starts_with('L'),
+                "{part} prints {want}, but its mesh at x {:.2} sits on the other hand \
+                 (left trackpad at {:.2}, right at {:.2})",
+                x,
+                l.center.x,
+                r.center.x
+            );
+        }
     }
 }
