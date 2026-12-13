@@ -164,6 +164,95 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Fixed
 
+- **Hiding a wired controller no longer takes it away for good.** The first time
+  FlexInput hides a pad it replugs it in software — disable the devnode, re-enable it —
+  so a program that already had the pad open lets go of it. On a Steam Controller that
+  works, and the pad re-appears by itself. On every other pad it does not: measured on a
+  wired DualSense, the disable and the enable both answered `CR_SUCCESS`, Windows left the
+  node *started* with no problem code, and the pad still never came back to any program's
+  list — FlexInput's included — until it was unplugged by hand. A ladder of stronger
+  software steps was built and tried for exactly that case (find the node even as a
+  phantom, re-scan the nearest ancestor still in the tree, cycle the *interface* node the
+  collection sits under, remove the subtree and re-enumerate its parent), and none of it
+  helps: PnP considers the cycle a success. So the cycle now runs only on the Steam
+  Controller's ids, and every other pad is masked with its device node left exactly where
+  it is — the notice below is what those pads get instead. The replug is also skipped
+  unless HidHide reads back FlexInput's own whitelist entry: a hide with the app not
+  whitelisted still leaves handles that are open working, while the replug would have
+  closed them and barred the reopen — the app locking itself out of the pad it had just
+  hidden.
+- **A pad FlexInput could not put back now says so.** Hiding a controller is meant to
+  be invisible: the pad leaves the other programs' lists and keeps working here. When
+  the software replug that closes those other handles doesn't restore the device node,
+  the pad simply stops existing — in FlexInput, in games, everywhere — with no word
+  anywhere about why, and only the cable fixes it. The app is the one program that can
+  tell, since it is the one reading the pad, so it now checks: a node the helper
+  reports it could not restore is called out at once, and a node the helper believes it
+  restored is believed only once the pad is back in the device list some eight seconds
+  on. Either way a short notice appears at the bottom of the window — which pad, and to
+  unplug it and plug it back in — gone again after three seconds. Counting is by
+  vendor/product id and skips FlexInput's own virtual pads, which carry the same ids as
+  the pad they imitate, so a virtual pad standing in for the missing one is not taken as
+  the physical pad having come back. A pad that was masked **without** being cycled gets
+  the same notice right away, and most pads are now that case: the mask refuses the pad to
+  anything that opens it from here on, but a program already holding it open carries on
+  feeding the game beside FlexInput's own pad — the double input masking exists to stop —
+  and only re-plugging the controller ends that.
+- **Selecting a pad again no longer takes it away a second time.** The software replug
+  that closes what other programs had open on a pad was owed per *hide*, and the record
+  of what had been cycled was dropped as soon as the pad left the mask — so de-selecting
+  a Steam Controller and selecting it again cycled its device nodes a second time: the
+  pad vanished and came back again for no reason the user could see, and everything its
+  re-arrival triggers ran again. The record now lasts as long as the helper does, so one
+  pad is cycled at most once per FlexInput start. (The next start is owed a fresh cycle,
+  since whatever opened the pad in between is a different program's business.)
+- **The startup gyro measurement waits for a hidden Steam Controller to come back.**
+  Hiding a Steam Controller cycles its dongle's device nodes, which takes the pad out of
+  enumeration for a second or two. The connect-time measurement could begin in that
+  window, lose the pad mid-measure, and leave the gyro uncalibrated after startup with
+  nothing to say why. For that pad the prompt now starts in a first stage of its own —
+  the same card, reading **Taking exclusive control**, with the pad's name under it — and
+  only when FlexInput sees the controller back in its list does the usual "lay it flat"
+  stage begin, its timing restarting from that moment. No fuse runs during the wait, and
+  an apply that turns out to have cycled nothing for the pad drops the stage entirely, so
+  a pad is never left waiting for a hand-over that isn't coming. Every other pad gets the
+  plain prompt, which now also asks the pad to have been present and streaming for two
+  seconds first, so a controller that is merely flickering into the list is not measured
+  off a half-open handle. The Calibration window's own status line follows the stage
+  (**taking exclusive control of it · gyro paused**).
+- **A wired DualSense gets the output report its own descriptor declares.** The
+  rumble, lightbar, player LEDs and adaptive-trigger effects all went out as one
+  fixed 63-byte buffer, on the assumption that both Sony pads answer the same
+  wired report. They don't: a decoded descriptor from a real base pad (CFI-ZCT1W)
+  declares report `0x02` as 47 data bytes — 48 with the id — while a decoded
+  Edge's declares the same id as 63. The buffer was therefore 15 bytes longer
+  than the base pad's collection ever said it would carry, and a byte short of the
+  Edge's (which hidapi pads out for us). Linux's own PlayStation driver and SDL3
+  both send each pad the length it declares, so this does too, and a test pins the
+  two numbers to those descriptors.
+- **A pad on Bluetooth keeps its Bluetooth output report.** Which report the
+  feedback goes out as used to be decided by whichever input report parsed first.
+  A pad on a wireless link also streams a minimal report under id `0x01` — the id
+  the wired pad uses for its full state — and Windows pads every read up to the
+  collection's longest report, so it parsed and re-labelled a wireless pad as
+  wired. From then on that pad was handed `0x02` reports its collection does not
+  declare at all: one that reads perfectly and never rumbles, lights or clicks.
+  The link is now settled when the handle opens, from what hidapi says the device
+  is attached to, and only a `0x31` report — which no wired pad sends — may move
+  it.
+- **A pad that gets no feedback says why in the log.** Everything that could
+  explain "no haptics at all" was silent in a release build: the write's return
+  value was thrown away, a raw-HID handle that never opened was only mentioned in
+  a debug build, and nothing said which of the wired and wireless reports a pad
+  was being handed. Each pad now names the report its feedback goes out as once
+  per open, a refused write is said once per pad and then at most every 30
+  seconds, and a failed open names its reason with the same rate limit — that its
+  motion sensors, touchpad, rumble, lightbar and adaptive triggers stay
+  unreachable as a result. SDL notes once per pad when it hands a pad to the
+  native reader, which is what separates "nothing saw this pad" from "the native
+  reader failed on it", and a Bluetooth pad whose data-path write is refused is
+  asked again over the control pipe, which is the form a link with no interrupt
+  OUT endpoint uses.
 - **A rear paddle's word stands the way the rest of the pad's printing does.** The
   plane a mark is flattened onto comes from the part's own facing, but which way
   is UP inside that plane was decided by how steep the face happened to be: a

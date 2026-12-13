@@ -745,14 +745,101 @@ The loop it can fall into, and the three guards:
 | The mask rides out a gap of a few seconds, so the pad's return is no apply at all | `settings_window::HIDHIDE_BLIP_GRACE` (+ `hidhide_sticky` for longer gaps) |
 | The replug is owed once per **hide**, not once per apply: ids this helper already cycled are not cycled again | `server::HidHideApplied::cycled`, `ids_to_replug` |
 | The slot survives its handle dying (1.5 s of reopens) instead of ending, so the pad is out of the list for less time | `steam_controller::GONE_RETRY` |
+| The cycle is checked and escalates: re-enable → re-scan the nearest ancestor → cycle the interface node above the collection → remove the node's subtree and re-enumerate its parent, each rung traced with what Windows answered | `orchestrator::replug_devnode`, `CycleReport`, `revive_into`, `rescan_into`, `interface_node_above` |
+| …and it is run ONLY on the Steam Controller's ids, because on anything else it takes the pad away for good; every other freshly masked pad is reported as `hand_replug` and the user is asked to re-connect it | `server::cycle_reaches_this_pad`, `server::ids_to_replug`, `server::ids_needing_a_hand_replug`, `settings_window::hand_replug_notice_text` |
+| One pad is cycled at most once per FlexInput session: the record survives the pad leaving the target set, so de-selecting and re-selecting does not take it away again | `server::cycled_record`, `HidHideApplied::cycled` |
+| The connect-time gyro measurement waits out the cycle instead of starting on a pad that is on its way out: the prompt's first stage is "Taking exclusive control", and it is the app — seeing the pad back in the list — that ends it | `settings_window::TakeoverWatch`, `note_takeover`, `takeover_stage`, `warmup_overlay::Takeover`, `Match::waiting` |
+| That ladder is retried on later applies and at teardown for ids FlexInput cycled, finding the node even when Windows left it a *phantom* (out of the tree, still remembered) | `orchestrator::devnode_needs_help`, `revive_devnode`, `locate_devnode(…, true)` |
+| No cycle at all unless HidHide took FlexInput's whitelist entry, so a hide cannot cut the app off from the pad it hid | `server::handle_hidhide_apply` (`whitelisted`) |
+| The app, not the helper, decides whether the pad came back (the helper cannot see what is being read), and says so: a stuck node or a pad still missing 8 s on gets a 3-second notice asking for a physical replug | `settings_window::poll_hidhide_replug`, `poll_hidhide_cycled`, `chrome::draw_notices` |
 
 Only `HID\…` nodes are ever cycled: HidHide masks those, and a `USB\…` composite
-parent takes every interface under it down with it.
+parent takes every interface under it down with it. A **wired** Sony pad would be
+cycled by that rule on its own: measured on two of them, its node is
+`HID\VID_054C&PID_0CE6&MI_03\8&…` and `HID\VID_054C&PID_0DF2&MI_03\4&…` — with no
+`&ColNN`, because that interface describes one top-level collection, so the
+collection's PDO *is* the interface's HID child. It is not cycled, because the cycle
+does not survive contact with a wired composite's child. The measurement, on the
+owner's own pad, two runs in a row:
+
+```
+[helper] hidhide: replugged newly hidden HID\VID_054C&PID_0CE6&MI_03\8&E0337B5&0&0000:
+         back up after re-enabled — disable -> CR_SUCCESS | enable -> CR_SUCCESS
+[helper] hidhide apply: active=true hidden=2 (was_active=true, replugged=1, stuck=0) whitelist=true
+```
+
+Windows considers that cycle a complete success: the node is present, `DN_STARTED`,
+problem code 0, and every rung of the ladder below the first was never even reached.
+The pad is nevertheless gone from FlexInput's list for good, and only a physical
+re-plug brings it back — so no rung, phantom lookup or subtree removal, is going to
+fix it, and the honest answer is the notice that says so. The instance id itself is not
+the problem either: `8&E0337B5` was stable across sessions and across physical
+re-plugs. Why the pad's HID face does not come back to be read behind a node Windows
+insists is running is still unexplained; the `hand_replug` path exists because it has
+to be, not because it was understood.
+
+The escalation ladder stays for the Steam Controller, whose nodes it has always brought
+back. Whether a wired pad's face can be re-published at all without hands on the cable
+is an open question; §9 covers the other thing tried for this problem (an exclusive
+HID open instead of a mask).
 
 ⚠️ The set of nodes is decided by the hardcoded `0x28DE:0x1302..=0x1305` range, so a
 new dongle PID outside it hides ONE node — as likely as not an empty pad slot — leaves
 the pad open to Steam, and gets the pad grabbed and dropped repeatedly. Check the USB
 ids of a report before reading the reader. See *Steam Controller (2026) Backend* above.
+
+### 9. Masking cannot be replaced by opening the pad exclusively
+
+Ran this to the ground on real hardware rather than reasoning about it
+(`crates/devices/src/bin/hid_exclusive_probe.rs`). The claim being tested was that
+Windows already has exclusive locks on HID reports and only hidapi fails to ask for
+one. **The mechanism is real:** `CreateFileW(…, dwShareMode = 0, …)` on a HID
+top-level collection's PDO is accepted when nobody holds it, and every later open of
+that same collection then fails with `ERROR_SHARING_VIOLATION` (32) — shared,
+read-only, or another exclusive, from another process as much as from the same one.
+And hidapi is indeed the part that does not support it: `windows/hid.c`'s
+`open_device` hardcodes `FILE_SHARE_READ|FILE_SHARE_WRITE`, and its enumeration
+opens every interface it is listing and `continue`s past any it cannot open — so a
+locked collection also disappears from other programs' device *lists* (measured: a
+second process's hidapi enumeration lost the locked `…&Col04` and kept its five
+siblings). That masking is only as wide as hidapi, though: at the PnP level the node
+is untouched — `Get-PnpDevice` still reports the locked `HID\…&COL04` as `OK` — so an
+enumerator that asks SetupAPI instead of opening each interface (DirectInput, raw
+input) still sees the pad, and sees one it cannot open.
+
+It still cannot replace HidHide, for two reasons:
+
+- **The first opener decides.** Share bits are recorded at open time, so anyone who
+  already holds the pad shared makes FlexInput's exclusive open fail with 32 — measured
+  exactly that way on the wired Sony pad here, with FlexInput (its own hidapi handles)
+  and Steam running. Getting a pad back from a handle that is already open needs the
+  devnode replug (the thing that loses wired pads, §8) or a filter driver, so an
+  exclusive lock only covers the case where FlexInput wins that race.
+- **The lock locks FlexInput out too.** A pad FlexInput reads has more than one open
+  on it already: `gyro.rs` holds a hidapi handle for motion, and the haptics paths
+  open it again. Those are certainly refused a lock — measured in step [3] of the
+  probe, in the same process as well as another — and hidapi's own enumeration drops
+  the locked collection from the list (step [5]), so the app would lose the pad from
+  its own view of it. Single-owner HID — one exclusive handle serving input, motion
+  and haptics — would have to exist first. Whether `Windows.Gaming.Input`
+  (what `gilrs` reads a Sony pad through) opens the PDO at all, and so is refused too,
+  was NOT settled: the pad on this bench is always held by FlexInput and Steam first,
+  so step [4] only reports that the target is not a free gamepad.
+
+So at best an exclusive open is a *best-effort extra* (no driver, no elevation, and it
+really does mask from hidapi/SDL consumers), never a substitute: it cannot hide the
+XUSB/XInput face, it is only a mask to the extent a consumer enumerates by opening
+(SetupAPI still reports a locked node `OK`), and it adds a failure mode HidHide does
+not have — any other program that manages to lock a pad first takes it away from
+FlexInput entirely, with no IOCTL to undo what it did.
+
+Run it with the pad free, or it measures the race instead of the mechanism:
+
+```
+cargo run -p flexinput-devices --bin hid_exclusive_probe -- 054C:0DF2   # VID:PID, VID:PID#n or VID:PID@Col04
+cargo run -p flexinput-devices --bin hid_exclusive_probe -- --all       # what hidapi will list, unfiltered
+cargo run -p flexinput-devices --bin hid_exclusive_probe -- 0457:0819@Col04 --hold 12  # sit on one PDO for a second process
+```
 
 ---
 

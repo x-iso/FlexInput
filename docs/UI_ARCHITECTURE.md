@@ -1069,21 +1069,89 @@ virtual one, and the pad's return reads as a fresh hide.
 
 HidHide stops programs *opening* a device; a program that already has it open keeps
 reading. Steam opens a Steam Controller puck the moment it can see it, so the first
-hide of a pad is followed by a software replug of each node it hides — disable the
-devnode, re-enable it (the reorder watchdog file re-enables it if the helper dies
-mid-cycle), which closes every handle; the hide then admits only FlexInput. That is
-why a Steam Controller on a puck visibly disappears once, right after it is hidden.
+hide of a Steam Controller is followed by a software replug of each node it hides —
+disable the devnode, re-enable it (the reorder watchdog file re-enables it if the
+helper dies mid-cycle), which closes every handle; the hide then admits only FlexInput.
+That is why a Steam Controller on a puck visibly disappears once, right after it is
+hidden.
+
+No other pad gets that cycle. It was tried on a wired DualSense and it does not come
+back: the disable and the enable both answered `CR_SUCCESS`, Windows left the node
+started with problem code 0, and the pad never re-appeared in any program's list until
+it was unplugged — with the escalation below already in place (§8 of
+`DEVICES_REFERENCE.md`). So a pad the cycle is not known to reach is masked and left
+physically alone, and the app asks the user to re-connect it, because the mask only
+binds from the next open onwards.
 
 The replug takes the pad out of enumeration for a second, so "the first time it hides
 it" is measured per *hide*, not per *apply*:
 
-- `HidHideApplied::cycled` — the ids this helper has already replugged, carried while
-  the app still hides them. A pad the user shows and hides again is a fresh hide and
-  is owed the replug.
-- `ids_to_replug()` — physical `HID\…` nodes only: those are what HidHide masks, and
-  cycling a `USB\…` composite parent takes every interface under it down with it.
+- `HidHideApplied::cycled` — the ids this helper has already replugged, for the whole
+  session. One pad is cycled at most once per FlexInput start: de-selecting it and
+  selecting it again is the same pad, not a fresh grab by anyone, and a second cycle
+  only makes it vanish a second time (and restarts whatever its re-arrival triggers).
+  The next FlexInput start, and so the next helper, is owed a fresh cycle.
+- `ids_to_replug()` — physical `HID\…` nodes only, and only a Steam Controller's
+  (`cycle_reaches_this_pad`, the `0x28DE:0x1302..=0x1305` ids `instance_ids_to_hide`
+  already keys on): those are what HidHide masks, cycling a `USB\…` composite parent
+  would take every interface under it down with it, and no pad outside that range has
+  ever survived a cycle.
+- `ids_needing_a_hand_replug()` — the other half of a fresh hide: masked, not cycled,
+  handed back to the app as `hand_replug` so it can ask the user for the re-connect.
+  Excludes ids already in `cycled`, so the ask does not repeat every apply.
 - `HIDHIDE_BLIP_GRACE` — the app keeps the mask over the gap, so the pad's return
   needs no apply at all.
+
+The cycle is then **checked**, because a node left not running is a controller every
+program believes was unplugged for good — including FlexInput, whose own reading
+handle sits on that node:
+
+- `replug_devnode` returns a `CycleReport` — the rung that worked, one traced line per
+  rung with the CfgMgr32 code Windows answered, and how the node reads at the end —
+  rather than a bool. `revive_into` escalates: clear the disable → ask the nearest
+  ancestor still in the tree to re-scan its children (`CM_Reenumerate_DevNode`) → cycle
+  the **interface** node the collection sits under (`USB\…&MI_03`), which is what
+  plugging that one interface out and back in amounts to → take the node's subtree out
+  outright (`CM_Query_And_Remove_SubTreeW`) and re-enumerate its parent, which is the
+  strongest thing software can do to a device that is still physically attached. This
+  ladder was built for the wired-Sony case and measured against it: it changes nothing,
+  because Windows reports every rung successful while the pad is gone — which is why the
+  cycle is now limited to the Steam Controller rather than escalated further.
+- The node lookup in the recovery is `CM_LOCATE_DEVNODE_PHANTOM`, not `NORMAL`. Taking
+  a wired composite's HID child down can leave it *phantom* — remembered by Windows,
+  gone from the tree — and a NORMAL lookup cannot find such a node, so every attempt to
+  re-enable it reported "no such device" and the pad stayed gone until the cable was
+  moved. That is the difference between "disabled" and "gone", and it is why the last
+  escalation step exists.
+- `devnode_needs_help` gates the retry: Windows still knows the node and it is not
+  running. A pad that was unplugged or switched off has no node to find, so it is left
+  to come back on its own. The retry runs on later applies and at teardown, and only for
+  ids in `cycled` — a node the user disabled by hand is never re-enabled behind them.
+- The replug is skipped unless HidHide read back the whitelist entry for FlexInput's
+  own exe. A hide without the app in the whitelist leaves already-open handles working,
+  while a replug would close them and bar the reopen — the app locking itself out of
+  the pad it just hid, silently.
+- The apply's reply carries `cycled` (the nodes it replugged), `stuck` (the ones no rung
+  restored) and `hand_replug` (the pads it masked without touching). The app acts on all
+  three, because only the app is the program that reads the pad: `stuck` and
+  `hand_replug` are reported at once, and a `cycled` node is believed only once the pad
+  is back in the device list some 8 s later (`poll_hidhide_replug`, `poll_hidhide_cycled`,
+  counting by ids and skipping FlexInput's own virtuals, which share the pad's ids).
+  Either way out puts a 3-second notice (`chrome::draw_notices`, `NOTICE_LIFETIME`) asking
+  for a physical replug, and the helper log carries the tree before and after each cycle
+  (`devnode_chain_text`) plus the ids it masked without cycling.
+- The connect-time gyro measurement does not start on a pad that is on its way out.
+  `reconcile_hidhide` notes a Steam Controller newly under the mask (`note_takeover`,
+  `TakeoverWatch`) and the warm-up prompt for that pad starts in its **waiting stage**
+  (`warmup_overlay::Takeover`, `Match::waiting`): the card says "Taking exclusive
+  control", nothing is sampled or armed, and no fuse is running — the wait is ended by
+  the app, not by a timeout. `takeover_stage` confirms the note from the apply's reply
+  (an apply that cycled no node of this pad drops it, so a prompt never waits for a
+  hand-over that is not coming), then watches for a physical device with those ids back
+  in the list (`own_virtual_device_ids` keeps FlexInput's own persona out of that) and
+  hands the prompt its normal stage, restarting `started` so the wait did not spend the
+  fuse. Other pads get the plain prompt, plus `CONNECT_CALM` (2 s continuously present)
+  so a pad flickering into the list is not measured off a half-open handle.
 
 Without all three the loop closes on itself: replug → pad out of enumeration → the
 target set is empty, so our entries leave the blacklist → Steam has the pad again →
@@ -1099,7 +1167,13 @@ sits on one of them.
 - The blacklist is **merged**: the helper drops only its own previous entries (plus
   the `keep_on_exit` ids the app hands back as `release`) and never clobbers entries a
   user set with other tools.
-- FlexInput's own exe is whitelisted, so it keeps reading what it hides. HidHide's
+- FlexInput's own exe is whitelisted, so it keeps reading what it hides. The path
+  written is `QueryFullProcessImageNameW` with flag 1 (the native
+  `\Device\HarddiskVolumeN\…` form), the same form `process_list` reports other
+  processes by, so both sides of the UI's comparisons agree. The helper only checks
+  that HidHide **read the entry back**, which proves the IOCTL took, not that the
+  driver will match the entry to this process — a hide without a matching entry is
+  still harmless while handles stay open, so what the check protects is the replug. HidHide's
   per-app whitelist does not retroactively open handles a process opened before it
   was whitelisted — that is the "reads nothing, with no error" case the Steam
   Controller reader handles by opening again.
