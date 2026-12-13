@@ -10,6 +10,10 @@ use crate::dualsense_haptic;
 const SONY_VID: u16 = 0x054C;
 const DS4_PIDS: &[u16] = &[0x05C4, 0x09CC];
 const DUALSENSE_PIDS: &[u16] = &[0x0CE6, 0x0DF2]; // standard + DualSense Edge
+/// The Edge, by product id: it reports the same ids over USB and Bluetooth, and
+/// it is the one Sony pad whose `0x02` output report is 63 data bytes rather
+/// than 47 — see `build_dualsense_usb_out`.
+const DUALSENSE_EDGE_PID: u16 = 0x0DF2;
 const SWITCH_VID: u16 = 0x057E;
 const SWITCH_PRO_PID: u16 = 0x2009;
 
@@ -40,6 +44,13 @@ const SWITCH_ACCEL_G_PER_LSB: f32 = 8.0 / 32767.0;
 
 // Retry open no more than once per N seconds to avoid hammering HidHide.
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
+/// How often one pad's output-report trouble may be repeated in the log. Open
+/// retries run every `RETRY_INTERVAL` and the flush loop runs at the polling
+/// rate, so both the failure and its reason are said once and then at most this
+/// often — a pad that can't be opened, or whose reports are refused, has to be
+/// visible in a release build's log without filling it.
+const ERR_REPEAT: Duration = Duration::from_secs(30);
 
 /// A stalled handle (open, reads succeed, but no report parses) is logged at 2s
 /// but only auto-reopened after this longer window — comfortably past the Switch
@@ -296,7 +307,7 @@ impl HidReading {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Connection {
     Usb,
     Bt,
@@ -389,6 +400,10 @@ struct HidEntry {
     /// recovery is logged once, not every poll.
     last_report_at: std::time::Instant,
     stalled: bool,
+    /// Last time a rejected output report was reported (see `hid_write`), and
+    /// whether the report this handle now uses has been named in the log once.
+    write_err_at: Option<Instant>,
+    out_report_logged: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -676,6 +691,9 @@ pub struct GyroManager {
 struct OpenedDevice {
     device: HidDevice,
     kind_tag: KindTag,
+    /// DualSense only: which link the pad came in on, as hidapi says. Decides
+    /// the output report the pad will accept (see `open_and_init`).
+    connection: Option<Connection>,
     /// Switch Pro only: SPI calibration + subcommand counter from the init
     /// handshake (run to completion on the worker).
     calib: Option<SwitchProCalib>,
@@ -694,10 +712,38 @@ fn open_worker(
     jobs: mpsc::Receiver<(u16, u16, usize)>,
     done: mpsc::Sender<((u16, u16, usize), Option<OpenedDevice>)>,
 ) {
+    // A pad whose handle never opens says so once, then at most every
+    // `ERR_REPEAT`: the I/O loop re-asks every `RETRY_INTERVAL` while the key
+    // stays dark. The reason used to be printed only in a debug build, so
+    // "this pad has no raw-HID handle, therefore no motion sensors, no
+    // touchpad and no way to send it rumble, lightbar or trigger effects" was
+    // invisible in the field — and it is the first question the "no haptics at
+    // all" and "the pad was not detected" reports need answered.
+    let mut last_err: HashMap<(u16, u16, usize), Instant> = HashMap::new();
     while let Ok((vid, pid, idx)) = jobs.recv() {
-        let opened = open_and_init(&api, vid, pid, idx);
-        if done.send(((vid, pid, idx), opened)).is_err() {
-            break; // manager dropped — exit the thread
+        match open_and_init(&api, vid, pid, idx) {
+            Ok(opened) => {
+                if done.send(((vid, pid, idx), Some(opened))).is_err() {
+                    break; // manager dropped — exit the thread
+                }
+            }
+            Err(reason) => {
+                let now = Instant::now();
+                if last_err
+                    .get(&(vid, pid, idx))
+                    .is_none_or(|at| now.duration_since(*at) >= ERR_REPEAT)
+                {
+                    last_err.insert((vid, pid, idx), now);
+                    eprintln!(
+                        "[gyro] {vid:04X}:{pid:04X} idx={idx}: no raw-HID handle ({reason}) — its \
+                         motion sensors, touchpad, rumble, lightbar and adaptive triggers stay \
+                         unreachable",
+                    );
+                }
+                if done.send(((vid, pid, idx), None)).is_err() {
+                    break;
+                }
+            }
         }
     }
 }
@@ -742,7 +788,7 @@ impl GyroManager {
                     let kind = match o.kind_tag {
                         KindTag::Ds4 => DeviceKind::Ds4,
                         KindTag::DualSense => DeviceKind::DualSense {
-                            connection: None,
+                            connection: o.connection,
                             bt_seq: 0,
                             lightbar_set_up: false,
                             #[cfg(any(windows, target_os = "linux"))]
@@ -770,6 +816,8 @@ impl GyroManager {
                             spike: SpikeFilter::new(),
                             last_report_at: Instant::now(),
                             stalled: false,
+                            write_err_at: None,
+                            out_report_logged: false,
                         },
                     );
                 }
@@ -937,7 +985,7 @@ impl GyroManager {
         // it doesn't see a host report for ~5 s; 1 s is conservative.
         const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
         let now = std::time::Instant::now();
-        for entry in self.devices.values_mut() {
+        for (&(vid, pid, idx), entry) in self.devices.iter_mut() {
             if !entry.output_active {
                 continue;
             }
@@ -973,11 +1021,16 @@ impl GyroManager {
             // flutter). Stamping `last_sent = None` forces a resend next tick.
             let mut force_continuous = false;
             let HidEntry {
-                device, kind, out, ..
+                device,
+                kind,
+                out,
+                write_err_at,
+                out_report_logged,
+                ..
             } = entry;
             match kind {
                 DeviceKind::Ds4 => {
-                    hid_write(device, &build_ds4_usb_out(out));
+                    hid_write(device, &build_ds4_usb_out(out), vid, pid, idx, false, write_err_at);
                 }
                 DeviceKind::DualSense {
                     connection,
@@ -994,12 +1047,32 @@ impl GyroManager {
                         Some(Connection::Bt) => {
                             let pkt = build_dualsense_bt_out(out, *bt_seq, setup);
                             *bt_seq = bt_seq.wrapping_add(1) & 0x0F;
-                            hid_write(device, &pkt);
+                            name_output_report(
+                                out_report_logged,
+                                vid,
+                                pid,
+                                idx,
+                                "the Bluetooth output report 0x31 (78 bytes, CRC-sealed)",
+                            );
+                            hid_write(device, &pkt, vid, pid, idx, true, write_err_at);
                         }
-                        // USB (or unknown — default to USB report which is what
-                        // the firmware accepts when the device is on interface 3).
+                        // USB (or unknown — default to the wired report, which is
+                        // what a pad on the USB HID interface accepts).
                         _ => {
-                            hid_write(device, &build_dualsense_usb_out(out, setup));
+                            let mut buf = [0u8; DS_OUT_USB_MAX];
+                            let edge = pid == DUALSENSE_EDGE_PID;
+                            let n = build_dualsense_usb_out(out, setup, edge, &mut buf);
+                            name_output_report(
+                                out_report_logged,
+                                vid,
+                                pid,
+                                idx,
+                                &format!(
+                                    "the wired output report 0x02 ({n} bytes, {})",
+                                    if edge { "Edge layout" } else { "base layout" }
+                                ),
+                            );
+                            hid_write(device, &buf[..n], vid, pid, idx, false, write_err_at);
                             #[cfg(any(windows, target_os = "linux"))]
                             {
                                 // HD haptics over the USB audio endpoint: synthesize
@@ -1040,17 +1113,17 @@ impl GyroManager {
                     }
                     let (pkt, am) = switch_rumble_report(out, *packet_counter);
                     *packet_counter = packet_counter.wrapping_add(1);
-                    hid_write(device, &pkt);
+                    hid_write(device, &pkt, vid, pid, idx, false, write_err_at);
                     // When AM is active the packet changes every tick even with steady
                     // inputs, so force continuous re-send (bypass the unchanged-skip).
                     force_continuous = am;
                 }
             }
             // Record what we just wrote so the next iteration can skip
-            // if nothing's changed. If the hid_write failed (debug logs
-            // it; release silently swallows) we still record — re-trying
-            // every 2 ms buys nothing, and the heartbeat will re-send
-            // within a second anyway.
+            // if nothing's changed. A write that came back refused is logged
+            // (once per pad, then at most every `ERR_REPEAT` — see `hid_write`)
+            // and still recorded: re-trying every 2 ms buys nothing, and the
+            // heartbeat re-sends within a second anyway.
             entry.last_sent = if force_continuous {
                 None
             } else {
@@ -1124,12 +1197,17 @@ pub(crate) fn gamepad_device_list_of(api: &HidApi, vid: u16, pid: u16) -> Vec<hi
 /// and `open_path` hold the shared api lock only briefly; the Switch Pro init
 /// handshake (~600 ms worst case over Bluetooth: USB-probe timeout +
 /// subcommand acks + four SPI calibration reads) runs with the lock RELEASED
-/// so nothing else queues behind it. Returns `None` on open failure or a
-/// failed handshake — callers treat both as a rate-limited retry.
-fn open_and_init(api: &Arc<Mutex<HidApi>>, vid: u16, pid: u16, idx: usize) -> Option<OpenedDevice> {
-    let kind_tag = classify(vid, pid)?; // bail early for non-PS/Switch VID/PID
-    let (device, path) = {
-        let guard = api.lock().ok()?;
+/// so nothing else queues behind it. The error it returns is the reason the
+/// pad has no handle, for the worker to put in the log.
+fn open_and_init(
+    api: &Arc<Mutex<HidApi>>,
+    vid: u16,
+    pid: u16,
+    idx: usize,
+) -> Result<OpenedDevice, String> {
+    let kind_tag = classify(vid, pid).ok_or("not a pad this parser reads")?; // non-PS/Switch ids
+    let (device, path, connection) = {
+        let guard = api.lock().map_err(|_| "hidapi's lock is poisoned".to_string())?;
         // Real devices only: a virtual pad, ours (ROOT-enumerated `HIDCLASS`/
         // `HIDMAESTRO` path) or another HIDMaestro program's, must never be a
         // gyro/HID target. Excluding them here — combined with the real-only
@@ -1153,20 +1231,31 @@ fn open_and_init(api: &Arc<Mutex<HidApi>>, vid: u16, pid: u16, idx: usize) -> Op
             paths.get(idx).map(|p| p.path())
         );
 
-        let info = paths.get(idx)?;
+        let info = paths.get(idx).ok_or_else(|| {
+            format!(
+                "hidapi lists {} gamepad interface(s) for this VID/PID and none of them is #{}",
+                paths.len(),
+                idx
+            )
+        })?;
+        // Which link the pad came in on, from hidapi. It decides the output
+        // report the pad will accept — a pad on Bluetooth declares `0x31` (and
+        // `0x32`) and has no wired `0x02` output report at all — so this has to
+        // be settled before the first report is written, not inferred from
+        // whichever report id happened to arrive first.
+        let connection = match info.bus_type() {
+            hidapi::BusType::Bluetooth => Some(Connection::Bt),
+            hidapi::BusType::Usb => Some(Connection::Usb),
+            _ => None,
+        };
         // A pad FlexInput hides from games opens through its private node.
         #[cfg(target_os = "linux")]
         let open_at = crate::linux_hide::reachable(info.path());
         #[cfg(not(target_os = "linux"))]
         let open_at = info.path();
         match guard.open_path(&open_at) {
-            Ok(d) => (d, info.path().to_string_lossy().into_owned()),
-            Err(e) => {
-                #[cfg(debug_assertions)]
-                eprintln!("[gyro] open_path failed: {e}");
-                let _ = e;
-                return None;
-            }
+            Ok(d) => (d, info.path().to_string_lossy().into_owned(), connection),
+            Err(e) => return Err(format!("open_path: {e}")),
         }
     };
     // Outside the api lock: a CfgMgr32 (or sysfs) lookup, nothing hidapi needs.
@@ -1176,15 +1265,17 @@ fn open_and_init(api: &Arc<Mutex<HidApi>>, vid: u16, pid: u16, idx: usize) -> Op
         .flatten();
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = path;
-    device.set_blocking_mode(false).ok()?;
+    device
+        .set_blocking_mode(false)
+        .map_err(|e| format!("set_blocking_mode: {e}"))?;
 
-    // On Windows, DualSense/DS4 LED output (report 0x02) is only processed by
-    // the firmware when sent to interface 0 — but that interface is owned
-    // exclusively by the Windows HID class driver and cannot be opened from
-    // userspace. All LED/lightbar control is therefore unavailable on Windows
-    // unless a WinRT (Windows.Gaming.Input) path is implemented in the future.
-    // Trigger effects and rumble go to interface 3 (the accessible IMU interface)
-    // and the firmware processes those fields on that interface.
+    // The pad's one HID interface (the wired composite carries audio on
+    // interfaces 0-2 and the gamepad on 3) declares both the input report we
+    // read and the `0x02` output report, with an interrupt OUT endpoint — so
+    // rumble, the lightbar, the player LEDs and the trigger effects are all
+    // reachable from here; see `build_dualsense_usb_out` for the length each
+    // pad asks for. On Bluetooth the same features ride the `0x31` report,
+    // CRC-sealed — see `build_dualsense_bt_out`.
     let mut packet_counter = 0u8;
     let mut calib = None;
     if matches!(kind_tag, KindTag::SwitchPro) {
@@ -1201,12 +1292,13 @@ fn open_and_init(api: &Arc<Mutex<HidApi>>, vid: u16, pid: u16, idx: usize) -> Op
         #[cfg(not(target_os = "linux"))]
         let kernel_set_up = false;
         if !init_switch_pro(&device, &mut packet_counter, &mut calib, kernel_set_up) {
-            return None;
+            return Err("the Switch Pro init handshake failed".to_string());
         }
     }
-    Some(OpenedDevice {
+    Ok(OpenedDevice {
         device,
         kind_tag,
+        connection,
         calib,
         packet_counter,
         #[cfg(any(windows, target_os = "linux"))]
@@ -1297,11 +1389,62 @@ fn instance_path_is_virtual(path: &str) -> bool {
     up.contains("HIDCLASS") && !up.contains("VID_")
 }
 
-fn hid_write(device: &HidDevice, data: &[u8]) {
+/// Say once per open what shape the feedback for this pad is taking. Every
+/// "it gets no haptics at all" report turns on whether the pad was treated as
+/// wired or wireless and how long the report was, and none of it used to be
+/// visible anywhere.
+fn name_output_report(seen: &mut bool, vid: u16, pid: u16, idx: usize, what: &str) {
+    if *seen {
+        return;
+    }
+    *seen = true;
+    eprintln!("[gyro] {vid:04X}:{pid:04X} idx={idx}: feedback goes out as {what}");
+}
+
+fn hid_write(
+    device: &HidDevice,
+    data: &[u8],
+    vid: u16,
+    pid: u16,
+    idx: usize,
+    bt: bool,
+    err_at: &mut Option<Instant>,
+) {
     // A failed write is expected and benign when the device is unplugged mid-flush
     // (the flush loop keeps running until the next enumerate drops the handle), so
-    // it's silently swallowed — logging here spammed once per write on disconnect.
-    let _ = device.write(data);
+    // it's not logged at the polling rate. But a report refused while the pad sits
+    // on the desk is exactly the "no haptics" report, and it used to be silent in a
+    // release build: say it once, then at most every `ERR_REPEAT`.
+    let Err(e) = device.write(data) else { return };
+    // A wired pad has an interrupt OUT endpoint, and `hid_write` is documented
+    // as putting the buffer there (the wired DualSense's HID interface has one,
+    // endpoint 0x03). A Bluetooth link has no such endpoint, and there the same
+    // report goes out as a control-pipe Set_Report — hidapi's explicit form of
+    // which is `send_output_report`. Try it before calling the write lost: over
+    // a Bluetooth link a failed interrupt-pipe write is just as likely to be
+    // Windows' path not having one as the pad being gone.
+    if bt && device.send_output_report(data).is_ok() {
+        let now = Instant::now();
+        if err_at.is_none_or(|at| now.duration_since(at) >= ERR_REPEAT) {
+            *err_at = Some(now);
+            eprintln!(
+                "[gyro] {vid:04X}:{pid:04X} idx={idx}: report {:#04X} ({} bytes) refused over \
+                the data path ({e}); it went through the control pipe instead",
+                data[0],
+                data.len(),
+            );
+        }
+        return;
+    }
+    let now = Instant::now();
+    if err_at.is_none_or(|at| now.duration_since(at) >= ERR_REPEAT) {
+        *err_at = Some(now);
+        eprintln!(
+            "[gyro] {vid:04X}:{pid:04X} idx={idx}: output report {:#04X} ({} bytes) refused: {e}",
+            data[0],
+            data.len(),
+        );
+    }
 }
 
 // ── Switch Pro initialisation ─────────────────────────────────────────────────
@@ -1849,7 +1992,19 @@ fn parse_dualsense(buf: &[u8], connection: &mut Option<Connection>) -> Option<Hi
         0x31 if buf.len() >= 78 => (Connection::Bt, 2usize, 17, 23, 34, 38),
         _ => return None,
     };
-    *connection = Some(conn);
+    // The link is settled when the handle opens, from what hidapi says the pad is
+    // attached to, and only a report that proves otherwise may move it. A `0x31`
+    // report is proof of Bluetooth — no wired pad sends one — so it can set or
+    // correct the link. A `0x01` report proves nothing: the Bluetooth pad also
+    // streams a minimal report under the id the WIRED pad uses for its full state,
+    // and Windows pads every read to the collection's longest report, so it
+    // parses. Taking that for a wire hands the pad `0x02` reports its collection
+    // does not declare — a pad that reads fine and never rumbles, lights or clicks.
+    match conn {
+        Connection::Bt => *connection = Some(Connection::Bt),
+        Connection::Usb if connection.is_none() => *connection = Some(Connection::Usb),
+        Connection::Usb => {}
+    }
 
     let btn0 = buf[po + 7];
     let btn1 = buf[po + 8];
@@ -2948,16 +3103,34 @@ fn player_led_mask(idx: u8) -> u8 {
     }
 }
 
-/// DualSense USB output report 0x02 (63 bytes incl. report ID).
-/// Layout reference: Linux drivers/hid/hid-playstation.c, struct
-/// `dualsense_output_report_common` (47 bytes) sits at buffer offset 1.
-///
-/// Valid-flag values mirror pydualsense / DS4Windows: enable everything except
-/// One-shot lightbar init report: sends LIGHTBAR_SETUP=LIGHT_ON so the firmware
-/// DualSense USB output report 0x02.
-fn build_dualsense_usb_out(out: &OutputState, lightbar_setup: bool) -> [u8; 63] {
-    // Layout: Linux hid-playstation.c dualsense_output_report_common (47 bytes, __packed).
-    // Report ID 0x02 at buf[0]; common struct starts at buf[1] (struct offset + 1).
+/// The common block inside the wired output report: the 47-byte
+/// `dualsense_output_report_common` struct (Linux hid-playstation.c) at buffer
+/// offsets 1..48, right after the report id.
+const DS_OUT_COMMON: std::ops::Range<usize> = 1..48;
+/// The total buffer each pad declares for output report `0x02`, report id
+/// included — see `build_dualsense_usb_out` for why the two differ.
+const DS_OUT_USB_BASE_BYTES: usize = 48; // 0x02 + 47
+const DS_OUT_USB_EDGE_BYTES: usize = 64; // 0x02 + 63
+const DS_OUT_USB_MAX: usize = DS_OUT_USB_EDGE_BYTES;
+
+/// The wired output report `0x02`, cut to the length the pad in front of us
+/// declares it: report id + the 47-byte common struct + padding. A measured
+/// wired base pad declares that as 47 data bytes (48 with the id) and a measured
+/// Edge as 63 (64 with the id) — the two are not interchangeable, and the length
+/// is part of what the pad signed up to answer. hidapi only pads a buffer that
+/// came in SHORT; an over-long one goes straight to `WriteFile`, where Windows'
+/// HID driver takes `OutputReportByteLength` bytes and the excess is not
+/// something the collection declares (whether it is ignored or the write is
+/// refused is not documented, and `hid_write` logs a refusal if there is one).
+/// Linux's own driver and SDL3 both send the declared size, so this does too.
+/// Returns the number of bytes written into `buf`.
+fn build_dualsense_usb_out(
+    out: &OutputState,
+    lightbar_setup: bool,
+    edge: bool,
+    buf: &mut [u8; DS_OUT_USB_MAX],
+) -> usize {
+    // Layout (buffer offsets; the struct's own offsets are these minus 1):
     //
     // buf[ 0] = 0x02  report_id
     // buf[ 1] = valid_flag0  bit0=compatible_vibration, bit1=haptics_select
@@ -2978,13 +3151,14 @@ fn build_dualsense_usb_out(out: &OutputState, lightbar_setup: bool) -> [u8; 63] 
     // buf[45] = lightbar_red
     // buf[46] = lightbar_green
     // buf[47] = lightbar_blue
-    // buf[48-62] = padding
+    // buf[48-62] = padding (the Edge's report only: the base pad's stops at 47)
     // Offsets match DualSense-Windows DS5_Output.cpp (their buffer has no report ID,
     // so their 0x00 = our r[1], their 0x2C = our r[45], etc.)
-    let mut r = [0u8; 63];
-    r[0] = 0x02;
-    fill_dualsense_common(&mut r[1..48], out, lightbar_setup);
-    r
+    let n = if edge { DS_OUT_USB_EDGE_BYTES } else { DS_OUT_USB_BASE_BYTES };
+    buf[..n].fill(0);
+    buf[0] = 0x02;
+    fill_dualsense_common(&mut buf[DS_OUT_COMMON], out, lightbar_setup);
+    n
 }
 
 /// DualSense Bluetooth output report 0x31 (78 bytes incl. report ID).
@@ -3143,6 +3317,15 @@ fn preferred_interface(kind: &KindTag) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The wired output report for one pad, cut to the length that pad declares
+    /// (`edge` = a DualSense Edge), so the tests can index it the way the
+    /// firmware reads it.
+    fn usb_report(out: &OutputState, lightbar_setup: bool, edge: bool) -> Vec<u8> {
+        let mut buf = [0u8; DS_OUT_USB_MAX];
+        let n = build_dualsense_usb_out(out, lightbar_setup, edge, &mut buf);
+        buf[..n].to_vec()
+    }
 
     /// The IMU card inputs read the bus in these units; a scale change here
     /// has to be made there too.
@@ -3467,7 +3650,7 @@ mod tests {
         out.lightbar_r = 0x10;
         out.lightbar_g = 0x20;
         out.lightbar_b = 0x30;
-        let usb = build_dualsense_usb_out(&out, false);
+        let usb = usb_report(&out, false, false);
         let bt = build_dualsense_bt_out(&out, 0, false);
         assert_eq!(&usb[1..48], &bt[3..50], "common struct must be identical");
     }
@@ -3552,7 +3735,7 @@ mod tests {
         out.stage("rumble_weak", 120);
         let bt = build_dualsense_bt_out(&out, 0, false);
         assert_eq!((bt[3 + 3], bt[3 + 2]), (200, 120), "strong, weak");
-        let usb = build_dualsense_usb_out(&out, false);
+        let usb = usb_report(&out, false, false);
         assert_eq!(
             (usb[1 + 3], usb[1 + 2]),
             (0, 120),
@@ -3560,12 +3743,21 @@ mod tests {
         );
     }
 
+    /// Each pad's driver works out where the fields of an output report go from
+    /// the length the collection declares, so the buffer has to be that length:
+    /// a measured base pad's decoded descriptor (CFI-ZCT1W, 273 bytes) declares
+    /// report `0x02` as 47 fields of 8 bits — 48 with the id — and a measured
+    /// Edge's (389 bytes) declares the same id as 63 fields — 64 with the id.
+    /// FlexInput used to send 63 of both, which is neither.
     #[test]
     fn dualsense_usb_report_has_correct_framing() {
         let out = OutputState::default();
-        let usb = build_dualsense_usb_out(&out, false);
-        assert_eq!(usb[0], 0x02); // report id
-        assert_eq!(usb.len(), 63); // DS_OUTPUT_REPORT_USB_SIZE
+        let usb = usb_report(&out, false, false);
+        assert_eq!(usb[0], 0x02, "report id");
+        assert_eq!(usb.len(), 48, "the base pad declares 0x02 as 47 data bytes");
+        let usb = usb_report(&out, false, true);
+        assert_eq!(usb[0], 0x02, "report id");
+        assert_eq!(usb.len(), 64, "the Edge declares 0x02 as 63 data bytes");
     }
 
     /// The DS4's Bluetooth report carries the USB report's common block
@@ -3611,6 +3803,41 @@ mod tests {
         assert!(parse_sony_bt(&ds4, false).is_some());
     }
 
+    /// The link a pad is on is settled when its handle opens, from what hidapi
+    /// says the device is attached to, and a report must not overrule it. A pad
+    /// on Bluetooth also streams a `0x01` report whose id is the WIRED pad's
+    /// full-state id, and Windows pads every read to the collection's longest
+    /// report — so that report parses, and used to re-label the link as wired.
+    /// From then on the pad is handed `0x02` reports its collection does not
+    /// declare: a pad that reads fine and never rumbles, lights or clicks.
+    #[test]
+    fn a_known_bluetooth_link_survives_a_wired_looking_report() {
+        // Padded to the length Windows hands over, so the length guard passes.
+        let mut r = vec![0u8; 78];
+        r[0] = 0x01;
+        r[1] = 0xFF; // left stick X, wired payload base
+
+        // Unknown link: the report gets to say what the pad is.
+        let mut conn = None;
+        let g = parse_dualsense(&r, &mut conn).expect("the wired report parses");
+        assert_eq!(conn, Some(Connection::Usb));
+        assert!(g.dualsense.unwrap().lx > 0.99);
+
+        // Link already known to be Bluetooth: the report still parses, so the
+        // sticks keep flowing, but the link does not move.
+        let mut conn = Some(Connection::Bt);
+        assert!(parse_dualsense(&r, &mut conn).is_some());
+        assert_eq!(conn, Some(Connection::Bt), "the output report stays the BT one");
+
+        // …and a guessed-wrong wire is corrected by the report that proves the
+        // link, so a pad Linux hands over without a bus hint still gets BT reports.
+        let mut conn = Some(Connection::Usb);
+        let mut full = vec![0u8; 78];
+        full[0] = 0x31;
+        assert!(parse_dualsense(&full, &mut conn).is_some());
+        assert_eq!(conn, Some(Connection::Bt), "0x31 is proof");
+    }
+
     /// Rumble alone claims no LED: a pad's lightbar, player and mic LEDs stay
     /// whatever its driver or another program set until FlexInput sets one.
     /// The lightbar setup (fade out) goes only when asked, once per open.
@@ -3618,7 +3845,7 @@ mod tests {
     fn only_the_leds_flexinput_sets_are_written() {
         let mut out = OutputState::default();
         out.stage("rumble_strong", 0x80);
-        let usb = build_dualsense_usb_out(&out, false);
+        let usb = usb_report(&out, false, false);
         assert_eq!(usb[2] & 0x15, 0, "no mic / lightbar / player-LED control");
         assert_eq!(
             (usb[39], usb[42]),
@@ -3628,7 +3855,7 @@ mod tests {
         assert_eq!(build_ds4_usb_out(&out)[1], 0x01, "DS4: rumble only");
 
         out.stage("lightbar_b", 0xFF);
-        let usb = build_dualsense_usb_out(&out, true);
+        let usb = usb_report(&out, true, false);
         assert_eq!(usb[2] & 0x15, 0x04, "the lightbar, and only it");
         assert_eq!(
             (usb[39], usb[42]),
@@ -3636,7 +3863,7 @@ mod tests {
             "brightness + the one-shot fade out"
         );
         assert_eq!(
-            build_dualsense_usb_out(&out, false)[42],
+            usb_report(&out, false, false)[42],
             0,
             "fade out only when asked"
         );
@@ -3644,7 +3871,7 @@ mod tests {
 
         out.stage("player_led", 1);
         out.stage("mic_led", 1);
-        assert_eq!(build_dualsense_usb_out(&out, false)[2] & 0x15, 0x15);
+        assert_eq!(usb_report(&out, false, false)[2] & 0x15, 0x15);
     }
 
     #[test]
@@ -3653,7 +3880,7 @@ mod tests {
         let mut out = OutputState::default();
         out.rumble_weak = 0xAA; // → motor_right
         out.rumble_strong = 0xBB; // → motor_left
-        let usb = build_dualsense_usb_out(&out, false);
+        let usb = usb_report(&out, false, false);
         assert_eq!(usb[3], 0xAA, "motor_right (rumble_weak) at USB byte 3");
         assert_eq!(usb[4], 0xBB, "motor_left  (rumble_strong) at USB byte 4");
     }

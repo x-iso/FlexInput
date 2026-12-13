@@ -544,7 +544,16 @@ impl SdlBackend {
                 continue;
             }
             if !sdl_all && !kind.read_by_sdl() {
-                // Close (drop) and leave it to gilrs.
+                // Close (drop) and leave it to gilrs. Said once per pad, on the
+                // same footing as the `[gyro]` lines: a pad a game can see and
+                // FlexInput cannot has its answer in whether the native reader
+                // then got a handle on it, and this line is what proves SDL's
+                // enumeration reached the pad at all.
+                eprintln!(
+                    "[sdl] {} vid={vid:04X?} pid={pid:04X?} name={name:?} SDL sees but does not \
+                     read; leaving it to the native reader",
+                    kind.display_name()
+                );
                 rejected.insert(id);
                 continue;
             }
@@ -705,6 +714,14 @@ impl SdlBackend {
             // one (SDL's Switch driver didn't take it) is Learned like any pad.
             let kind = ControllerKind::detect(&name, vid, pid);
             if !kind.read_by_sdl() && kind != ControllerKind::XInput {
+                // SDL has no mapping for it but its id names a pad one of the
+                // native parsers owns: naming that here is what separates "no
+                // backend saw this pad" from "SDL passed it to the native one".
+                eprintln!(
+                    "[sdl] unmapped joystick vid={vid:04X?} pid={pid:04X?} name={name:?} detected \
+                     as {}; not surfacing it through SDL",
+                    kind.display_name()
+                );
                 self.raw_rejected.insert(id);
                 continue;
             }
