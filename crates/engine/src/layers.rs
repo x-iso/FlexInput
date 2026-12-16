@@ -247,7 +247,12 @@ impl LayerStack {
 /// shift to what is beneath it (and the level scales that shift); a
 /// non-numeric setting (a switch, a word, a curve, a card list) cannot be
 /// blended, so it flips with the layer at half way on.
-pub(crate) fn apply(base: &ProcessingGraph, order: &[(String, f32)]) -> ProcessingGraph {
+///
+/// Public under the name `layer_applied_graph` (see `lib.rs`): anything that has
+/// to show what is live rather than what the patch literally says - the mappings
+/// visualiser most of all - has to read the same blend the processing thread runs,
+/// or it shows a mapping the pad is not using.
+pub fn apply(base: &ProcessingGraph, order: &[(String, f32)]) -> ProcessingGraph {
     let mut nodes = base.nodes.clone();
     for (id, w) in order {
         if *w <= 0.0 {

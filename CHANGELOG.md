@@ -3,6 +3,168 @@
 All notable changes to FlexInput are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **The mappings preview: the pad as it is wired right now, over the game.** The
+  **Mappings** button in the title bar's Panic strip - or **Home + D-pad Left**, a new
+  learnable shortcut under Settings → Gamepad shortcuts - puts a transparent,
+  click-through overlay over the whole screen: the 3D model of the pad you are
+  holding, on the same renderer and the same colours as a 3D Controller View, with a
+  chip on a panel beside every input that no longer lands where the plain gamepad
+  default puts it. A chip names the input in the canvas's own pin glyph and stacks
+  one block per mapping wired off it, split by a rule: each block spells its own
+  mapping - the card's whole chord as glyphs, an arrow, the effect - with only that
+  card's settings and its own response curve, joined by a line to the part it
+  belongs to; the line and the chips move with the pad as it turns and slide with
+  its motion cue, not only turn with it. The pad
+  turns with its own **gyro**: the pose is the 3DOF to 2D module's own integrated
+  quaternion, the one its Orient-mode preview draws, read off the output it publishes
+  - so drift correction, scale and reset behave as that module's already do, and a
+  3DOF behind a Combiner, a Remapper, a Fork, or inside a sub-patch counts the way
+  the tick runs it. The pad's pose can also be **dragged** with the mouse: the model
+  is the overlay's one interactive region, the rest of the screen stays click-through
+  so the game keeps the mouse, and a double-click puts the pad back. The pad drawn is
+  the one CONNECTED, not merely the first source left on the canvas, and a pad nothing
+  names - an adapter, a generic SDL pad, whose USB ids say nothing - is drawn on the
+  Steam Controller, because it is the one model with a part for every input such a
+  pad publishes.
+- **The preview reads on any background.** The screen fades under a radial wash -
+  dark and half-opaque where the model sits, gone at the screen edges - and every
+  string, the caption and the chips, is drawn on a panel in the inspector's own
+  theme colours with an edge, not floating gray on the game. A leader line leaves
+  the centre of the chip's inner edge, runs straight, and angles to the part
+  wherever the turned model has it; chips join the side of the screen their part
+  faces as the pad turns, and a column stacks its chips top part to top chip, so
+  the lines cannot cross - and a line to a part facing away from the camera is
+  drawn hatched and faded, the x-ray pass's own reading of "behind the shell".
+  The model is drawn with the materials, colours and printed marks the 3D
+  Controller View uses: when the patch has one on this pad's bus, its scheme, its
+  look and its marks switch ARE the preview's; with none, the model's own
+  `colors.fxcol` and its marks, the way a fresh 3D View shows it. And the gyro
+  pose is found at any depth - a 3DOF to 2D INSIDE a sub-patch, on this pad's
+  bus, poses the model: its published Orientation output is read in the snarl
+  that owns it, because node ids are per-canvas and reading an inner module from
+  the top canvas answers with an unrelated node and no pose at all.
+- **The chips read like the canvas, across a room.** Each chip stacks one
+  section per mapping its input is part of, split by a rule, and each section
+  shows only what belongs to its own mapping: the header spells that card's
+  chord as glyphs, an arrow, its first effect; below it the card's own settings
+  (a press mode that is not Down, a time gap, sustain, turbo, ⚑ activation
+  gate N %; the RWS's flick zone and speed only while the flick reaches
+  anything, since a flick wired to nothing is off) and where the wire TRAVELS
+  after the card - a layer it switches,
+  keys it maps. Where the bus finally LANDS is every pin's shared ride, not one
+  pin's news, so chips stay silent about the sink behind them. A shaper card
+  that carries no effect of its own - a Response Curve naming the pin - is not
+  a second block: its curve folds into the mapping beside it. A digital
+  trigger is the same finger as its analog pull: its takes ride the analog
+  trigger's chip as sections marked *digital* - and a take wired into a logic
+  module that drives nothing lands nowhere, is no mapping, and gets no block
+  and no chip. The walk follows
+  the signal through every shaper -
+  an envelope, a response curve, a combiner, a collector, a selector, an area
+  mapper, a stick rotation, a 3DOF to 2D, a JSM, an RWS, math and logic - and
+  over the sub-patch borders, in an inlet and back out an outlet, to the ends
+  that mean something: the layer an envelope switches (named, tinted, with
+  every value that layer edits on a row of its own), mapped keys; the gyro
+  readout asks where things LAND, so it says - the virtual pad a sink carries,
+  by the NAME the canvas module wears, not its internal id,
+  the mouse and its RWS scale. Nothing is a
+  final
+  destination that is really a way through: a mapping that runs into a 3DOF
+  names the mouse and the pad behind it, and the mouse is only named for a
+  signal that actually became pointer motion (through the RWS's Rotation or
+  Flick), not for the whole bus riding through its Device port. The shapes the
+  card lists never spell out are mappings too, and the preview says them: a
+  Splitter that takes a pin (a stick off to the mouse), a Response Curve
+  shaping one pin of the bus (*am_curve_pin*), an RWS flicking a named stick -
+  each earns its pin a chip, walking the one wire that carries it. A chord
+  spells its detail once, on its first pin;
+  every other pin of the chord says "in chord with" and shows the partners as
+  the cards' glyphs, not the outputs four times over. A trigger's activation
+  threshold rides its own row (⚑ activation gate 1 %) and gates its section's
+  lighting. A pin lit on the pad lits
+  its chip - a button at all, an analog pin past that mapping's own gate: the
+  shape the card's curve gives the pull against the card's activation threshold,
+  the card's rule and not a global one; cards without a threshold keep the
+  standing 20 % / 10 %. Pad outputs
+  are pin glyphs in the skin of the device the bus LANDS on - a bus arriving at
+  a virtual DS4 shows Cross, not the string "btn_south", and a mouse move
+  rides the mouse glyph, not a text pill - and every pin the
+  model has a part for, back paddles and touchpad included, gets its line: the
+  join is a table of pin aliases against the real `.obj` stems, not substring
+  hope. Type is sized for the pad read from the couch (the TV case). A chip is
+  a dark plate at 15 % transparency with full-brightness glyphs and text, the
+  Remapper card's own look, and its leader line joins the edge of the chip
+  that faces the model - a right-side chip at its left edge, not its right;
+  the header row spells the mapping in one line -
+  input glyph, arrow, its first output - and the rest stacks below. The
+  response curve previewed on a section is the one that shapes THIS pin: the
+  card's own curve, activation threshold line and all, when the card carries
+  one, else the bus curve that names the pin (*am_curve_pin*), else a pure wire
+  curve the signal crosses on its way. A curve naming some other pin never
+  previews here: the right stick's curve shows on the right stick's block
+  alone, and a digital pin - a back button - shows no curve at all. Authored
+  curves only, drawn on the
+  scale they were authored on (absolute 0..1, -1..1 only for a curve with
+  signed points), with a layer's coloured bend lying over it exactly as the
+  card's graph draws it while the layer is on, and the live dot riding the
+  curve with the graphs' standard 300 ms trail - on the graph's own scaled
+  domain (the Log/Exp squeeze the module was authored with), for a signal
+  scaled the same way, and trailing for exactly as long as that graph's
+  `trail_ms` says (the standard 300 ms when it doesn't). A card's gate with
+  no curve previews the identity line and the gate, the card's own picture.
+- **The view follows the hand.** Several pads in one patch: the header's
+  dropdown lists the connected pads this patch reads (by their real names) and
+  picks by mouse; without a pick, the view follows the pad whose input was last
+  used - buttons at all, sticks past 20 % deflection, triggers past 10 %, and
+  never gyro, accelerometer or sensor motion, so a drifting pad cannot steal
+  the view by itself. The bar is the overlay's second interactive region; the
+  rest of the screen stays click-through.
+- **The gyro gets its own readout.** At the foot of the screen, clear of the
+  model, sits the 3DOF to 2D's own orientation view - the preview its body draws,
+  so the pose that is turning the model is visible beside it, with its pointer
+  outputs and lean - and beside that, a column naming where the gyro's outputs
+  actually LAND, traced through the wires past every combiner, fork, remapper,
+  response curve, area mapper, collector, selector and sub-patch border - in an inlet, out an
+  outlet, and on to the sink outside: the virtual pad a native gyro passes
+  through to, the mouse and the RWS scale that turns it, mapped keys, a stick.
+  The module's own space is named first - Pointer or Steering with its axis
+  mode, as the body shows them - and the readout names the output the hand
+  set (Real World Scale), never the calibrated constants - the dots per degree,
+  the gyro's scale, the stick's °/s and V/H bias are the calibration screen's
+  numbers and the stick's own card's news, not a gyro readout's. The preview
+  draws the pad the module traces to through its sub-patch inlet - the parent
+  chain the canvas passes, so the model and icon are that pad's. The widget grows to fit what it has to say, and the plate
+  squares up above it. Leader lines that cross it pass behind its plate.
+  One curve
+  previews under the list, not a row of them: the one a layer bends, at full
+  width, with its live dot and 300 ms trail. The widget is its own
+  tooltip: no line runs to it, and the screen's sides stay clear for the pad's
+  inputs.
+- **The patch keeps running while the preview is up, so the preview can be pressed.**
+  The virtual pad's output is held back from the game for as long as the overlay is
+  open (the same suppression Panic mode uses, and the reason nothing you press lands
+  in the game), while the graph itself is untouched: the cards fire, the layer pins
+  reach the stack, and a layer turning on under your own thumb changes the answer on
+  screen as it happens, with the card that wants the chord lighting its chip and its
+  line in the viewer's accent. The answer shown is the one the processing thread runs,
+  not the one the patch says - the layers that are on are written over the graph by the
+  engine's own blend before it is read, so a mapping that exists only because a layer
+  is on is drawn, and tagged with which one. The wiring is read through every
+  sub-patch, the way the builder stamps the device onto the injectors inside one and
+  the evaluator runs their cards, so a patch that maps everything inside a sub-patch
+  shows its mappings rather than none. The caption names the pad, how many of its
+  inputs are rewired, and how it is being turned. **Esc** closes it - a global hotkey,
+  so it works while the game has the focus and not only while FlexInput does, and it
+  is registered only while the preview is up, so a bare Escape is not grabbed from
+  every window. The topology is worked out once and rebuilt only when the graph or
+  the layer stack really moves. A first cut in one way, said here rather than left to
+  be found: a JSM's tab shows live (its chord lights the chips), but its per-tab text
+  config is not read pin by pin.
+
 ## [0.18.7] - 2026-12-10
 
 ### Added

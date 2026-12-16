@@ -91,10 +91,12 @@ pub struct ShortcutSpec {
 /// whenever a binding changes). A `None` target is unassigned.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChordWatchConfig {
-    /// When true, the four window shortcuts (all but config overlay) fire only
-    /// from a gamepad currently selected for UI navigation — restricted to the
+    /// When true, the four window shortcuts (see-through, panic, overlay, pin) fire
+    /// only from a gamepad currently selected for UI navigation — restricted to the
     /// device set the UI publishes. When no nav device is selected they don't
-    /// fire at all. The config-overlay chord ignores this and fires from any pad.
+    /// fire at all. The three chords that summon something OVER the game (config
+    /// overlay, phase tuner, mappings preview) ignore this and fire from any pad:
+    /// needing the pad to already be driving the UI would defeat the point.
     pub nav_only: bool,
     /// When true, a Home press no shortcut used is swallowed instead of
     /// replayed to the game. Home only — Capture is always replayed.
@@ -106,6 +108,8 @@ pub struct ChordWatchConfig {
     pub config: Option<ShortcutSpec>,
     /// The phase tuner over the game: from any pad, like the config overlay's.
     pub phase: Option<ShortcutSpec>,
+    /// The mappings preview over the pad: from any pad, like the config overlay's.
+    pub mappings: Option<ShortcutSpec>,
     /// The previous / next patch tab: from the nav pads, like the window shortcuts.
     pub tab_prev: Option<ShortcutSpec>,
     pub tab_next: Option<ShortcutSpec>,
@@ -153,6 +157,7 @@ pub struct ShortcutToggles {
     pub pin: Arc<AtomicBool>,
     pub config: Arc<AtomicBool>,
     pub phase: Arc<AtomicBool>,
+    pub mappings: Arc<AtomicBool>,
     pub tab_prev: Arc<AtomicBool>,
     pub tab_next: Arc<AtomicBool>,
 }
@@ -636,7 +641,7 @@ pub fn spawn_chord_watcher(
         .name("gamepad-shortcut-watcher".into())
         .spawn(move || {
             let started_at = Instant::now();
-            let mut watches: [TargetWatch; 8] = Default::default();
+            let mut watches: [TargetWatch; 9] = Default::default();
             let mut owned: Keys = Keys::new();
             let mut leaders = Leaders::default();
             let mut replay: Keys = Keys::new();
@@ -651,27 +656,32 @@ pub fn spawn_chord_watcher(
                 let raw = proc_device_signals.load_full();
 
                 // The four window shortcuts restrict to the nav-selected pads
-                // when nav-only is on; the config and phase chords always fire
-                // from any.
+                // when nav-only is on; the config, phase and mappings chords always
+                // fire from any (each is summonable mid-game, which is the point of
+                // it being over the game at all).
                 let nav_set = nav_devices.read().map(|s| s.clone()).unwrap_or_default();
                 let window_filter = if cfg.nav_only { Some(&nav_set) } else { None };
 
-                let targets: [Target; 8] = [
+                let targets: [Target; 9] = [
                     (&cfg.seethrough, window_filter),
                     (&cfg.panic, window_filter),
                     (&cfg.overlay, window_filter),
                     (&cfg.pin, window_filter),
                     (&cfg.config, None),
                     (&cfg.phase, None),
+                    (&cfg.mappings, None),
                     (&cfg.tab_prev, window_filter),
                     (&cfg.tab_next, window_filter),
                 ];
                 let flags = [&toggles.seethrough, &toggles.panic, &toggles.overlay,
-                    &toggles.pin, &toggles.config, &toggles.phase, &toggles.tab_prev, &toggles.tab_next];
+                    &toggles.pin, &toggles.config, &toggles.phase, &toggles.mappings,
+                    &toggles.tab_prev, &toggles.tab_next];
                 // The tab shortcuts step: a short refractory, so a run of presses steps on.
-                let refractory: [u64; 8] = std::array::from_fn(|i|
-                    if i >= 6 { TAB_REFRACTORY_MS } else { TOGGLE_REFRACTORY_MS });
-                let combos: [Option<&[String]>; 8] = targets.map(|(s, _)|
+                // They stay the last two slots (and the new mappings chord goes in before them),
+                // so the pinned Linux case below keeps its index as the array grows.
+                let refractory: [u64; 9] = std::array::from_fn(|i|
+                    if i >= 7 { TAB_REFRACTORY_MS } else { TOGGLE_REFRACTORY_MS });
+                let combos: [Option<&[String]>; 9] = targets.map(|(s, _)|
                     s.as_ref().map(|s| s.combo.as_slice()).filter(|c| !c.is_empty()));
                 // A shortcut with a trigger in it reads the trigger where its calibration
                 // presses it; the rest read the snapshot as it is.
@@ -695,10 +705,11 @@ pub fn spawn_chord_watcher(
                     masked = unclaimed(snap, &claims);
                     &masked
                 };
-                let held: [bool; 8] = std::array::from_fn(|i| combos[i]
+                let held: [bool; 9] = std::array::from_fn(|i| combos[i]
                     .map_or(false, |c| combo_held(&snap, c, targets[i].1)));
 
-                let mut fired = [false; 8];
+                let mut fired = [false; 9];
+                // Slot 3 is the pin's, ahead of where the new mappings chord went in.
                 #[cfg(target_os = "linux")]
                 let pin_raised_before = watches[3].last_toggle;
                 for i in 0..targets.len() {

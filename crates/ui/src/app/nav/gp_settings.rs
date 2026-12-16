@@ -100,6 +100,8 @@ impl FlexInputApp {
                 kind: ChordLearn { target: crate::gamepad_nav::ChordTarget::Overlay }, suffix: "" },
             GpSettingRow { label: "Shortcut: Config overlay".into(),
                 kind: ChordLearn { target: crate::gamepad_nav::ChordTarget::ConfigOverlay }, suffix: "" },
+            GpSettingRow { label: "Shortcut: Mappings overlay".into(),
+                kind: ChordLearn { target: crate::gamepad_nav::ChordTarget::MappingsOverlay }, suffix: "" },
             GpSettingRow { label: "Shortcut: Pin".into(),
                 kind: ChordLearn { target: crate::gamepad_nav::ChordTarget::Pin }, suffix: "" },
             GpSettingRow { label: "Shortcut: Previous patch tab".into(),

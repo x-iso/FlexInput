@@ -416,7 +416,11 @@ impl ControllerLive {
     /// identity when the part isn't animated. Rotations pivot about the part's
     /// own placement so sticks/triggers hinge in place. Touch points are handled
     /// separately in `prepare` (they also change colour / visibility).
-    fn part_xform(&self, name: &str, part_tf: &Mat4, height: f32) -> Mat4 {
+    ///
+    /// `pub(crate)` for the same reason `prepare` is: anything that draws over
+    /// the model (the mappings overlay's leader lines) has to place its anchor
+    /// where the renderer actually put the part, pressed or not.
+    pub(crate) fn part_xform(&self, name: &str, part_tf: &Mat4, height: f32) -> Mat4 {
         let n = name.to_ascii_lowercase();
         // Pivot = the part's placed origin (translation column of its transform).
         let pivot = part_tf.w_axis.truncate();
@@ -1017,6 +1021,17 @@ pub fn is_steam_controller(dev_id: &str) -> bool {
         .get()
         .and_then(|lock| lock.read().ok()?.get(dev_id).copied())
         == Some("Steam Controller")
+}
+
+/// The model a connected pad's USB ids actually name, or `None` when nothing
+/// identifies it - which is exactly the case where [`model_for_device`] has to
+/// guess a skin from the device id and lands on the Xbox pad. The mappings preview
+/// asks so an unnamed pad can be drawn on a model that carries parts for every
+/// input it publishes, instead of one that has to leave some of them unanchored.
+pub fn noted_model(dev_id: &str) -> Option<&'static str> {
+    DEVICE_MODELS
+        .get()
+        .and_then(|lock| lock.read().ok()?.get(dev_id).copied())
 }
 
 /// What a pin is called while a Steam Controller is connected: `(full, short)`,

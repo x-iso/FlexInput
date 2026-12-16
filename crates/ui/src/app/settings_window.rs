@@ -1499,6 +1499,7 @@ impl FlexInputApp {
             ("Panic mode", T::Panic),
             ("Overlay", T::Overlay),
             ("Config overlay", T::ConfigOverlay),
+            ("Mappings overlay", T::MappingsOverlay),
             ("Pin (always-on-top)", T::Pin),
             ("Previous patch tab", T::PrevTab),
             ("Next patch tab", T::NextTab),

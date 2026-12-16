@@ -177,6 +177,7 @@ fn default_layout_tab_prev_chord() -> Option<Vec<String>> { Some(vec!["btn_lb".t
 fn default_layout_tab_next_chord() -> Option<Vec<String>> { Some(vec!["btn_rb".to_string()]) }
 fn default_pin_chord() -> Option<Vec<String>> { home_chord("dpad_down") }
 fn default_config_overlay_chord() -> Option<Vec<String>> { home_chord("dpad_right") }
+fn default_mappings_overlay_chord() -> Option<Vec<String>> { home_chord("dpad_left") }
 
 /// Keyboard shortcut for the always-on-top pin toggle. Mirrors
 /// `PanicShortcut` in shape — kept in `settings.rs` so the full settings
@@ -585,6 +586,12 @@ pub struct AppSettings {
     /// overlay's. None = unassigned (the default).
     #[serde(default)]
     pub phase_overlay_chord: Option<Vec<String>>,
+    /// Optional gamepad button combo that toggles the MAPPINGS overlay (one pad's
+    /// wiring drawn on the pad). Global, like the config overlay's. None =
+    /// unassigned. Default Home + D-pad Left — the one D-pad direction the other
+    /// four shortcuts leave free.
+    #[serde(default = "default_mappings_overlay_chord")]
+    pub mappings_overlay_chord: Option<Vec<String>>,
     /// Gamepad shortcuts for the previous / next PATCH tab, through the background watcher
     /// like the window shortcuts (Home leads them, so it isn't replayed to a game). Default
     /// Home + LB / Home + RB: plain LB / RB went to the layout's tabs.
@@ -616,6 +623,8 @@ pub struct AppSettings {
     #[serde(default = "default_chord_mode")]
     pub phase_overlay_chord_mode: String,
     #[serde(default = "default_chord_mode")]
+    pub mappings_overlay_chord_mode: String,
+    #[serde(default = "default_chord_mode")]
     pub tab_prev_chord_mode: String,
     #[serde(default = "default_chord_mode")]
     pub tab_next_chord_mode: String,
@@ -633,6 +642,8 @@ pub struct AppSettings {
     pub config_overlay_chord_gap_ms: f32,
     #[serde(default = "default_chord_gap_ms")]
     pub phase_overlay_chord_gap_ms: f32,
+    #[serde(default = "default_chord_gap_ms")]
+    pub mappings_overlay_chord_gap_ms: f32,
     #[serde(default = "default_chord_gap_ms")]
     pub tab_prev_chord_gap_ms: f32,
     #[serde(default = "default_chord_gap_ms")]
@@ -1174,6 +1185,7 @@ impl Default for AppSettings {
             pin_chord: default_pin_chord(),
             config_overlay_chord: default_config_overlay_chord(),
             phase_overlay_chord: None,
+            mappings_overlay_chord: default_mappings_overlay_chord(),
             tab_prev_chord: default_tab_prev_chord(),
             tab_next_chord: default_tab_next_chord(),
             layout_tab_prev_chord: default_layout_tab_prev_chord(),
@@ -1184,6 +1196,7 @@ impl Default for AppSettings {
             pin_chord_mode: default_chord_mode(),
             config_overlay_chord_mode: default_chord_mode(),
             phase_overlay_chord_mode: default_chord_mode(),
+            mappings_overlay_chord_mode: default_chord_mode(),
             tab_prev_chord_mode: default_chord_mode(),
             tab_next_chord_mode: default_chord_mode(),
             seethrough_chord_gap_ms: default_chord_gap_ms(),
@@ -1192,6 +1205,7 @@ impl Default for AppSettings {
             pin_chord_gap_ms: default_chord_gap_ms(),
             config_overlay_chord_gap_ms: default_chord_gap_ms(),
             phase_overlay_chord_gap_ms: default_chord_gap_ms(),
+            mappings_overlay_chord_gap_ms: default_chord_gap_ms(),
             tab_prev_chord_gap_ms: default_chord_gap_ms(),
             tab_next_chord_gap_ms: default_chord_gap_ms(),
             overlay_visible: false,
@@ -1234,6 +1248,7 @@ impl AppSettings {
             T::Pin => &self.pin_chord,
             T::ConfigOverlay => &self.config_overlay_chord,
             T::PhaseOverlay => &self.phase_overlay_chord,
+            T::MappingsOverlay => &self.mappings_overlay_chord,
             T::PrevTab => &self.tab_prev_chord,
             T::NextTab => &self.tab_next_chord,
             T::LayoutTabPrev => &self.layout_tab_prev_chord,
@@ -1250,6 +1265,7 @@ impl AppSettings {
             T::Pin => &mut self.pin_chord,
             T::ConfigOverlay => &mut self.config_overlay_chord,
             T::PhaseOverlay => &mut self.phase_overlay_chord,
+            T::MappingsOverlay => &mut self.mappings_overlay_chord,
             T::PrevTab => &mut self.tab_prev_chord,
             T::NextTab => &mut self.tab_next_chord,
             T::LayoutTabPrev => &mut self.layout_tab_prev_chord,
@@ -1267,6 +1283,7 @@ impl AppSettings {
             T::Pin => &mut self.pin_chord_mode,
             T::ConfigOverlay => &mut self.config_overlay_chord_mode,
             T::PhaseOverlay => &mut self.phase_overlay_chord_mode,
+            T::MappingsOverlay => &mut self.mappings_overlay_chord_mode,
             T::PrevTab => &mut self.tab_prev_chord_mode,
             T::NextTab => &mut self.tab_next_chord_mode,
             T::LayoutTabPrev | T::LayoutTabNext => return None,
@@ -1283,6 +1300,7 @@ impl AppSettings {
             T::Pin => &mut self.pin_chord_gap_ms,
             T::ConfigOverlay => &mut self.config_overlay_chord_gap_ms,
             T::PhaseOverlay => &mut self.phase_overlay_chord_gap_ms,
+            T::MappingsOverlay => &mut self.mappings_overlay_chord_gap_ms,
             T::PrevTab => &mut self.tab_prev_chord_gap_ms,
             T::NextTab => &mut self.tab_next_chord_gap_ms,
             T::LayoutTabPrev | T::LayoutTabNext => return None,

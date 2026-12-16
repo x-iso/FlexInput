@@ -18,6 +18,8 @@ mod layers;
 mod licenses;
 mod macro_icons;
 mod main_pin;
+mod mapping_overlay;
+mod mapping_routes;
 mod menu_overlay;
 mod module_ui_info;
 mod monitors;

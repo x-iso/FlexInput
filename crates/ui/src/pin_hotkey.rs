@@ -21,6 +21,10 @@ pub const HOTKEY_ID_OVERLAY: i32 = 0xF1E3;
 pub const HOTKEY_ID_CONFIG: i32 = 0xF1E4;
 /// HOTKEY_ID for the info-overlay EDIT-mode chord.
 pub const HOTKEY_ID_OVERLAY_EDIT: i32 = 0xF1E5;
+/// HOTKEY_ID for closing the mappings preview (bare Escape, registered only
+/// while the preview is up: a system-wide Escape grabber would eat the key
+/// from every game the moment the overlay opens).
+pub const HOTKEY_ID_MAPPINGS: i32 = 0xF1E6;
 
 /// Whether this frame's input holds a fresh press of a chord stored the way
 /// the listeners take it (modifier flags + egui::Key Debug name). Stands in

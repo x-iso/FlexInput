@@ -57,6 +57,39 @@ impl FlexInputApp {
         (&mut self.tabs[idx], &self.last_signals, shortcut)
     }
 
+    /// The snapshot the processing thread is running RIGHT NOW - the active tab's
+    /// graph as published last frame. Read-only by nature (an `ArcSwap` load), so
+    /// anything that wants the live topology takes this instead of rebuilding the
+    /// graph from the snarl and paying for a whole second build (see
+    /// [`crate::mapping_routes`], which reads it).
+    pub(crate) fn live_graph(&self) -> std::sync::Arc<flexinput_engine::ProcessingGraph> {
+        self.proc_graph.load_full()
+    }
+
+    /// The physical pads connected RIGHT NOW, in the order the device pool lists
+    /// them. The mappings preview needs this rather than the patch's own source
+    /// nodes: a pad configured long ago and left on the canvas is in the graph but
+    /// not in hand, and drawing IT shows a model that answers to nothing being
+    /// pressed.
+    pub(crate) fn connected_pads(&self) -> Vec<String> {
+        self.devices
+            .iter()
+            .map(|d| d.id.clone())
+            .filter(|id| crate::app::graph::is_physical_pad_id(id))
+            .collect()
+    }
+
+    /// The connected pads as `(id, display name)`, for the mappings preview's
+    /// pad picker. Names come from the device pool, so an unnamed adapter reads
+    /// as its SDL/gilrs name rather than a bare id.
+    pub(crate) fn connected_pad_names(&self) -> Vec<(String, String)> {
+        self.devices
+            .iter()
+            .filter(|d| crate::app::graph::is_physical_pad_id(&d.id))
+            .map(|d| (d.id.clone(), d.display_name.clone()))
+            .collect()
+    }
+
     /// Mirror a menu's `menu_rect` into any OPEN sub-patch editor that owns the
     /// menu's node, so the editor's full-snarl write-back (`show_subpatch_editors`)
     /// doesn't clobber a placement the menu overlay wrote to the embedded copy.

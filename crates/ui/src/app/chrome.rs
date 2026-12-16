@@ -851,6 +851,11 @@ pub(crate) fn show_title_bar(
 
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new("Panic mode:").size(crate::settings::ui_size(12.0)).weak());
+
+                // The mappings visualiser rides the same strip: like Panic mode, it
+                // is a "stop, and look at what the pad itself is doing" control.
+                ui.add_space(10.0);
+                crate::mapping_overlay::render_overlay_toggle(ui, h);
             });
             ui.min_rect()
         });

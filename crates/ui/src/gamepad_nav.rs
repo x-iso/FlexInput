@@ -43,6 +43,8 @@ pub enum ChordTarget {
     ConfigOverlay,
     /// The phase tuner over the game (`phase_overlay`).
     PhaseOverlay,
+    /// The mappings preview over the pad (`mapping_overlay`).
+    MappingsOverlay,
     /// The previous / next patch tab (default Home + LB / RB).
     PrevTab,
     NextTab,
@@ -2245,7 +2247,7 @@ mod combo_rising_tests {
     fn every_shortcut_target_has_its_own_setting() {
         use ChordTarget as T;
         let all = [T::SeeThrough, T::Panic, T::Overlay, T::Pin, T::ConfigOverlay, T::PhaseOverlay,
-            T::PrevTab, T::NextTab, T::LayoutTabPrev, T::LayoutTabNext];
+            T::MappingsOverlay, T::PrevTab, T::NextTab, T::LayoutTabPrev, T::LayoutTabNext];
         let mut s = crate::settings::AppSettings::default();
         for (i, &t) in all.iter().enumerate() {
             *s.chord_mut(t) = Some(vec![format!("b{i}")]);

@@ -124,6 +124,11 @@ fn chord_watch_config_from(s: &AppSettings) -> ChordWatchConfig {
             &s.phase_overlay_chord_mode,
             s.phase_overlay_chord_gap_ms,
         ),
+        mappings: shortcut_spec_from(
+            &s.mappings_overlay_chord,
+            &s.mappings_overlay_chord_mode,
+            s.mappings_overlay_chord_gap_ms,
+        ),
         tab_prev: shortcut_spec_from(
             &s.tab_prev_chord,
             &s.tab_prev_chord_mode,
@@ -811,6 +816,16 @@ pub struct FlexInputApp {
     /// Raised by the gamepad-shortcut watcher; flips the phase tuner over the
     /// game (`phase_overlay`).
     phase_overlay_toggle_requested: Arc<AtomicBool>,
+    /// Raised by the gamepad-shortcut watcher; flips the mappings visualiser over
+    /// the pad (`mapping_overlay`).
+    mappings_toggle_requested: Arc<AtomicBool>,
+    /// Raised by the preview's Escape hotkey listener; consumed once per frame
+    /// to close the preview. Registered only while it is visible (see
+    /// [`crate::mapping_overlay::sync_esc_hotkey`]).
+    mappings_esc_requested: Arc<AtomicBool>,
+    /// Live snapshot of that chord: `key: None` (unregistered) while the
+    /// preview is hidden, so a bare Escape is not a system-wide grab.
+    mappings_esc_shortcut: Arc<RwLock<PinShortcut>>,
     /// Raised by the gamepad-shortcut watcher: the previous / next patch tab.
     tab_prev_requested: Arc<AtomicBool>,
     tab_next_requested: Arc<AtomicBool>,
@@ -1455,6 +1470,25 @@ impl FlexInputApp {
         );
         // The phase tuner has only its gamepad shortcut.
         let phase_overlay_toggle_requested = Arc::new(AtomicBool::new(false));
+        // Likewise the mappings visualiser.
+        let mappings_toggle_requested = Arc::new(AtomicBool::new(false));
+        // Escape closes it. A bare Escape is a system-wide grab, so the chord
+        // starts unregistered and is filled in by `sync_esc_hotkey` while the
+        // preview is up.
+        let mappings_esc_requested = Arc::new(AtomicBool::new(false));
+        let mappings_esc_shortcut = Arc::new(RwLock::new(PinShortcut {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            win: false,
+            key: None,
+        }));
+        spawn_pin_hotkey_listener(
+            crate::pin_hotkey::HOTKEY_ID_MAPPINGS,
+            "mappings-esc-hotkey",
+            Arc::clone(&mappings_esc_shortcut),
+            Arc::clone(&mappings_esc_requested),
+        );
         let tab_prev_requested = Arc::new(AtomicBool::new(false));
         let tab_next_requested = Arc::new(AtomicBool::new(false));
         spawn_chord_watcher(
@@ -1466,6 +1500,7 @@ impl FlexInputApp {
                 pin: Arc::clone(&pin_toggle_requested),
                 config: Arc::clone(&config_overlay_toggle_requested),
                 phase: Arc::clone(&phase_overlay_toggle_requested),
+                mappings: Arc::clone(&mappings_toggle_requested),
                 tab_prev: Arc::clone(&tab_prev_requested),
                 tab_next: Arc::clone(&tab_next_requested),
             },
@@ -1645,6 +1680,9 @@ impl FlexInputApp {
             overlay_learning: false,
             config_overlay_toggle_requested,
             phase_overlay_toggle_requested,
+            mappings_toggle_requested,
+            mappings_esc_requested,
+            mappings_esc_shortcut,
             tab_prev_requested,
             tab_next_requested,
             config_overlay_shortcut_shared,
@@ -2630,6 +2668,25 @@ impl eframe::App for FlexInputApp {
             }
             crate::phase_overlay::set_visible(ctx, !on);
         }
+        // ── Mappings visualiser over the pad (gamepad shortcut) ───────────────
+        if self
+            .mappings_toggle_requested
+            .swap(false, Ordering::Relaxed)
+        {
+            let on = crate::mapping_overlay::overlay_visible(ctx);
+            crate::mapping_overlay::set_overlay_visible(ctx, !on);
+        }
+        // Escape closes it, from the global hotkey: the preview's viewport is
+        // click-through and a game holds the focus, so the key never reaches a
+        // window. The chord is only registered while there is something to close.
+        crate::mapping_overlay::sync_esc_hotkey(ctx, &self.mappings_esc_shortcut);
+        if self
+            .mappings_esc_requested
+            .swap(false, Ordering::Relaxed)
+            && crate::mapping_overlay::overlay_visible(ctx)
+        {
+            crate::mapping_overlay::set_overlay_visible(ctx, false);
+        }
 
         // ── Info overlay EDIT-mode toggle (global hotkey) ─────────────────
         // Flip the overlay's edit-mode slot; entering edit also makes the
@@ -2900,8 +2957,18 @@ impl eframe::App for FlexInputApp {
         // Signal routing and device flushing are handled by the I/O thread.
         // panic_active is already folded into effective_bypass above so the
         // tab-bar indicator and the I/O thread stay in sync from the same source.
-        self.io_bypass
-            .store(effective_bypass[self.active_tab], Ordering::Relaxed);
+        //
+        // The mappings preview asks for the same suppression on its own terms:
+        // pressing buttons while the wiring is on screen must not reach the game.
+        // It is NOT a tab bypass - the patch still runs, so the cards fire and the
+        // layers the preview is explaining really switch; only the outgoing virtual
+        // device state is reset each tick (see `route_virtual_devices`). That is why
+        // this rides the I/O flag and not `effective_bypass`, which also drives the
+        // tab's bypass indicator and would read as "my patch is off".
+        self.io_bypass.store(
+            effective_bypass[self.active_tab] || crate::mapping_overlay::overlay_visible(ctx),
+            Ordering::Relaxed,
+        );
 
         // ── Main window ───────────────────────────────────────────────────────
         // Build live device IDs for the canvas status dots.
@@ -2998,6 +3065,16 @@ impl eframe::App for FlexInputApp {
         {
             puffin::profile_scope!("show_overlay");
             crate::overlay::show_overlay(self, ctx);
+        }
+
+        // ── Mappings preview ───────────────────────────────────────────────
+        // The pad's live wiring over the game: its 3D model, and a chip on each
+        // remapped input joined to it by a line. A transparent click-through
+        // viewport like the info overlay's, so the game stays under the mouse; the
+        // pad's output is held from the game while it is up (see `io_bypass`).
+        {
+            puffin::profile_scope!("show_mapping_overlay");
+            crate::mapping_overlay::show(self, ctx);
         }
 
         // ── Virtual Menu overlay ──────────────────────────────────────────────
@@ -3537,6 +3614,14 @@ impl FlexInputApp {
                 if hit {
                     flag.store(true, Ordering::Relaxed);
                 }
+            }
+            // Escape closes the mappings preview. It is not a settings chord:
+            // on Windows the hotkey thread grabs it system-wide while the
+            // preview is up; here it works while FlexInput has focus.
+            if crate::mapping_overlay::overlay_visible(ctx)
+                && chord_pressed(i, false, false, false, false, Some("Escape"))
+            {
+                self.mappings_esc_requested.store(true, Ordering::Relaxed);
             }
         });
     }
