@@ -1815,6 +1815,20 @@ pub fn curve_tint(ctx: &egui::Context, node: usize, points: &[[f32; 2]], biases:
     curve_tint_keys(ctx, node, "points", "biases", points, biases)
 }
 
+/// [`curve_tint`] keyed by a full top-canvas path (the tints are published
+/// under `tint_prefix + node` by the canvas that owns them): the mappings
+/// preview reads the top canvas directly, without a prefix, and its nodes
+/// live at any depth, so it passes the whole path. `ctx` must be the context
+/// the canvas published the tints on.
+pub fn curve_tint_path(
+    ctx: &egui::Context,
+    path: &[usize],
+    points: &[[f32; 2]],
+    biases: &[f32],
+) -> Option<(Vec<[f32; 2]>, Vec<f32>, egui::Color32)> {
+    curve_tint_keys_path(ctx, path, "points", "biases", points, biases)
+}
+
 /// [`curve_tint`] for a curve kept under other params: `points_key`, and `biases_key`
 /// ("" for a curve with no bends).
 pub fn curve_tint_keys(
@@ -1825,10 +1839,21 @@ pub fn curve_tint_keys(
     points: &[[f32; 2]],
     biases: &[f32],
 ) -> Option<(Vec<[f32; 2]>, Vec<f32>, egui::Color32)> {
-    let tints = tints(ctx);
     let mut path = tint_prefix(ctx);
     path.push(node);
-    let (_, list) = tints.node(&path)?;
+    curve_tint_keys_path(ctx, &path, points_key, biases_key, points, biases)
+}
+
+fn curve_tint_keys_path(
+    ctx: &egui::Context,
+    path: &[usize],
+    points_key: &str,
+    biases_key: &str,
+    points: &[[f32; 2]],
+    biases: &[f32],
+) -> Option<(Vec<[f32; 2]>, Vec<f32>, egui::Color32)> {
+    let tints = tints(ctx);
+    let (_, list) = tints.node(path)?;
     let find = |key: &str| (!key.is_empty()).then(|| list.iter().rev().find(|t| t.key == key && !t.armed)).flatten();
     let (pts_t, bias_t) = (find(points_key), find(biases_key));
     let color = pts_t.or(bias_t)?.color;
@@ -2202,6 +2227,47 @@ pub fn chips(
         act = Some(LayerAct::Add);
     }
     act
+}
+
+#[cfg(test)]
+mod tint_path_tests {
+    use super::*;
+
+    /// The mappings preview reads a sub-patch curve's layer bend by its full
+    /// top-canvas path; a bare local index must not match.
+    #[test]
+    fn curve_tint_reads_a_bend_by_full_path() {
+        let ctx = egui::Context::default();
+        let mut tints = LayerTints::default();
+        tints.nodes.insert(
+            vec![3, 9],
+            (
+                "Aim".into(),
+                vec![Tint {
+                    color: egui::Color32::from_rgb(1, 2, 3),
+                    layer: "Aim".into(),
+                    module: "module.automap_response_curve".into(),
+                    key: "points".into(),
+                    value: serde_json::json!([[0.0, 0.0], [0.5, 0.8], [1.0, 1.0]]),
+                    modulation: false,
+                    level: 0.5,
+                    base: None,
+                    lo: None,
+                    hi: None,
+                    layer_id: "l1".into(),
+                    prefix: vec![],
+                    armed: false,
+                    own: None,
+                }],
+            ),
+        );
+        publish_tints(&ctx, tints);
+        let own = vec![[0.0, 0.0], [1.0, 1.0]];
+        let bend = curve_tint_path(&ctx, &[3, 9], &own, &[]).expect("the path matches");
+        assert_eq!(bend.2, egui::Color32::from_rgb(1, 2, 3));
+        assert!(bend.0.len() >= 2, "the blend is a real shape");
+        assert!(curve_tint_path(&ctx, &[9], &own, &[]).is_none(), "a local index finds nothing at depth");
+    }
 }
 
 #[cfg(test)]

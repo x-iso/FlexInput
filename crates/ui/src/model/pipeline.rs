@@ -414,7 +414,12 @@ impl ControllerPipeline {
 /// controller render (premultiplied) and scales colour+alpha by the matte
 /// factor — a true 2D fade of the finished image.
 const BLIT_WGSL: &str = r#"
-struct BlitUniforms { alpha: vec4<f32> }; // x = matte alpha, rest padding
+struct BlitUniforms {
+    // x = matte alpha, y = contour glow strength, z = ring radius (uv);
+    // rgb of the second vec4 = the glow's colour.
+    alpha: vec4<f32>,
+    glow: vec4<f32>,
+};
 @group(0) @binding(0) var t_src: texture_2d<f32>;
 @group(0) @binding(1) var s_src: sampler;
 @group(0) @binding(2) var<uniform> u: BlitUniforms;
@@ -436,7 +441,24 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VOut {
 
 @fragment
 fn fs_main(in: VOut) -> @location(0) vec4<f32> {
-    return textureSample(t_src, s_src, in.uv) * clamp(u.alpha.x, 0.0, 1.0);
+    let c = textureSampleLevel(t_src, s_src, in.uv, 0.0);
+    let a = clamp(u.alpha.x, 0.0, 1.0);
+    let g = clamp(u.alpha.y, 0.0, 1.0);
+    if (g <= 0.0) { return c * a; }
+    // The contour glow: the silhouette's alpha spread outward over a ring of
+    // taps at two radii, minus the model's own pixels - a band of light that
+    // fades away from the shape's edge and lands BEHIND the model (the model
+    // pixels keep their own colour, the band only exists where they are not).
+    var cov = 0.0;
+    for (var i: i32 = 0; i < 12; i = i + 1) {
+        let ang = f32(i) * 0.5236; // 2*pi/12
+        let d = vec2<f32>(cos(ang), sin(ang)) * u.alpha.z;
+        let s1 = textureSampleLevel(t_src, s_src, in.uv + d, 0.0).a;
+        let s2 = textureSampleLevel(t_src, s_src, in.uv + d * 2.3, 0.0).a;
+        cov = max(cov, s1 * 0.7 + s2 * 0.3);
+    }
+    let band = clamp(cov - c.a, 0.0, 1.0) * g;
+    return c * a + vec4<f32>(u.glow.rgb, 1.0) * (band * a);
 }
 "#;
 

@@ -127,6 +127,11 @@ pub struct ControllerLive {
     /// model radii along the renderer's world axes (see `c3d_motion_offset`).
     /// Zero = in place.
     pub offset: glam::Vec3,
+    /// The faint glowing CONTOUR: the model's silhouette spread a few pixels
+    /// outward in [`Self::highlight`], composited behind the model (the matte
+    /// blit's ring taps). 0 = off, the canvas's stock picture; the mappings
+    /// preview sets it so the pad reads against a bright game.
+    pub contour_glow: f32,
     /// The viewer's X-ray setting: an active input shows through the shell
     /// once less than this share of its facing surface is in view, 0 = never.
     /// `None` = the stock [`GHOST_VIS_LOW`].
@@ -383,6 +388,7 @@ impl Default for ControllerLive {
             highlight: [0.0, 0.0, 0.0],
             highlight_alpha: 1.0,
             offset: glam::Vec3::ZERO,
+            contour_glow: 0.0,
             xray_visible: None,
             xray_style: XrayStyle::default(),
             xray_colors: XrayColours::default(),
@@ -2348,8 +2354,10 @@ impl CallbackTrait for MeshRenderState {
         //
         // With edge smoothing on this is the ONLY route to the screen even at a
         // full matte alpha: the direct draw lands in egui's single-sample pass,
-        // where no amount of samples on our side could soften an edge.
-        let use_matte = self.composite < 0.999 || msaa > 1;
+        // where no amount of samples on our side could soften an edge. The
+        // contour glow rides the same offscreen image (its alpha is the
+        // silhouette the blit spreads outward), so it forces the matte too.
+        let use_matte = self.composite < 0.999 || msaa > 1 || self.live.contour_glow > 0.0;
         if use_matte {
             if callback_resources.get::<Arc<BlitPipeline>>().is_none() {
                 // The blit runs in egui's own pass, which is single-sample
@@ -2418,7 +2426,8 @@ impl CallbackTrait for MeshRenderState {
                 let depth_view = depth.create_view(&Default::default());
                 let alpha_buf = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("c3d_matte_alpha"),
-                    size: 16,
+                    // [alpha, glow strength, ring radius (uv), _, glow rgb, _]
+                    size: 32,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
@@ -2459,10 +2468,23 @@ impl CallbackTrait for MeshRenderState {
                 None => return Vec::new(),
             };
             if let Some(mt) = callback_resources.get::<PerInstance>().and_then(|p| p.matte.get(&self.instance)) {
+                let glow = self.live.contour_glow.clamp(0.0, 1.0);
+                let rad = if glow > 0.0 { 4.0 / (mt.size.0.max(1) as f32) } else { 0.0 };
+                // White, not the accent: a contour that reads on any game's
+                // colours, and tints nothing of its own.
                 queue.write_buffer(
                     &mt.alpha_buf,
                     0,
-                    bytemuck::bytes_of(&[self.composite.clamp(0.0, 1.0), 0.0, 0.0, 0.0]),
+                    bytemuck::bytes_of(&[
+                        self.composite.clamp(0.0, 1.0),
+                        glow,
+                        rad,
+                        0.0,
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0,
+                    ]),
                 );
                 let mut pass = _egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("c3d_matte_pass"),

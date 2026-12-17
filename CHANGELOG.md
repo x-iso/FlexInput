@@ -40,7 +40,14 @@ All notable changes to FlexInput are documented here. This project adheres to
   the lines cannot cross - and a line to a part facing away from the camera is
   drawn hatched and faded, the x-ray pass's own reading of "behind the shell".
   The model is drawn with the materials, colours and printed marks the 3D
-  Controller View uses: when the patch has one on this pad's bus, its scheme, its
+  Controller View uses, plus a faint glowing CONTOUR in white: the model
+  renders to an offscreen silhouette and the composite pass spreads its alpha
+  a few pixels outward - a soft gradient of light fading away from the shape's
+  edge, drawn behind the model, so the pad reads against a bright game on any
+  colour scheme. The preview is lit by the app's own accent (the main window's
+  style is carried into the overlay's viewport), so a fired chip, its line and
+  the model's highlight all read in the colour the user picked, not the theme
+  default. When the patch has one on this pad's bus, its scheme, its
   look and its marks switch ARE the preview's; with none, the model's own
   `colors.fxcol` and its marks, the way a fresh 3D View shows it. And the gyro
   pose is found at any depth - a 3DOF to 2D INSIDE a sub-patch, on this pad's
@@ -53,7 +60,9 @@ All notable changes to FlexInput are documented here. This project adheres to
   chord as glyphs, an arrow, its first effect; below it the card's own settings
   (a press mode that is not Down, a time gap, sustain, turbo, ⚑ activation
   gate N %; the RWS's flick zone and speed only while the flick reaches
-  anything, since a flick wired to nothing is off) and where the wire TRAVELS
+  anything, since a flick wired to nothing is off; and no time gap on a card
+  running in Analog, where the signal is already analog and the gap gates
+  nothing) and where the wire TRAVELS
   after the card - a layer it switches,
   keys it maps. Where the bus finally LANDS is every pin's shared ride, not one
   pin's news, so chips stay silent about the sink behind them. A shaper card
@@ -62,7 +71,18 @@ All notable changes to FlexInput are documented here. This project adheres to
   trigger is the same finger as its analog pull: its takes ride the analog
   trigger's chip as sections marked *digital* - and a take wired into a logic
   module that drives nothing lands nowhere, is no mapping, and gets no block
-  and no chip. The walk follows
+  and no chip. A pad running the source's **Digital triggers → analog**
+  bridge (opt-in on a pad with travel, forced on a digital-only one) gets the
+  same treatment from the source itself: the digital press IS the analog
+  trigger's travel on the bus, so the chip names the analog trigger as that
+  press's destination - a bridge no card list spells. Every mapping of a
+  physical touchpad - the touch, the press, the swipes, a zone card - shares
+  one chip under separators, the way the trigger carries its digital half:
+  on a pad with two touchpads of its own (a Steam Controller, saying so with
+  the `__touch_pads` signal) the right pad keeps its own chip, and a
+  two-trackpad model anchors it on the model's own right trackpad part;
+  on a pad with one touchpad, the second finger's pins are that same pad's.
+  The walk follows
   the signal through every shaper -
   an envelope, a response curve, a combiner, a collector, a selector, an area
   mapper, a stick rotation, a 3DOF to 2D, a JSM, an RWS, math and logic - and
@@ -74,13 +94,36 @@ All notable changes to FlexInput are documented here. This project adheres to
   the mouse and its RWS scale. Nothing is a
   final
   destination that is really a way through: a mapping that runs into a 3DOF
-  names the mouse and the pad behind it, and the mouse is only named for a
-  signal that actually became pointer motion (through the RWS's Rotation or
-  Flick), not for the whole bus riding through its Device port. The shapes the
+  names the mouse and the pad behind it, and the walk knows the difference
+  between the whole bus - the ride every pin shares through the source, a
+  Remapper, a Combiner, the RWS's Device port - and a pin's PRIVATE signal:
+  the wire off a Splitter's named take, a 3DOF's pose, an RWS's mouse output,
+  a vector result. A bus ride continues only on a module's bus outputs (the
+  RWS's mouse belongs to the stick on its Flick input - wired, or read off
+  the bus as its `flick_stick` - and to the gyro rate on Rotation, not to
+  every pin passing through), a pure wire curve previews only on the private
+  signal flowing through it (so a trigger riding the bus never previews the
+  gyro's curve), and an Automap Collector's device is named as a destination
+  only when the pin is hand-wired into it on a private wire - a Combiner
+  the feed, which is the whole bus, is the shared ride and stays silent. A
+  chip never names the pad the bus lands on: "Pass-through → Virtual" is the
+  gyro readout's line only, and the readout names only pads that can carry
+  the gyro - a virtual keyboard & mouse carries keys and pointer motion, and
+  a Virtual Xbox has no gyro and no IMU in its pin list, so the gyro lands
+  on neither. The RWS's scale and its stick aim sensitivity are shown as
+  set, at 1:1 too - they are IN USE, and a chip that hides the sensitivity
+  a mapping runs at tells less than the module's body does. The
+  same pin's card sections that run to the same effect fuse into one block.
+  The shapes the
   card lists never spell out are mappings too, and the preview says them: a
   Splitter that takes a pin (a stick off to the mouse), a Response Curve
-  shaping one pin of the bus (*am_curve_pin*), an RWS flicking a named stick -
-  each earns its pin a chip, walking the one wire that carries it. A chord
+  shaping one pin of the bus (*am_curve_pin*), an RWS flicking a named stick,
+  an Area Mapper's zone card (a touchpad driven to a stick - the builder
+  stamps no device id on that module, so its claim on the pad is traced up
+  the wires) -
+  each earns its pin a chip, walking the one wire that carries it. A lean
+  card's trigger is the tilt, not a bus pin, and carries no `in`: it rides
+  the gyro readout's lean column, never a chip. A chord
   spells its detail once, on its first pin;
   every other pin of the chord says "in chord with" and shows the partners as
   the cards' glyphs, not the outputs four times over. A trigger's activation
@@ -106,14 +149,22 @@ All notable changes to FlexInput are documented here. This project adheres to
   one, else the bus curve that names the pin (*am_curve_pin*), else a pure wire
   curve the signal crosses on its way. A curve naming some other pin never
   previews here: the right stick's curve shows on the right stick's block
-  alone, and a digital pin - a back button - shows no curve at all. Authored
+  alone, and a digital pin - a back button - shows no curve at all. The preview
+  sits on the scale the module's own graph draws - the Abs switch's 0..1 or
+  -1..1, the Log/Exp squeeze, and for a curve picked on a motion pin that
+  pin's view range as a fraction of full scale, so a 500 deg/s curve previews
+  on 500, not on the sensor's raw 2000. Authored
   curves only, drawn on the
-  scale they were authored on (absolute 0..1, -1..1 only for a curve with
-  signed points), with a layer's coloured bend lying over it exactly as the
-  card's graph draws it while the layer is on, and the live dot riding the
+  scale the module authored them on, and the live dot rides the value the
+  MODULE sees on its input - the calibrated, deadzoned signal the module's
+  graph puts its dot on - while a card's entry-curve dot rides the card's own
+  calibrated analog input, the very reading the card graph gates on, so an
+  analog touchpad press walks the dot along the line with the press, not a
+  0-to-1 jump. A layer's coloured bend lies over it exactly
+  as the card's graph draws it while the layer is on, and the dot trails the
   curve with the graphs' standard 300 ms trail - on the graph's own scaled
-  domain (the Log/Exp squeeze the module was authored with), for a signal
-  scaled the same way, and trailing for exactly as long as that graph's
+  domain (the Log/Exp squeeze the module was authored with), and trailing for
+  exactly as long as that graph's
   `trail_ms` says (the standard 300 ms when it doesn't). A card's gate with
   no curve previews the identity line and the gate, the card's own picture.
 - **The view follows the hand.** Several pads in one patch: the header's
@@ -126,22 +177,27 @@ All notable changes to FlexInput are documented here. This project adheres to
 - **The gyro gets its own readout.** At the foot of the screen, clear of the
   model, sits the 3DOF to 2D's own orientation view - the preview its body draws,
   so the pose that is turning the model is visible beside it, with its pointer
-  outputs and lean - and beside that, a column naming where the gyro's outputs
-  actually LAND, traced through the wires past every combiner, fork, remapper,
-  response curve, area mapper, collector, selector and sub-patch border - in an inlet, out an
-  outlet, and on to the sink outside: the virtual pad a native gyro passes
-  through to, the mouse and the RWS scale that turns it, mapped keys, a stick.
-  The module's own space is named first - Pointer or Steering with its axis
-  mode, as the body shows them - and the readout names the output the hand
-  set (Real World Scale), never the calibrated constants - the dots per degree,
-  the gyro's scale, the stick's °/s and V/H bias are the calibration screen's
-  numbers and the stick's own card's news, not a gyro readout's. The preview
+  outputs and lean - and beside that a header saying **[gyro icon] → [output
+  icons]**: every output the gyro reaches, the mouse and the virtual pads it
+  passes through to, as icons comma-separated - the mouse in the pointer glyph
+  it lands with, each pad in its own device icon. Below, the list names the
+  module's space the way the body does ("Gyro space: World (Pointer)"), the
+  sensitivity the hand set (Real World Scale, the mouse named exactly once),
+  and each pass-through as "Pass-through → Virtual" + the device icon - a
+  virtual keyboard & mouse skipped, since it carries keys and pointer motion,
+  never a gyro bus. A divided column on the right lists the patch's **lean
+  mappings** when it has any, outputs as glyphs, and the response curve gives
+  that column its width. The readout names the outputs, never the calibrated
+  constants - the dots per degree, the gyro's scale, the stick's °/s and V/H
+  bias are the calibration screen's numbers and the stick's own card's news.
+  The preview
   draws the pad the module traces to through its sub-patch inlet - the parent
-  chain the canvas passes, so the model and icon are that pad's. The widget grows to fit what it has to say, and the plate
+  chain the canvas passes, so the model and icon are that pad's, not the first
+  one on disk. The widget grows to fit what it has to say, and the plate
   squares up above it. Leader lines that cross it pass behind its plate.
   One curve
-  previews under the list, not a row of them: the one a layer bends, at full
-  width, with its live dot and 300 ms trail. The widget is its own
+  previews under the list, not a row of them: the one a layer bends, with its
+  live dot and 300 ms trail. The widget is its own
   tooltip: no line runs to it, and the screen's sides stay clear for the pad's
   inputs.
 - **The patch keeps running while the preview is up, so the preview can be pressed.**

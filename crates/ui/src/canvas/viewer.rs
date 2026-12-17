@@ -21,6 +21,7 @@ mod curve_bodies;
 pub(crate) mod curve_rows; // the Area Mapper and Virtual Menu bodies draw their rows with it
 pub(crate) mod pin_style2;
 mod curve_support;
+pub(crate) use curve_support::CurveView;
 pub(crate) mod units; // what a feedback pin's 0-1 means: Hz, dB, %, zones
 mod scopes;
 mod waveform;

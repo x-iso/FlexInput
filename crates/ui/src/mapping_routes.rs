@@ -302,6 +302,14 @@ fn feeds_dev(nodes: &[NodeSnap], up: Option<&Up>, mut si: usize, dev: &str) -> b
     false
 }
 
+/// The pad a shaper node must serve, and what names a card's layer: carried
+/// down the recursion beside the walk.
+struct ShapeCtx<'a> {
+    dev: &'a str,
+    pins: &'a [String],
+    owned_by: &'a std::collections::HashMap<(usize, String), String>,
+}
+
 /// Per-pin shapers the card lists never mention: an AutoMap Response Curve
 /// with `am_curve_pin` re-shapes one named pin of the bus, and an RWS with
 /// `flick_stick` turns one named stick into the mouse. Both ARE mappings of
@@ -312,8 +320,7 @@ fn shapers_into<'a>(
     parent_ns: usize,
     up: Option<&Up<'a, '_>>,
     path: &mut Vec<usize>,
-    dev: &str,
-    pins: &[String],
+    ctx: &ShapeCtx<'a>,
     out: &mut Vec<Card>,
 ) {
     for (i, n) in nodes.iter().enumerate() {
@@ -337,12 +344,12 @@ fn shapers_into<'a>(
             _ => None,
         };
         if let Some((list, pin)) = shaper {
-            if pins.iter().any(|p| p == &pin)
+            if ctx.pins.iter().any(|p| p == &pin)
                 && n
                     .input_sources
                     .iter()
                     .flatten()
-                    .any(|&(si, _)| feeds_dev(nodes, up, si, dev))
+                    .any(|&(si, _)| feeds_dev(nodes, up, si, ctx.dev))
             {
                 out.push(Card {
                     node: uid,
@@ -357,9 +364,64 @@ fn shapers_into<'a>(
                 });
             }
         }
+        // An Area Mapper's zone cards (touchpad to stick, zone to button) are
+        // mappings of the zone's input pin. The builder stamps no device id on
+        // the module, so its claim on this pad is traced up the wires, the way
+        // the RWS and the named curves' is.
+        if n.module_id == "module.area_mapper"
+            && n.input_sources.iter().flatten().any(|&(si, _)| feeds_dev(nodes, up, si, ctx.dev))
+        {
+            if let Some(arr) = n.params.get("zone_maps").and_then(|v| v.as_array()) {
+                for (index, m) in arr.iter().enumerate() {
+                    let mut ins = str_list(m.get("in"));
+                    // A zone card's `in` names the module's trigger input
+                    // ("area_in"), not the pad pin; the pad pin it listens to
+                    // is the module's `area_input` - the chip's route needs
+                    // that one ("touch1" -> the bus's "touch1_xy").
+                    if ins.iter().any(|p| p == "area_in") {
+                        ins = n
+                            .params
+                            .get("area_input")
+                            .and_then(|v| v.as_str())
+                            .and_then(|ai| {
+                                ctx.pins
+                                    .iter()
+                                    .find(|p| p.as_str() == ai)
+                                    .cloned()
+                                    .or_else(|| ctx.pins.iter().find(|p| p.starts_with(ai)).cloned())
+                                    .map(|p| vec![p])
+                            })
+                            .unwrap_or_default();
+                    }
+                    if ins.is_empty() {
+                        continue;
+                    }
+                    let outs = str_list(m.get("out"))
+                        .into_iter()
+                        .map(|id| Dest { kind: dest_kind(&id), id })
+                        .collect();
+                    let cid = m
+                        .get(flexinput_core::layers::CARD_ID)
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    let layer = cid.as_ref().and_then(|c| ctx.owned_by.get(&(uid, c.clone())).cloned());
+                    out.push(Card {
+                        node: uid,
+                        path: path.clone(),
+                        list: "zone_maps",
+                        index,
+                        cid,
+                        ins,
+                        outs,
+                        layer,
+                        spout: None,
+                    });
+                }
+            }
+        }
         if let Some(sg) = &n.inline_subgraph {
             let u = Up { nodes, idx: i, prev: up };
-            shapers_into(&sg.graph.nodes, uid, Some(&u), path, dev, pins, out);
+            shapers_into(&sg.graph.nodes, uid, Some(&u), path, ctx, out);
         }
         path.pop();
     }
@@ -428,7 +490,10 @@ pub fn pad_map(
             let Some(arr) = n.params.get(list).and_then(|v| v.as_array()) else { continue };
             for (index, m) in arr.iter().enumerate() {
                 let ins = str_list(m.get("in"));
-                if ins.is_empty() {
+                // A lean card's trigger is the pad's tilt, not a bus pin, so it
+                // has no `in`. It is still a mapping - the gyro widget lists
+                // them - it just never rides a pin's chip.
+                if ins.is_empty() && !matches!(list, "lean_left" | "lean_right") {
                     continue;
                 }
                 let outs = str_list(m.get("out"))
@@ -521,10 +586,36 @@ pub fn pad_map(
         }
     }
 
+    // A pad whose digital triggers stand in for analog ones (the "Digital
+    // triggers -> analog" source setting, forced on for digital-only pads):
+    // a digital press drives the ANALOG trigger's travel on the bus. The card
+    // lists never spell that source-level bridge, so the chip has to learn it
+    // from the source node - the digital button's destination IS the analog
+    // trigger.
+    if src.node.params.get("digital_triggers").and_then(|v| v.as_bool()).unwrap_or(false) {
+        for (dig, ana) in [("btn_lt_dig", "left_trigger"), ("btn_rt_dig", "right_trigger")] {
+            if pins.iter().any(|p| p == dig) && pins.iter().any(|p| p == ana) {
+                cards.push(Card {
+                    node: src.uid,
+                    path: src.path.clone(),
+                    list: "digital_triggers",
+                    index: 0,
+                    cid: None,
+                    ins: vec![dig.to_string()],
+                    outs: vec![Dest { kind: dest_kind(ana), id: ana.to_string() }],
+                    layer: None,
+                    spout: None,
+                });
+            }
+        }
+    }
+
     // The per-pin shapers (a curve's `am_curve_pin`, an RWS's `flick_stick`)
-    // are mappings the card lists never spell out.
+    // are mappings the card lists never spell out, and an Area Mapper's zone
+    // cards live on a node the builder never stamps.
     let mut shaper_cards: Vec<Card> = Vec::new();
-    shapers_into(&live.nodes, 0, None, &mut Vec::new(), dev, &pins, &mut shaper_cards);
+    let sctx = ShapeCtx { dev, pins: &pins, owned_by: &owned_by };
+    shapers_into(&live.nodes, 0, None, &mut Vec::new(), &sctx, &mut shaper_cards);
     cards.extend(shaper_cards);
 
     let routes = pins
@@ -689,6 +780,56 @@ mod tests {
         (g, first_injector)
     }
 
+    /// An Area Mapper's zone card names the module's trigger input ("area_in"),
+    /// not a pad pin; the route has to land on the pin the module listens to
+    /// (`area_input` = "touch1" -> the bus's "touch1_xy"), so the touchpad's
+    /// chip carries the mapping. The builder stamps no device id on this
+    /// module - the wire trace is what proves its claim on the pad.
+    #[test]
+    fn area_mapper_zone_cards_route_the_zone_input_pin() {
+        let at = egui::Pos2::ZERO;
+        let mut s: Snarl<NodeData> = Snarl::new();
+        let source = s.insert_node(
+            at,
+            node(
+                "device.source",
+                serde_json::json!({ "device_id": DEV, "output_pin_ids": ["touch1_xy", "left_stick"] }),
+                false,
+                true,
+            ),
+        );
+        let am = s.insert_node(
+            at,
+            node(
+                "module.area_mapper",
+                serde_json::json!({
+                    "area_input": "touch1",
+                    "zone_maps": [{ "id": "eb4124d7", "in": ["area_in"], "out": ["left_stick"], "mode": "down" }]
+                }),
+                true,
+                true,
+            ),
+        );
+        let sink = s.insert_node(
+            at,
+            node(
+                "device.sink",
+                serde_json::json!({ "device_id": "xiso", "input_pin_ids": ["touch1_xy"] }),
+                true,
+                false,
+            ),
+        );
+        s.connect(OutPinId { node: source, output: 0 }, InPinId { node: am, input: 0 });
+        s.connect(OutPinId { node: am, output: 0 }, InPinId { node: sink, input: 0 });
+        let (g, _) = build_processing_graph(&s, Default::default());
+        let map = pad_map(&g, &g, &[], DEV).expect("the pad's map");
+        let r = map.routes.iter().find(|r| r.pin == "touch1_xy").expect("the zone's pin route");
+        let c = &map.cards[r.cards[0]];
+        assert_eq!(c.list, "zone_maps");
+        assert_eq!(c.ins, vec!["touch1_xy"], "the alias remapped to the bus pin");
+        assert_eq!(c.outs[0].id, "left_stick");
+    }
+
     /// A Remapper with one card: South fires `to`.
     fn one_card(to: &str) -> (ProcessingGraph, usize) {
         cards_graph(&[(
@@ -697,6 +838,52 @@ mod tests {
                 { "id": "aaaaaaaa", "in": ["btn_south"], "out": [to] }
             ]),
         )])
+    }
+
+    /// A pad whose source runs the "Digital triggers -> analog" bridge (opt-in
+    /// for a pad with travel, forced on for a digital-only one): a digital
+    /// trigger press IS the analog trigger's travel on the bus. The card lists
+    /// never spell that source-level bridge, so the route has to learn it from
+    /// the source node - the digital button's destination is the analog
+    /// trigger. Without the param, no such destination is invented.
+    #[test]
+    fn digital_triggers_bridge_to_the_analog_ones() {
+        let at = egui::Pos2::ZERO;
+        let pins = ["btn_lt_dig", "left_trigger", "btn_south"];
+        let mk = |bridge: bool| {
+            let mut s: Snarl<NodeData> = Snarl::new();
+            let mut src_params = serde_json::json!({ "device_id": DEV, "output_pin_ids": pins });
+            if bridge {
+                src_params["digital_triggers"] = serde_json::json!(true);
+            }
+            let source = s.insert_node(at, node("device.source", src_params, false, true));
+            let sink = s.insert_node(
+                at,
+                node("device.sink", serde_json::json!({ "device_id": "xiso", "input_pin_ids": pins }), true, false),
+            );
+            s.connect(OutPinId { node: source, output: 0 }, InPinId { node: sink, input: 0 });
+            build_processing_graph(&s, Default::default()).0
+        };
+        let g = mk(true);
+        let map = pad_map(&g, &g, &[], DEV).expect("the pad's map");
+        let r = map.routes.iter().find(|r| r.pin == "btn_lt_dig").expect("the digital trigger's route");
+        assert!(
+            r.cards.iter().any(|i| {
+                let c = &map.cards[*i];
+                c.list == "digital_triggers" && c.outs.iter().any(|o| o.id == "left_trigger")
+            }),
+            "the digital press names the analog trigger it drives: {:?}",
+            r.cards.iter().map(|i| &map.cards[*i]).collect::<Vec<_>>()
+        );
+        // The south button is not a trigger: no bridge card touches it.
+        let r = map.routes.iter().find(|r| r.pin == "btn_south").expect("the south route");
+        assert!(r.cards.is_empty(), "only the triggers are bridged");
+        // Without the setting, the digital button rides the bus like any other
+        // pin: nothing is invented for it.
+        let g = mk(false);
+        let map = pad_map(&g, &g, &[], DEV).expect("the pad's map");
+        let r = map.routes.iter().find(|r| r.pin == "btn_lt_dig").expect("the digital trigger's route");
+        assert!(r.cards.is_empty(), "no bridge, no invented destination");
     }
 
     /// A remapper buried one level down, on this pad's bus. Written by hand rather
