@@ -47,7 +47,7 @@
 use glam::Vec3;
 
 use super::analog::{Orientation, StickCfg};
-use crate::eval::modules::{GravityFusion, OrientCamera};
+use crate::eval::modules::{GravityFusion, NoseAim};
 
 /// JSM's gyro spaces. The first is phase 3's; the rest are measured against
 /// gravity and are what this file adds.
@@ -110,8 +110,8 @@ impl Default for Settings {
 pub struct Motion {
     /// Which way is down, as JSM's motion library keeps it.
     gravity: GravityFusion,
-    /// `ORIENT`: the camera kept looking where the nose points.
-    camera: OrientCamera,
+    /// `ORIENT`: the pointer's aim — the pad's nose, carried over the top.
+    nose: NoseAim,
     /// The orientation `SET_MOTION_STICK_NEUTRAL` captured, as a rotation that
     /// takes the captured "down" back to straight down in JSM's frame.
     neutral: Option<glam::Quat>,
@@ -120,9 +120,13 @@ pub struct Motion {
 /// Gravity for one tick, in JSM's frame, already normalised.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Gravity {
-    /// `ORIENT`: how fast the camera's heading (right +) and pitch (up +) are
-    /// turning to follow the nose, deg/s (`OrientCamera`).
+    /// `ORIENT`: how fast the pad's nose is turning under the pointer —
+    /// heading (right +) and elevation (up +), deg/s (`NoseAim`).
     pub orient: glam::Vec2,
+    /// `ORIENT`: where the pad's nose points — heading (right +) and elevation
+    /// (up +), in degrees, carried past ±90 over the top (`NoseAim`). The
+    /// pointer's position: where the mode's mouse has been put.
+    pub aim: glam::Vec2,
     pub v: Vec3,
     /// False until the filter has seen any accelerometer reading at all, so a pad
     /// with no accelerometer reads as "no idea which way is down" rather than as
@@ -137,21 +141,27 @@ impl Motion {
     /// (roll, pitch, yaw) in degrees per second.
     pub fn tick(&mut self, accel: Option<Vec3>, gyro_dps: Vec3, dt: f32) -> Gravity {
         // Down in the gyro's (F, R, -U) basis; then into JSM's (R, U, F).
-        let before = self.gravity.orientation();
         let down = self.gravity.update(gyro_dps, accel, dt);
-        // The camera follows the nose by the gyro's turn, in the frame gravity holds
-        // (`OrientCamera`): over the top it carries on, and gravity only brings its
-        // pitch back, a share of each move, never while the pad is still.
-        let (d_psi, d_theta, _) = self.camera.step(before, self.gravity.orientation(), gyro_dps, dt, None);
-        let orient = if dt > 0.0 { glam::Vec2::new(d_psi, d_theta) / dt } else { glam::Vec2::ZERO };
+        // The pointer IS the aim (`NoseAim`): the pad's turn about gravity -
+        // World's own heading, right + - and its own pitch, carried past 90
+        // over the top, added up. The mode sends where
+        // that aim moved this tick, and the preview draws its dot and trail
+        // from the same numbers, so the two cannot part: a yaw at the pole
+        // circles, a pitch over the top carries the pointer up and down the
+        // far side, and no bend round the pole leaves an offset.
+        let (d_h, d_e, _) = self.nose.step(self.gravity.orientation(), gyro_dps, dt, None);
+        let orient = if dt > 0.0 { glam::Vec2::new(d_h, d_e) / dt } else { glam::Vec2::ZERO };
+        // The pointer's position, beside its rate.
+        let (h, p) = self.nose.aim();
+        let aim = glam::Vec2::new(h, p);
         let Some(d) = down else {
-            return Gravity { orient, ..Gravity::default() };
+            return Gravity { orient, aim, ..Gravity::default() };
         };
         let mut v = Vec3::new(d.y, -d.z, d.x);
         if let Some(q) = self.neutral {
             v = q * v;
         }
-        Gravity { orient, v, known: true }
+        Gravity { orient, aim, v, known: true }
     }
 
     /// `SET_MOTION_STICK_NEUTRAL`: take however the pad is being held right now as

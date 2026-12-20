@@ -36,8 +36,11 @@ All notable changes to FlexInput are documented here. This project adheres to
   theme colours with an edge, not floating gray on the game. A leader line leaves
   the centre of the chip's inner edge, runs straight, and angles to the part
   wherever the turned model has it; chips join the side of the screen their part
-  faces as the pad turns, and a column stacks its chips top part to top chip, so
-  the lines cannot cross - and a line to a part facing away from the camera is
+  faces as the pad turns - keeping the side they had within a few pixels of the
+  centre line, so a centre button at neutral does not flicker between the two
+  columns as the pad drifts - and a column stacks its chips top part to top
+  chip, so the lines cannot cross - and a line to a part facing away from the
+  camera is
   drawn hatched and faded, the x-ray pass's own reading of "behind the shell".
   The model is drawn with the materials, colours and printed marks the 3D
   Controller View uses, plus a faint glowing CONTOUR in white: the model
@@ -45,9 +48,18 @@ All notable changes to FlexInput are documented here. This project adheres to
   a few pixels outward - a soft gradient of light fading away from the shape's
   edge, drawn behind the model, so the pad reads against a bright game on any
   colour scheme. The preview is lit by the app's own accent (the main window's
-  style is carried into the overlay's viewport), so a fired chip, its line and
-  the model's highlight all read in the colour the user picked, not the theme
-  default. When the patch has one on this pad's bus, its scheme, its
+  style is carried into the overlay's viewport), clamped to the accent's pure
+  hue at full brightness and 85 % saturation - the theme's colour is tuned
+  for widgets on panels, and a lit chip over a game wants the pure hue - so a
+  fired chip, its line,
+  the model's highlight and the effect glyphs inside a fired mapping - the
+  destination icons and lines, in every chip - all read in the colour the user
+  picked, not the theme
+  default, so what is being sent to the output shows at a glance; a fired
+  leader line's halo is that accent's OWN dark tone, the
+  same hue at a third of the brightness, not the black that read as a hole
+  punched in the game. The clamp is the overlay's own: the header's Mappings
+  button keeps the theme's accent, as any other header control has. When the patch has one on this pad's bus, its scheme, its
   look and its marks switch ARE the preview's; with none, the model's own
   `colors.fxcol` and its marks, the way a fresh 3D View shows it. And the gyro
   pose is found at any depth - a 3DOF to 2D INSIDE a sub-patch, on this pad's
@@ -121,7 +133,24 @@ All notable changes to FlexInput are documented here. This project adheres to
   an Area Mapper's zone card (a touchpad driven to a stick - the builder
   stamps no device id on that module, so its claim on the pad is traced up
   the wires) -
-  each earns its pin a chip, walking the one wire that carries it. A lean
+  each earns its pin a chip, walking the one wire that carries it. A mapping
+  aimed at a **Macro port** names the port the way the canvas names it - the
+  display registry's name and its icon (custom SVG included), not the random
+  token the wire carries - and the card follows what the macro DOES: a macro
+  port is no wire, it publishes to the Macro Output module, so the walk finds
+  the module declaring the port at any depth and walks that output's own
+  wires - a macro that switches a layer lands on the card as the layer's row.
+  A **JSM
+  config's bindings** are mappings the same way: the preview compiles the
+  module's active tab with the engine's own parser and reads every binding -
+  the trigger's buttons (chord members all ride, as any card's chord does)
+  onto the destinations its steps hold (pad pins, keys, mouse buttons; a
+  gyro action, a flick, a rumble, a command, a setting or a config tab as
+  their own short line). A JSM button whose control a pad names two ways -
+  a Steam Controller's three-dot button, CAPTURE on its own reports and
+  Misc 1 through SDL - lands on the pin THIS pad publishes, one chip, not
+  two, and a trigger no bus pin carries (motion, lean, MIDI in) rides no
+  chip at all. A lean
   card's trigger is the tilt, not a bus pin, and carries no `in`: it rides
   the gyro readout's lean column, never a chip. A chord
   spells its detail once, on its first pin;
@@ -135,10 +164,16 @@ All notable changes to FlexInput are documented here. This project adheres to
   standing 20 % / 10 %. Pad outputs
   are pin glyphs in the skin of the device the bus LANDS on - a bus arriving at
   a virtual DS4 shows Cross, not the string "btn_south", and a mouse move
-  rides the mouse glyph, not a text pill - and every pin the
+  rides the mouse glyph, not a text pill - and a keyboard destination, from a
+  Remapper, a Map Action or a JSM binding, rides its own keycap (the icon
+  table has the letters, digits and punctuation), not the raw "key_w" - and
+every pin the
   model has a part for, back paddles and touchpad included, gets its line: the
   join is a table of pin aliases against the real `.obj` stems, not substring
-  hope. Type is sized for the pad read from the couch (the TV case). A chip is
+  hope - the SDL-fork models' `a_button` / `b_button` / `x_button` /
+  `y_button` under the bus names `btn_south` / `btn_east` / `btn_west` /
+  `btn_north`, and a Steam Controller's three-dot button (`btn_capture`) on
+  its `misc1` part. Type is sized for the pad read from the couch (the TV case). A chip is
   a dark plate at 15 % transparency with full-brightness glyphs and text, the
   Remapper card's own look, and its leader line joins the edge of the chip
   that faces the model - a right-side chip at its left edge, not its right;
@@ -161,7 +196,10 @@ All notable changes to FlexInput are documented here. This project adheres to
   calibrated analog input, the very reading the card graph gates on, so an
   analog touchpad press walks the dot along the line with the press, not a
   0-to-1 jump. A layer's coloured bend lies over it exactly
-  as the card's graph draws it while the layer is on, and the dot trails the
+  as the card's graph draws it while the layer is on, and the live dot rides
+  THAT shape - the curve eased toward the layer's by the layer's level is
+  where the signal actually runs, so the dot sits on the coloured line, not
+  on the patch's resting one. The dot trails the
   curve with the graphs' standard 300 ms trail - on the graph's own scaled
   domain (the Log/Exp squeeze the module was authored with), and trailing for
   exactly as long as that graph's
@@ -180,7 +218,41 @@ All notable changes to FlexInput are documented here. This project adheres to
   outputs and lean - and beside that a header saying **[gyro icon] → [output
   icons]**: every output the gyro reaches, the mouse and the virtual pads it
   passes through to, as icons comma-separated - the mouse in the pointer glyph
-  it lands with, each pad in its own device icon. Below, the list names the
+  it lands with, each pad in its own device icon. A patch whose gyro is a
+  **JSM's** own gets the same readout on the pose that module integrates: the
+  sphere, the virtual pads that can carry the gyro, and the model turning with
+  it - and the list names what the config picked:
+  the gyro space it aims with (Local, Player, World, Yaw+Roll, Orient), the
+  RWS it runs at (shown at 1 too, the scale is in use), the smoothing off
+  JSM's default, and what the gyro drives - the pointer, a stick, a stick's
+  rotation. The pointer rides the pad's own heading, exactly as the 3DOF's
+  does - and in **Orient** it rides the aim chart (`world_aim`), the
+  mode's own position channel, where the output has actually been put: over
+  the top, the pad keeps turning and the dot stays welded to where the mouse
+  lands. In **World** the model is the pad as gravity holds it and the dot its
+  nose - the hand's whole gesture at any tilt: a yaw at the pole circles the
+  pole, while the 2D output stays World's own camera maths, untouched. When the gyro turns a stick - a JSM's `GYRO_OUTPUT = *_ROTATION` or a
+  **Gyro to Stick Rotation** module riding the bus - the pane swaps the sphere
+  for the module's own deflection circle - the thumb's stick, the gyro's
+  stick, the arc between - and the rows say which stick and with which
+  settings: the sens, the deadzone, takeover, stabilising, the relative
+  return. A rotation module on the bus outranks a 3DOF used only to pose the
+  model. A JSM's rows are read from the config text for DISPLAY only, the
+  same tap the Tune panel's graph mark rides: the mapping itself runs exactly
+  as the JSM has always run it, untouched. A pad steered purely through JSM
+  is no longer a preview with no gyro at all. A pad whose gyro is only
+  **reshaped** - the native gyro on the bus, an RWS with its hands on it, a
+  response curve the automap laid on its axes (a vector gyro pin - a Steam
+  Controller's `gyro` - as much as the scalars, which is the name the builder
+  stamps), and nothing integrating an aim -
+  has no orientation to draw a sphere from: the widget skips the pane, the rows
+  and curves stand alone filling the card - the curve itself previewed, the
+  RWS's scale named as in use - and the header lights off the pad's own gyro
+  pins, the vector pin by its length. The readout speaks the pads the
+  gyro can
+  actually land on (a keyboard & mouse and a no-motion pad are skipped, as
+  ever), and where both a 3DOF and a JSM sit on the bus, the 3DOF's space is
+  the one named. Below, the list names the
   module's space the way the body does ("Gyro space: World (Pointer)"), the
   sensitivity the hand set (Real World Scale, the mouse named exactly once),
   and each pass-through as "Pass-through → Virtual" + the device icon - a
@@ -194,7 +266,11 @@ All notable changes to FlexInput are documented here. This project adheres to
   draws the pad the module traces to through its sub-patch inlet - the parent
   chain the canvas passes, so the model and icon are that pad's, not the first
   one on disk. The widget grows to fit what it has to say, and the plate
-  squares up above it. Leader lines that cross it pass behind its plate.
+  squares up above it; the card's rows run out to the plate's edge, the same
+  even inset the preview pane takes down its side, so neither half trails dead
+  space below the last line - and the gyro's header icon, arrow and output
+  icons wear the accent while the gyro is the one turning. Leader lines that
+  cross it pass behind its plate.
   One curve
   previews under the list, not a row of them: the one a layer bends, with its
   live dot and 300 ms trail. The widget is its own
@@ -203,7 +279,10 @@ All notable changes to FlexInput are documented here. This project adheres to
 - **The patch keeps running while the preview is up, so the preview can be pressed.**
   The virtual pad's output is held back from the game for as long as the overlay is
   open (the same suppression Panic mode uses, and the reason nothing you press lands
-  in the game), while the graph itself is untouched: the cards fire, the layer pins
+  in the game), and the pad is held from FlexInput's own window too: while the
+  preview is up it does not drive the gamepad UI navigation and does not land in a
+  Learn session open behind it - the preview is for pressing, not for editing.
+  The graph itself is untouched: the cards fire, the layer pins
   reach the stack, and a layer turning on under your own thumb changes the answer on
   screen as it happens, with the card that wants the chord lighting its chip and its
   line in the viewer's accent. The answer shown is the one the processing thread runs,
@@ -217,9 +296,27 @@ All notable changes to FlexInput are documented here. This project adheres to
   so it works while the game has the focus and not only while FlexInput does, and it
   is registered only while the preview is up, so a bare Escape is not grabbed from
   every window. The topology is worked out once and rebuilt only when the graph or
-  the layer stack really moves. A first cut in one way, said here rather than left to
-  be found: a JSM's tab shows live (its chord lights the chips), but its per-tab text
-  config is not read pin by pin.
+  the layer stack really moves - and the layer stack IS re-applied every rebuild:
+  the processing thread publishes the canvas's build, while the engine writes the
+  active layers over its own running copy each tick, so the preview blends the
+  same layers the tick runs. A layer that adds a mapping, moves one, removes one
+  or rewrites a card shows on the chips the moment it is on, not after a canvas
+  edit. A **JSM** module's whole mapping set - its config text's bindings - is
+  read pin by pin, compiled by the engine's own parser, chords and all. A stick
+  direction (`LUP = W`) rides the bus's one stick pin and shows its own glyph:
+  every direction-of-stick-to-key mapping draws the stick pushed that way,
+  which the icon set already has - and lights on that direction's cone (JSM's
+  eight sectors, a diagonal lighting both of its directions), not on any
+  deflection of the stick.
+
+### Fixed
+
+- **The overlay toolbars' Inspector strip overflowed its panel.** The strip
+  measures how wide its sections want, and the panel clamped the answer at
+  seven-tenths of the screen; a selection with settings past that drew text
+  outside the plate's edge. The strip lays out inline up to the toolbar's own
+  width and the panel follows it, going to tabs only when the sections pass
+  that.
 
 ## [0.18.7] - 2026-12-10
 
@@ -379,8 +476,57 @@ All notable changes to FlexInput are documented here. This project adheres to
   palette takes this up — polished plastic throughout, faces and rear paddles
   printed, shoulders, triggers and d-pad left bare — and the Switch Pro's palette
   is re-tuned in colour alone.
+- **A JSM's Tune panel shows the gyro space it aims with.** A collapsible
+  **Gyro space** section under the sensitivity curve draws the pad's integrated
+  pose on the same orientation sphere a 3DOF to 2D's preview uses - the gimbal,
+  the pad's own icon turning on it, the pointer riding the pad's heading as the
+  3DOF's does. The pose is the node's own: the config integrates the gyro
+  for its aim, and that quaternion rides out on a trailing output beside the
+  speed the curve's mark reads, so the sphere turns with the pad, through every
+  reshaping the gyro meets on its way in. With `GYRO_SPACE = ORIENT` the pointer
+  rides the aim chart beside the pad — heading the pad's turns about gravity,
+  elevation carried past ±90 over the top — the mode's own position channel,
+  where its mouse lands. The pad's picture is the 3DOF
+  preview's own choice, on the same params: **icon**, **outline** or the pad's
+  **3D model**, and the model's opacity. Collapsed by default: it is what you
+  open to watch the aim, not what you tune.
 
 ### Fixed
+
+- **JSM `GYRO_SPACE = ORIENT` now lands the pointer on the nose, over the top
+  included.** The mode's axes are a camera's AIM — position increments the
+  nose-following camera pays out — but they ran through the whole rate pipeline:
+  the smoothing window, the cutoff, the deceleration brake and the speed ramp
+  each bend a delta stream off the path it traces, and near the poles the camera's
+  deltas spike by its cap's division, where the bend is worst: pitch up curved
+  into side and clipped. Now Orient's deltas pass through, scaled only by the
+  flat `GYRO_SENS`, the pointer stops the instant the nose stops, and a turn
+  about a raised nose leaves the heading where it was — the mode's whole promise,
+  with no Reset needed. Every other space keeps its shaping.
+
+- **Orient's pointer can no longer part from the pad, on either module.** The
+  camera behind `Orient` (3DOF to 2D) and `GYRO_SPACE = ORIENT` (the JSM module)
+  integrated a heading of its own from the gyro, with gravity holding only its
+  pitch and no absolute reference for the heading at all: every tumble left the
+  mouse further from where the pad pointed, the preview's model agreeing with
+  the pad and the cursor's own trail lying about both, and only an orientation
+  Reset brought them back together. The camera is gone: the aim IS the pad's
+  nose - the heading its turns about gravity add up to (World's own share, right
+  +), the elevation its turns about its own right add up to (up +, carried past
+  90 over the top, upside down with the pad). A heading of turns is not an
+  azimuth, so it has no singularity at straight up: a right stick turn sends the
+  pointer right at any pitch, inverted included; a twist about the raised nose
+  moves nothing; no cap, no debt, no drift, no reset. Auto re-centre takes the
+  pose as it stands for the neutral reference, at once, and sends nothing: the
+  pointer is a mouse, and a re-centre that steers it is the desync this mode is
+  here to end - the ease-in a Reset pays belongs to steering, never to a
+  pointer's aim. The preview's dot, its trail and
+  the mouse all ride the same numbers, so they cannot disagree.
+
+- **The preview chip's arrow stood on its input icon.** The glyph's own galley
+  is wider than the arrow, so the centred "→" grazed the chord's last icon
+  while the effect kept a full gap after it. The arrow now sits 7 px clear of
+  both sides, in the chip headers and in the gyro widget's header alike.
 
 - **A pad lit by its own LED swatch now lights the 3D viewer's strip.** The strip
   relays the bar's colour - added into its plastic and burned in as an emissive -

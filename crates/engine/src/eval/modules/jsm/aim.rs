@@ -203,6 +203,14 @@ pub struct Aimed {
     /// smoothing, before the cutoff, which the drawn curve applies itself. Zero
     /// while the gyro is off.
     pub curve_dps: f32,
+    /// The gyro's own camera rate this tick, in deg/s (y down) — after the
+    /// space, smoothing, cutoff, the gyro button, the brake, the snap and the
+    /// sensitivity ramp: the rate the aim moves at, whichever destination
+    /// receives it (the mouse multiplies it by the calibration, a stick takes
+    /// it as it stands, a rotation only its X). Zero when the gyro aims
+    /// nowhere. Added up, this is where the pointer has been put — the
+    /// visualiser's dot rides it, in every space.
+    pub camera_dps: Vec2,
 }
 
 /// The pad's rotation this tick, in degrees per second, on our bus's axes.
@@ -421,20 +429,36 @@ impl Aim {
             )
         };
 
-        // ── smoothing ────────────────────────────────────────────────────────
+        // ── smoothing ────────────────────────────────────────────────────
+        // `ORIENT` is the odd one out: its two axes are not rates to be shaped
+        // but the camera's AIM moving — position increments the nose-following
+        // camera pays out to land the pointer on the pad's nose. Smoothing, the
+        // cutoff, the brake and the speed ramp all shape a RATE stream by
+        // attenuating it near the poles, and near the poles that stream spikes
+        // by the cap's 1/cos division; shaping it rounds the path's corners and
+        // bends up into side — the pointer parts from the pad, over the top
+        // especially. (The 3DOF module hides the same effect behind its
+        // orientation Reset; the mode's whole point is not to need one.) So
+        // Orient passes its deltas through, scaled only by the flat sensitivity,
+        // and the smoothers are kept fed so a switch of space starts warm.
+        let orient = m.space == super::motion::Space::Orient;
         if c.decay_smoothing {
             // The fork's alternative: one exponential smoother whose time constant
             // shrinks as the pad speeds up, instead of a rolling average.
             let (sx, sy) = self.decay.smooth(gx, gy, dt, s.smooth_time, s.smooth_threshold);
-            gx = sx;
-            gy = sy;
+            if !orient {
+                gx = sx;
+                gy = sy;
+            }
         } else {
             self.decay.reset();
             let length = (gx * gx + gy * gy).sqrt();
             let samples = ((s.smooth_time / dt.max(1e-6)) as usize).clamp(1, GYRO_SAMPLES);
             let (sx, sy) = self.smooth_gyro(gx, gy, length, s.smooth_threshold / 2.0, s.smooth_threshold, samples);
-            gx = sx;
-            gy = sy;
+            if !orient {
+                gx = sx;
+                gy = sy;
+            }
         }
 
         // ── the one-euro filter, when the command has switched it on ──────────
@@ -454,7 +478,7 @@ impl Aim {
 
         // ── cutoff: ignore a slow drift, fade back in over the recovery band ──
         let length = (gx * gx + gy * gy).sqrt();
-        let factor = cutoff_factor(s, length);
+        let factor = if orient { 1.0 } else { cutoff_factor(s, length) };
         if factor != 1.0 {
             gx *= factor;
             gy *= factor;
@@ -477,9 +501,12 @@ impl Aim {
         if actions.contains(&GyroAction::On) { blocked = false; }
         if actions.contains(&GyroAction::Off) { blocked = true; }
 
-        // ── trackball: let the last of the movement carry on, decaying ───────
-        let track_x = actions.contains(&GyroAction::Trackball) || actions.contains(&GyroAction::TrackballX);
-        let track_y = actions.contains(&GyroAction::Trackball) || actions.contains(&GyroAction::TrackballY);
+        // ── trackball: let the last of the movement carry on, decaying ─────
+        // Orient's deltas carry on nowhere: a coast is a pointer drifting off its
+        // nose. The ring is kept fed (with the action forced off, so its book-
+        // keeping is the pass-through) for a switch of space.
+        let track_x = !orient && (actions.contains(&GyroAction::Trackball) || actions.contains(&GyroAction::TrackballX));
+        let track_y = !orient && (actions.contains(&GyroAction::Trackball) || actions.contains(&GyroAction::TrackballY));
         let (tx, ty) = self.trackball(s, dt, gx, gy, track_x, track_y);
         gx = tx;
         gy = ty;
@@ -519,17 +546,30 @@ impl Aim {
         // stopping, and the speed is recomputed afterwards for the curve. Implement
         // it the other way round and the two features fight each other.
         let speed_for_brake = (vel_x * vel_x + vel_y * vel_y).sqrt();
-        let brake = self.brake.tick(c, dt, brake_speed, speed_for_brake);
+        // The brake ticks to stay warm, but a brake on an aim delta drops part
+        // of the pointer's path: Orient never brakes.
+        let brake_raw = self.brake.tick(c, dt, brake_speed, speed_for_brake);
+        let brake = if orient { 1.0 } else { brake_raw };
 
         let (sx, sy) = super::cc::angle_snap(c, vel_x, vel_y);
         vel_x = sx;
         vel_y = sy;
 
-        // ── the sensitivity ramp ─────────────────────────────────────────────
-        let magnitude = (vel_x * vel_x + vel_y * vel_y).sqrt() - s.min_threshold;
-        let magnitude = magnitude.max(0.0);
+        // ── the sensitivity ramp ──────────────────────────────────────────
+        // Orient reads the ramp's bottom end flat: a speed-dependent gain scales
+        // a fast move more than a slow one, and the nose's path is neither — the
+        // flat `GYRO_SENS` is a gain on the FOLLOW, which keeps the pointer on
+        // the pad at any speed.
+        let magnitude = if orient {
+            0.0
+        } else {
+            let m = (vel_x * vel_x + vel_y * vel_y).sqrt() - s.min_threshold;
+            m.max(0.0)
+        };
         let denom = s.max_threshold - s.min_threshold;
-        let ramp = if denom <= 0.0 {
+        let ramp = if orient {
+            0.0
+        } else if denom <= 0.0 {
             // The thresholds meet: jump to the high sensitivity as soon as there
             // is any movement at all.
             if magnitude > 0.0 { 1.0 } else { 0.0 }
@@ -590,7 +630,11 @@ impl Aim {
             Vec2::ZERO
         } + Vec2::new(bound_px, 0.0);
         let curve_dps = if blocked { 0.0 } else { brake_speed };
-        Aimed { mouse, gyro_dps, flick_dps, turn_dps, midi_dps, curve_dps }
+        // The gyro's camera rate, for the pointer's position beside the mouse:
+        // the rate the aim moves at, to whichever destination receives it;
+        // zero when the gyro is forwarded (`PS_MOTION`), not aimed.
+        let camera_dps = if p.gyro_dest == Dest::PsMotion { Vec2::ZERO } else { Vec2::new(vel_x, vel_y) };
+        Aimed { mouse, gyro_dps, flick_dps, turn_dps, midi_dps, curve_dps, camera_dps }
     }
 
     /// JSM's gyro smoother: what is over the threshold goes straight through,

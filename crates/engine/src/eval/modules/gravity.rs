@@ -167,325 +167,111 @@ impl GravityFusion {
     }
 }
 
-/// How steep the camera can look before Orient stops turning its heading in full,
-/// as the cosine of the pitch: 75°. Near straight up a nose moved sideways is a
-/// big change of heading; past here the camera takes the move a little at a time
-/// instead of spinning on the spot.
-const ORIENT_COS_CAP: f32 = 0.259;
+/// How many `f32`s [`NoseAim::store`] writes.
+pub(crate) const NOSE_AIM_LEN: usize = 3;
 
-/// How much of what the cap held back the camera gives back, as a share of how far the
-/// nose moves: each degree the nose moves below the cap brings the camera this many degrees
-/// nearer where it would be without the cap. Only while the pad moves, so a still pad's
-/// pointer stays still.
-const ORIENT_PAYBACK: f32 = 0.3;
-
-/// Owed more than this, degrees, the camera and the look without the cap have parted some
-/// other way than by the cap (they shouldn't): the look without the cap starts over on the
-/// camera's rather than pull it across.
-const ORIENT_PAYBACK_GIVE_UP: f32 = 60.0;
-
-/// How much of the way onto the level the camera's pitch comes, as a share of how far the
-/// nose moves: each degree the nose moves brings the camera's pitch up to this many degrees
-/// nearer the pitch the pad's orientation has (held to gravity). The gyro's turn axis and
-/// the accelerometer's down are never quite the same - an accelerometer that reads 0.02 g
-/// to the side, or a gyro set a degree askew on the board - and a turn about the real
-/// vertical reads, against gravity, as part pitch: about 3° on a half turn, more on every
-/// turn after. Bigger than that leak, so it never builds up; small, so it moves the pointer
-/// only a little past where the gyro took it, and only while the pad moves.
-const ORIENT_LEVEL_SHARE: f32 = 0.1;
-
-/// How many `f32`s [`OrientCamera::store`] writes.
-pub(crate) const ORIENT_CAMERA_LEN: usize = 10;
-
-/// `Orient` (3DOF to 2D) and `GYRO_SPACE = ORIENT` (the JSM module): a camera with
-/// a heading and a pitch, kept looking where the pad's nose points, its up the
-/// pad's up.
+/// `Orient` (3DOF to 2D) and `GYRO_SPACE = ORIENT` (the JSM module): the aim is
+/// the pad's turn - its yaw about gravity and its own pitch, added up - and the
+/// mode's output is where that aim moved this tick.
 ///
-/// Each tick the nose's own move - the gyro's turn of the pad, nothing else - is
-/// taken along the camera's up (pitch) and its level right (heading). Below the
-/// poles that is exactly where the nose goes, whatever path it takes, and a twist
-/// about the nose moves nothing.
+/// The camera this replaces integrated a heading of its own from the gyro's yaw
+/// axis, gravity holding only the pitch, with no absolute reference for the
+/// heading: a tumble left the pointer where its integration had arrived - near
+/// the poles held back by a cap, repaying the debt by a share of later moves,
+/// giving up past 60° - and nothing but a Reset brought the pointer and the pad
+/// back together. That was the desync players felt over the top.
 ///
-/// The heading turns about a vertical the camera carries with it (`frame`): the
-/// world's, until the camera goes over the top. There the frame turns over with it
-/// - half a turn about the camera's own right - so the camera stays upright in it:
-/// its up is still the pad's up, its right the pad's right, and a game with no cap
-/// on its pitch - a spacecraft - loops with the pad, turning the way the pad turns.
-/// (Kept upside down in the world's frame instead, the heading came out mirrored
-/// past the pole; measured from the world's vertical alone, it turned round.)
-///
-/// A twist about the nose moves the look nowhere, so it can't move the camera -
-/// but it turns the pad's up away from the camera's. Once they are more than
-/// about 107° apart the camera turns over about its own look, which sends
-/// nothing (the look stays where it is) and gives it the pad's up again: a pad
-/// rolled upside down and back level never leaves the camera upside down
-/// against it, mirroring the outputs.
-///
-/// The gyro moves the camera, gravity never does: the orientation the move is
-/// measured in is held to gravity (`GravityFusion::orientation`), but bringing it
-/// back after the gyro drifted turns the frame, not the camera, so a still pad's
-/// pointer stays still.
-///
-/// Only the pitch is brought back, and only while the pad moves: a turn about the real
-/// vertical, which the gyro and the accelerometer never quite agree on, reads as part
-/// pitch, and the camera added it up - a few degrees down (or up) on every half turn,
-/// where the pad's own orientation, held to gravity, stayed level. Each move now brings
-/// the camera's pitch a share of the way onto the orientation's ([`ORIENT_LEVEL_SHARE`]).
-///
-/// What the heading's cap near a pole holds back is given back below it: the camera
-/// carries along the look it would have without the cap (`trail`, turned by the nose's
-/// own moves and nothing else), and once it's under the cap again it closes on that look
-/// by a share of each move the nose makes. Up past 75°, turned and back down, it comes
-/// down where the nose is rather than short of it.
+/// A rate - not a position - is what makes this work at the poles, the way
+/// World mode's output always has: the nose's azimuth is singular at straight
+/// up, and a heading read from it freezes, clips and jumps a half turn there
+/// (the offset seen when the nose bends round the pole). Integrated rates have
+/// no such point. The heading is the pad's turn about gravity - World's own X,
+/// the same number and the same sign, so the pointer goes where the pad turns
+/// in the world at any tilt. The elevation is the pad's own pitch (the gyro
+/// along its right axis), carried past 90 by the integral: a pad pitched 130
+/// reads 130, upside down with the pad, looping whole. A yaw at the pole is a
+/// turn about gravity, so the pointer circles as the mouse does; a pitch over
+/// the top turns about nothing vertical, so the heading does not budge through
+/// the flip; a twist about a raised nose is a turn about gravity by its share,
+/// as World takes it, and about the pad's own pitch not at all. The preview's
+/// pad is the pad as gravity holds it, and the dot rides the aim: the mouse,
+/// the dot and its trail are the same added-up numbers, so they cannot part -
+/// no cap, no debt, no singularity, and no reset: a Reset, or Auto re-centre,
+/// takes the pose as it stands for the neutral reference at once and moves the
+/// pointer nowhere (ease-in belongs to steering modes, never to a pointer).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct OrientCamera {
-    /// Heading in `frame`, degrees, right positive.
-    psi: f32,
-    /// Pitch in `frame`, up from its level, degrees: within ±90.
-    theta: f32,
+pub(crate) struct NoseAim {
+    /// The pad's turn about gravity, degrees right +, added up: World's own
+    /// heading.
+    h: f32,
+    /// The pad's own pitch, degrees up +, added up (the gyro along the pad's
+    /// right axis): 90 at straight up, carried on past it over the top, a pad
+    /// pitched 130 reading 130.
+    e: f32,
+    /// False until the first sample: the aim starts at neutral, moving
+    /// nothing.
     valid: bool,
-    /// The frame the heading and pitch are in, to the world - both (forward,
-    /// right, down). The identity until the camera first goes over a pole.
-    frame: Quat,
-    /// Where the camera would look without the heading's cap, in the world: carried by the
-    /// nose's moves. Zero until the camera starts.
-    trail: Vec3,
 }
 
-/// The look of a camera at heading `psi` and pitch `theta` (degrees), in its frame.
-fn look(psi: f32, theta: f32) -> Vec3 {
-    let (st, ct) = theta.to_radians().sin_cos();
-    let (sp, cp) = psi.to_radians().sin_cos();
-    Vec3::new(ct * cp, ct * sp, -st)
+/// A difference of angles, the short way round: -180..180.
+fn wrap180(d: f32) -> f32 {
+    (d + 180.0).rem_euclid(360.0) - 180.0
 }
 
-impl OrientCamera {
+/// A difference of chart elevations, mod a whole turn: -180..180.
+fn wrap360(d: f32) -> f32 {
+    (d + 180.0).rem_euclid(360.0) - 180.0
+}
+
+impl NoseAim {
     pub fn load(s: &[f32]) -> Self {
-        let f = Quat::from_xyzw(s[3], s[4], s[5], s[6]);
-        OrientCamera {
-            psi: s[0],
-            theta: s[1],
-            valid: s[2] > 0.5,
-            frame: if f.length_squared() > 0.5 { f.normalize() } else { Quat::IDENTITY },
-            trail: Vec3::new(s[7], s[8], s[9]),
-        }
+        NoseAim { h: s[0], e: s[1], valid: s[2] > 0.5 }
     }
 
     pub fn store(&self, s: &mut [f32]) {
-        s[..ORIENT_CAMERA_LEN].copy_from_slice(&[
-            self.psi,
-            self.theta,
+        s[..NOSE_AIM_LEN].copy_from_slice(&[
+            self.h,
+            self.e,
             if self.valid { 1.0 } else { 0.0 },
-            self.frame.x,
-            self.frame.y,
-            self.frame.z,
-            self.frame.w,
-            self.trail.x,
-            self.trail.y,
-            self.trail.z,
         ]);
     }
 
-    /// Where the camera looks, in the world.
-    fn world_look(&self) -> Vec3 {
-        self.frame * look(self.psi, self.theta)
+    /// Where the aim sits: the pad's yaw and pitch, added up.
+    pub fn aim(&self) -> (f32, f32) {
+        (self.h, self.e)
     }
 
-    /// Where the camera looks in the world, as a heading and a pitch in degrees -
-    /// past ±90 over the top while it is upside down there, so the two run on
-    /// without a jump as it loops.
-    pub fn world_aim(&self) -> (f32, f32) {
-        let l = self.frame * look(self.psi, self.theta);
-        let heading = l.y.atan2(l.x).to_degrees();
-        let pitch = (-l.z).clamp(-1.0, 1.0).asin().to_degrees();
-        let wrap = |d: f32| (d + 180.0).rem_euclid(360.0) - 180.0;
-        // Upside down in the world: the frame's up points down.
-        if (self.frame * Vec3::NEG_Z).z > 0.0 {
-            (wrap(heading + 180.0), wrap(180.0 - pitch))
-        } else {
-            (heading, pitch)
-        }
+    /// Start over at neutral: the pose as it is taken as the reference, the
+    /// aim with it. Moves nothing (the pointer is a mouse: what a Reset buys
+    /// is that the pad's turns from here read from zero).
+    pub fn aim_at(&mut self) {
+        *self = NoseAim { h: 0.0, e: 0.0, valid: true };
     }
 
-    /// Start over looking where the nose of `q` (body to world, (forward, right,
-    /// down), the world's down +z) points, measured from the neutral `hold`, level
-    /// in the world.
-    pub fn aim_at(&mut self, q: Quat, hold: Option<Quat>) {
-        let n = nose(q, hold);
-        self.psi = n.y.atan2(n.x).to_degrees();
-        self.theta = (-n.z).clamp(-1.0, 1.0).asin().to_degrees();
-        self.frame = Quat::IDENTITY;
-        self.valid = true;
-        self.trail = self.world_look();
-    }
-
-    /// A share `t` of the way from where the camera looks onto where the nose of `q`
-    /// points, level in the world: Auto re-center's pull while the pad lies still. It
-    /// moves no output - the camera, like a Reset's, starts over on the nose - so the
-    /// pointer and the pad come back together after the gyro read a turn the pad
-    /// didn't make (a pad just connected, its calibration still settling), which
-    /// gravity takes out of the pad but never out of the camera.
-    pub fn ease_onto(&mut self, q: Quat, hold: Option<Quat>, t: f32) {
-        let target = nose(q, hold);
-        let cur = self.frame * look(self.psi, self.theta);
-        let l = (Quat::IDENTITY.slerp(Quat::from_rotation_arc(cur, target), t.clamp(0.0, 1.0)) * cur).normalize();
-        self.psi = l.y.atan2(l.x).to_degrees();
-        self.theta = (-l.z).clamp(-1.0, 1.0).asin().to_degrees();
-        self.frame = Quat::IDENTITY;
-        self.valid = true;
-        self.trail = self.world_look();
-    }
-
-    /// One tick: the pad at `q_prev` (as it was before this tick's reading) turned
-    /// by `gyro_dps` for `dt`, and `q_held` as it is after the reading, held to
-    /// gravity (the level the pitch is brought back onto). Returns how far the heading
-    /// and the pitch moved, degrees, and whether the camera has just started (and moved
-    /// nowhere).
-    pub fn step(&mut self, q_prev: Quat, q_held: Quat, gyro_dps: Vec3, dt: f32, hold: Option<Quat>) -> (f32, f32, bool) {
+    /// One tick: the pad's orientation (held to gravity) is `q`, the gyro
+    /// `gyro_dps` in the orientation's (forward, right, down) basis, measured
+    /// from the neutral `hold`. Returns how far the aim moved - the pad's turn
+    /// about gravity (right +) and its own pitch (up +), degrees - and whether
+    /// the aim has just started (and moved nowhere).
+    pub fn step(&mut self, q: Quat, gyro_dps: Vec3, dt: f32, hold: Option<Quat>) -> (f32, f32, bool) {
         if !self.valid {
-            self.aim_at(q_prev, hold);
+            self.aim_at();
             return (0.0, 0.0, true);
         }
-        let speed = gyro_dps.length().to_radians();
-        if speed <= 0.0 || dt <= 0.0 {
-            return (0.0, 0.0, false);
-        }
-        // Up with the pad before its move is measured against the camera's axes.
-        self.keep_up(hold.map_or(q_prev, |h| q_prev * h.inverse()) * Vec3::NEG_Z);
-        let q_now = q_prev * Quat::from_axis_angle(gyro_dps / gyro_dps.length(), speed * dt);
-        let (n_prev, n_now) = (nose(q_prev, hold).normalize(), nose(q_now, hold).normalize());
-        // The look without the cap, turned as the nose turned.
-        let trail = if self.trail.length_squared() > 0.5 { self.trail } else { self.world_look() };
-        let trail = (arc(n_prev, n_now) * trail).normalize();
-        // The nose's move, in the camera's frame.
-        let moved = self.frame.inverse() * (n_now - n_prev);
-        let (st, ct) = self.theta.to_radians().sin_cos();
-        let (sp, cp) = self.psi.to_radians().sin_cos();
-        // The camera's level right, and its up: which way more pitch moves the look.
-        let right = Vec3::new(-sp, cp, 0.0);
-        let up = Vec3::new(-st * cp, -st * sp, -ct);
-        let d_theta = moved.dot(up).to_degrees();
-        let d_psi = (moved.dot(right) / ct.max(ORIENT_COS_CAP)).to_degrees();
-        self.psi = ((self.psi + d_psi) + 180.0).rem_euclid(360.0) - 180.0;
-        self.theta += d_theta;
-        if self.theta.abs() > 90.0 {
-            self.turn_over();
-        }
-        let moved = moved.length().to_degrees();
-        let (pay_psi, pay_theta) = self.pay_back(trail, moved);
-        let lvl_theta = self.level(nose(q_held, hold), moved);
-        (d_psi + pay_psi, d_theta + pay_theta + lvl_theta, false)
+        // Rates, each in its own one basis: the gyro reads in the pad's
+        // (forward, right, down) frame. The heading's rate is the gyro's
+        // component along the WORLD's down - the pad's turn about gravity,
+        // right +, World mode's own X, the same rate and the same sign. The
+        // elevation's rate is the gyro's component along the PAD's own right:
+        // its own pitch, nose-up +, carried past 90 by the integral. Straight
+        // up, straight down and the flip in between are unremarkable ticks.
+        let v = hold.map_or(q, |h| (q * h.inverse()).normalize());
+        let d_h = gyro_dps.dot(v.inverse() * Vec3::Z) * dt;
+        let d_e = gyro_dps.y * dt;
+        self.h = wrap180(self.h + d_h);
+        self.e = wrap360(self.e + d_e);
+        (d_h, d_e, false)
     }
-
-    /// Below the cap, the pitch a share of the nose's move (`moved`, degrees) of the way
-    /// onto the pitch of `held` - the nose of the orientation held to gravity, in the
-    /// world - measured along the camera's own up. The look without the cap is tilted
-    /// with it, so the cap's payback doesn't pull the pitch back. Returns how far the
-    /// pitch moved.
-    fn level(&mut self, held: Vec3, moved: f32) -> f32 {
-        let (st, ct) = self.theta.to_radians().sin_cos();
-        if ct <= ORIENT_COS_CAP || moved <= 0.0 {
-            return 0.0;
-        }
-        let (sp, cp) = self.psi.to_radians().sin_cos();
-        let l = self.frame * look(self.psi, self.theta);
-        let up = self.frame * Vec3::new(-st * cp, -st * sp, -ct);
-        let ahead = held.dot(l);
-        if ahead <= 0.0 {
-            return 0.0;
-        }
-        let gap = held.dot(up).atan2(ahead).to_degrees();
-        let cap = ORIENT_LEVEL_SHARE * moved;
-        let d = gap.clamp(-cap, cap);
-        if d == 0.0 {
-            return 0.0;
-        }
-        self.theta += d;
-        // More pitch is a turn about the camera's level right.
-        let right = self.frame * Vec3::new(-sp, cp, 0.0);
-        if self.trail.length_squared() > 0.5 {
-            self.trail = (Quat::from_axis_angle(right, d.to_radians()) * self.trail).normalize();
-        }
-        d
-    }
-
-    /// Below the cap, a share of the nose's move (`moved`, degrees) of the way onto the look
-    /// without the cap (`trail`, in the world), which it then keeps. Returns how far the
-    /// heading and the pitch moved.
-    fn pay_back(&mut self, trail: Vec3, moved: f32) -> (f32, f32) {
-        self.trail = trail;
-        let ct = self.theta.to_radians().cos();
-        if ct <= ORIENT_COS_CAP {
-            return (0.0, 0.0);
-        }
-        let l = self.frame.inverse() * trail;
-        let theta_t = (-l.z).clamp(-1.0, 1.0).asin().to_degrees();
-        if theta_t.to_radians().cos() <= ORIENT_COS_CAP {
-            return (0.0, 0.0);
-        }
-        let owed_psi = (l.y.atan2(l.x).to_degrees() - self.psi + 180.0).rem_euclid(360.0) - 180.0;
-        let owed_theta = theta_t - self.theta;
-        // How far apart the two looks are, degrees on the sphere.
-        let apart = (owed_psi * ct).hypot(owed_theta);
-        if apart < 1e-4 {
-            return (0.0, 0.0);
-        }
-        if apart > ORIENT_PAYBACK_GIVE_UP {
-            self.trail = self.world_look();
-            return (0.0, 0.0);
-        }
-        let share = (ORIENT_PAYBACK * moved / apart).min(1.0);
-        let (d_psi, d_theta) = (owed_psi * share, owed_theta * share);
-        self.psi = ((self.psi + d_psi) + 180.0).rem_euclid(360.0) - 180.0;
-        self.theta += d_theta;
-        (d_psi, d_theta)
-    }
-
-    /// The camera's up, kept on the pad's (`pad_up`, in the world): more than ~107°
-    /// apart - the pad twisted round its nose - the frame turns half a turn about the
-    /// look. The heading and pitch in the frame stay as they are, so the look does,
-    /// and the up and the right come round.
-    fn keep_up(&mut self, pad_up: Vec3) {
-        let (st, ct) = self.theta.to_radians().sin_cos();
-        let (sp, cp) = self.psi.to_radians().sin_cos();
-        let up = self.frame * Vec3::new(-st * cp, -st * sp, -ct);
-        if up.dot(pad_up) < -0.3 {
-            let l = self.frame * look(self.psi, self.theta);
-            self.frame = (Quat::from_axis_angle(l, std::f32::consts::PI) * self.frame).normalize();
-        }
-    }
-
-    /// Past straight up or down: the frame turns over with the camera - half a turn
-    /// about the camera's right - so the camera is upright in it again, looking the
-    /// same way with the same right.
-    fn turn_over(&mut self) {
-        let (sp, cp) = self.psi.to_radians().sin_cos();
-        let right = self.frame * Vec3::new(-sp, cp, 0.0);
-        let l = self.frame * look(self.psi, self.theta);
-        self.frame = (Quat::from_axis_angle(right, std::f32::consts::PI) * self.frame).normalize();
-        let back = self.frame.inverse();
-        let (r, l) = (back * right, back * l);
-        self.psi = (-r.x).atan2(r.y).to_degrees();
-        let (sp, cp) = self.psi.to_radians().sin_cos();
-        self.theta = (-l.z).atan2(l.x * cp + l.y * sp).to_degrees();
-    }
-}
-
-/// The shortest turn from unit `from` to unit `to`, however small: `Quat::from_rotation_arc`
-/// calls a turn of under a few hundredths of a degree none, which is a tick's move of a nose
-/// near a pole at 1 kHz.
-fn arc(from: Vec3, to: Vec3) -> Quat {
-    let c = from.cross(to);
-    let w = 1.0 + from.dot(to);
-    if w < 1e-6 {
-        return Quat::from_rotation_arc(from, to);
-    }
-    Quat::from_xyzw(c.x, c.y, c.z, w).normalize()
-}
-
-/// The nose of `q` measured from the neutral `hold`, in the world.
-fn nose(q: Quat, hold: Option<Quat>) -> Vec3 {
-    hold.map_or(q, |h| q * h.inverse()) * Vec3::X
 }
 
 #[cfg(test)]
@@ -594,27 +380,104 @@ mod tests {
         assert!(nose.angle_between(real).to_degrees() < 1.0, "{nose:?} vs {real:?}");
     }
 
-    // Below the heading's cap nothing is held back, so nothing is given back: through a
-    // wobble that never goes near 75° up, the look without the cap stays on the camera's,
-    // and the camera moves as it did without it.
+    // The chart is an integrator of rates, which is what makes it continuous
+    // everywhere it needs to be: the heading is the pad's turn about gravity -
+    // World's own X - and the elevation is the pad's own pitch, the gyro along
+    // its right axis, carried past 90 instead of folding back. A pad tumbled
+    // through the world - over the top, rolled, turned - answers an aim whose
+    // every tick is the gyro's own motion, never more; and a pad that only
+    // yaws and pitches (no roll about a tilted nose) carries the aim exactly
+    // on the nose, height and all, over the top and back.
     #[test]
-    fn below_the_cap_the_camera_owes_nothing() {
+    fn the_aim_is_the_pads_turn_whatever_the_path() {
         let mut f = GravityFusion::default();
         let mut q = Quat::IDENTITY;
         settle(&mut f, q, 0.5);
-        let mut cam = OrientCamera::default();
+        let mut aim = NoseAim::default();
+        aim.aim_at(); // the flat pose, taken as neutral
+        // The pad's turn about gravity, read off the gyro in the world's
+        // frame: the heading is this exactly, at every tilt.
+        let mut yaw = 0.0f32;
         for k in 0..4000 {
-            let t = k as f32 * DT;
-            let w = Vec3::new(60.0 * (t * 2.3).sin(), 50.0 * (t * 1.7).cos(), 70.0 * (t * 3.1).sin());
-            q = (q * Quat::from_scaled_axis(w * DT.to_radians())).normalize();
+            let leg = k / 100;
+            // Yaws about the world's vertical, in the body's terms; pitches
+            // about the pad's own right; rolls about the pad's own nose. The
+            // first pair, from the flat start, carries no roll: there the aim
+            // is exactly the nose.
+            let w = match leg % 6 {
+                0 => q.inverse() * (Vec3::Z * 120.0),
+                1 => Vec3::NEG_Y * -260.0,
+                2 => Vec3::X * 90.0,
+                3 => q.inverse() * (Vec3::Z * -150.0),
+                4 => Vec3::NEG_Y * 300.0,
+                _ => Vec3::X * -140.0,
+            };
             let (g, a) = reading(q, w);
-            let before = f.orientation();
             f.update(g, Some(a), DT);
-            cam.step(before, f.orientation(), g, DT, None);
-            assert!(cam.theta.abs() < 70.0, "the wobble stays under the cap: {}", cam.theta);
+            q = (q * Quat::from_scaled_axis(w * DT.to_radians())).normalize();
+            let (d_h, d_e, _) = aim.step(f.orientation(), g, DT, None);
+            let (h, e) = aim.aim();
+            let move_deg = w.length() * DT;
+            assert!(d_h.abs() <= move_deg + 0.05, "the heading never out-moves the pad: {d_h} of {move_deg}");
+            assert!(d_e.abs() <= move_deg + 0.05, "nor does the elevation: {d_e} of {move_deg}");
+            // The vertical share of this tick's turn, in the world's frame: a
+            // yaw right (about the world's down) is +.
+            yaw = wrap180(yaw - (q * w).z * DT);
+            assert!(
+                wrap180(h - yaw).abs() < 0.4,
+                "the heading is the pad's turn about gravity, at every tilt: {h} vs {yaw}"
+            );
+            // After the legs from the flat start that carry no roll about a
+            // tilted nose, the pad's own pitch is the nose's height, and the
+            // aim is exactly on the nose. (Later, a world yaw with the pad's
+            // right edge up IS a pitch in the pad's own frame - the elevation
+            // is the pad's own pitch, by design, and only a roll-free prefix
+            // equals the nose's height.)
+            if (k + 1) % 100 == 0 && leg <= 1 {
+                // The nose, as the world reads it: heading its azimuth (right
+                // +), height its elevation (up +), and the pad's over.
+                let nose = f.orientation() * Vec3::X;
+                let az = nose.y.atan2(nose.x).to_degrees();
+                let el = -nose.z.asin().clamp(-1.0, 1.0).to_degrees(); // the world's z is down
+                let over = (f.orientation() * Vec3::NEG_Z).z > 0.0;
+                let own = if over { 180.0 - el } else { el };
+                assert!(
+                    wrap180(h - az).abs() < 0.4,
+                    "after a roll-free leg the heading is the nose's azimuth: {h} vs {az}"
+                );
+                assert!(
+                    wrap360(e - own).abs() < 0.4,
+                    "and the elevation the nose's height, carried: {e} vs {own} (el {el}, over {over})"
+                );
+            }
         }
-        let apart = cam.trail.angle_between(cam.world_look()).to_degrees();
-        assert!(apart < 0.05, "the look without the cap parted from the camera's by {apart}°");
+    }
+
+    // Over the top the chart is continuous: a straight pitch through vertical
+    // moves the heading not at all (a pitch about the pad's right is no turn
+    // about gravity), carries the elevation on past 90 - up with the nose,
+    // and back down the far side - and no tick of the stream out-moves the
+    // pad. This is the case that used to clip, curve and leave an offset.
+    #[test]
+    fn the_aim_carries_over_the_top_without_a_jump() {
+        let mut aim = NoseAim::default();
+        aim.aim_at();
+        // Flat, then straight up past 90 and on to 130, about the pad's right.
+        let axis = Vec3::NEG_Y; // nose up, about the pad's own right
+        let dt = 1.0 / 60.0;
+        let mut q = Quat::IDENTITY;
+        let mut jump = 0.0f32;
+        for _ in 0..260 {
+            q = (q * Quat::from_axis_angle(axis, 0.5f32.to_radians())).normalize();
+            let w = axis * (0.5 / dt); // canonical angular velocity
+            let g = Vec3::new(w.x, -w.y, -w.z); // in (F, R, D)
+            let (d_h, d_e, _) = aim.step(q, g, dt, None);
+            jump = jump.max(d_h.abs().max(d_e.abs()));
+        }
+        assert!(jump <= 0.55, "no tick out-moves the pad's own half degree: {jump}");
+        let (h, e) = aim.aim();
+        assert!((e.abs() - 130.0).abs() < 0.01, "the pitch carried on past straight up: {e}");
+        assert!(h.abs() < 0.01, "and the heading never budged: {h}");
     }
 
     #[test]

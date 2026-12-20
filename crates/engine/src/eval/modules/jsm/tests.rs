@@ -3580,6 +3580,254 @@ fn the_curve_mark_follows_the_gyro_the_node_receives() {
     assert_eq!(off, 0.0, "the gyro is off until R is held");
 }
 
+/// The integrated gyro pose, on the trailing slot beside the rotation ones (the
+/// 3DOF module's `view` channel): the 3DOF's EXACT convention — the rate in
+/// `(pitch, −yaw, −roll)` model axes, deg/s → rad/s, composed intrinsically
+/// `q * rot_q`, published CANONICAL (forward, left, up), which is what
+/// `pose_angles` reads. So a tick at 200 °/s yaw is +2° of yaw, nose-right-
+/// positive (the sign of `gyro_z`), and a roll about the nose never pitches the
+/// pose. The 3D model the UI rotates reads this.
+#[test]
+fn the_gyro_pose_follows_the_rate_the_node_receives() {
+    let _guard = alone();
+    let uid = 912;
+    // The published quaternion, after `ticks` ticks of a steady gyro (deg/s on
+    // the bus: 0.1 of the ±1 = 2000 °/s reference is 200 °/s).
+    let pose = |gx: f32, gz: f32, ticks: usize, dt: f32| -> glam::Quat {
+        let snap = jsm_snap(uid, "GYRO_SENS = 1", false);
+        let mut dev: BusMap = BusMap::default();
+        dev.insert((PAD.to_string(), "gyro_x".to_string()), Signal::Float(gx));
+        dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(gz));
+        let mut collector: BusMap = BusMap::default();
+        let mut state: HashMap<usize, NodeState> = HashMap::new();
+        let mut q = glam::Quat::IDENTITY;
+        for _ in 0..ticks {
+            let out = super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, dt);
+            let v = match out
+                .get(super::eval::gyro_view_out(snap.n_outputs))
+                .copied()
+                .flatten()
+            {
+                Some(Signal::Vec4(v)) => v,
+                other => panic!("no gyro pose published: {other:?}"),
+            };
+            q = glam::Quat::from_xyzw(v.x, v.y, v.z, v.w);
+        }
+        assert!((q.length() - 1.0).abs() < 1e-5, "a unit quaternion: {q}");
+        q
+    };
+    let angles = |gx: f32, gz: f32, ticks: usize| crate::eval::modules::pose_angles(pose(gx, gz, ticks, 0.010));
+    // (a) No gyro at all: the pose is identity, and stays so over a few ticks.
+    assert!(
+        angles(0.0, 0.0, 5).length() < 1e-5,
+        "still gyro, no turn: {:?}",
+        angles(0.0, 0.0, 5)
+    );
+    // (b) Yaw: 0.1 of the 2000 °/s reference for 0.01 s = 2° a tick, and the
+    // yaw is NOSE-RIGHT-POSITIVE — the sign of `gyro_z`, as `pose_angles`
+    // defines it. The axis map's −yaw and the canonical (forward, left, up)
+    // frame's handedness cancel; a pose integrated on the raw rate (the old
+    // Jason-basis bug) put yaw into pitch here.
+    let a = angles(0.0, 0.1, 2);
+    assert!((a.x - 4.0).abs() < 0.1, "two ticks at 200 °/s = 4° yaw, nose right: {a}");
+    assert!(a.y.abs() < 0.1, "yaw pitches nothing: {a}");
+    assert!(a.z.abs() < 0.1, "yaw rolls nothing: {a}");
+    // (c) Roll about the nose: the axis map puts it on model Z and the nose is
+    // model X, so `pose_angles` sees roll and neither pitch nor yaw — the
+    // arcing-cursor symptom was a rate whose roll went into pitch.
+    let a = angles(0.1, 0.0, 2);
+    assert!((a.z - 4.0).abs() < 0.1, "and it rolls 4° (the sign of gyro_x): {a}");
+    assert!(a.y.abs() < 0.1, "roll does not pitch: {a}");
+    assert!(a.x.abs() < 0.1, "roll does not yaw: {a}");
+}
+
+/// Orient's promise: the pointer is the pad's turn about gravity and its own
+/// pitch, added up - the mouse's own sum, as World mode does it. Yaw right
+/// 30°, nose up 130° (past straight up, down the far side), roll 25° about
+/// the raised nose: the heading carries the yaw whole, the pitch carries past
+/// 90 with the pad, and the roll about a nose 40° past vertical is a turn
+/// about gravity by its share sin(130°) - the pointer carries 19° of it,
+/// exactly as World's mouse does. No cap, no debt, no reset.
+#[test]
+fn the_orient_camera_is_the_pads_turn_over_the_top() {
+    let dt = 1.0f32 / 1000.0;
+    let mut m = super::motion::Motion::default();
+    // The pad's true pose: canonical (forward, left, up), body to world, z up.
+    let mut q = glam::Quat::IDENTITY;
+    // The pointer's journey: the camera's aim, added up in degrees.
+    let mut aim = glam::Vec2::ZERO;
+    // One phase of true angular velocity `w` (canonical deg/s) for `secs`.
+    // The bus feeds the gyro as (roll about F, pitch about R, yaw about the
+    // world's down) and the accelerometer's up (F, L, U) — the reading a
+    // pad flying this pose really sends (the 3DOF harness's `reading`).
+    let drive = |m: &mut super::motion::Motion, q: &mut glam::Quat, aim: &mut glam::Vec2, w: glam::Vec3, secs: f32| {
+        for _ in 0..(secs / dt) as usize {
+            let g = glam::Vec3::new(w.x, -w.y, -w.z);
+            let up = q.inverse() * glam::Vec3::Z;
+            let grav = m.tick(Some(up), g, dt);
+            aim.x += grav.orient.x * dt;
+            aim.y += grav.orient.y * dt;
+            *q = (*q * glam::Quat::from_scaled_axis(w * dt.to_radians())).normalize();
+        }
+    };
+    // Half a second lying flat, as the 3DOF harness's `Pad::new` settles: the
+    // gravity estimate starts at nothing and has to grow to the accelerometer's
+    // word before it can hold a turn. Setting off at once drags the heading.
+    drive(&mut m, &mut q, &mut aim, glam::Vec3::ZERO, 0.5);
+    assert!(aim.length() < 0.05, "a still pad moves nothing: {aim}");
+    // Yaw right 30°: a turn about the world's down = −canonical yaw axis.
+    drive(&mut m, &mut q, &mut aim, glam::Vec3::new(0.0, 0.0, -200.0), 0.15);
+    // Nose up 130°: a turn about the pad's own right = −canonical left axis.
+    drive(&mut m, &mut q, &mut aim, glam::Vec3::new(0.0, -300.0, 0.0), 130.0 / 300.0);
+    // And a roll 25° about the raised nose: a nose 40° past vertical - its
+    // share of the roll is a turn about gravity, sin(130°) of it.
+    drive(&mut m, &mut q, &mut aim, glam::Vec3::new(250.0, 0.0, 0.0), 0.1);
+    assert!(
+        (aim.x - (30.0 - 25.0 * 130.0f32.to_radians().sin())).abs() < 2.0,
+        "the heading carries the yaw whole and the roll by its gravity share: {aim}"
+    );
+    assert!((aim.y - 130.0).abs() < 2.0, "the pitch carried past straight up, as over the top: {aim}");
+}
+
+/// The Orient camera's aim — heading (right +) and pitch (up +), degrees —
+/// rides its own trailing slot (`gyro_aim_out`), beside the pose, so the
+/// gyro space visualiser can put its dot exactly where the mode's mouse
+/// has been put. 50 ticks at 200 °/s yaw: the heading is ~100° and the
+/// pitch nothing.
+#[test]
+fn the_orient_camera_aim_rides_its_slot() {
+    let _guard = alone();
+    let uid = 915;
+    let snap = jsm_snap(uid, "GYRO_SPACE = ORIENT\nGYRO_SENS = 1", false);
+    let mut dev: BusMap = BusMap::default();
+    dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(0.1));
+    dev.insert((PAD.to_string(), "accel_z".to_string()), Signal::Float(1.0));
+    let mut collector: BusMap = BusMap::default();
+    let mut state: HashMap<usize, NodeState> = HashMap::new();
+    let slot = super::eval::gyro_aim_out(snap.n_outputs);
+    let mut v = glam::Vec4::ZERO;
+    for _ in 0..50 {
+        let out = super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
+        v = match out.get(slot).copied().flatten() {
+            Some(Signal::Vec4(v)) => v,
+            other => panic!("no camera aim published: {other:?}"),
+        };
+    }
+    // 50 × 0.01 s at 200 °/s = 100° of yaw; the camera keeps the nose, the
+    // gravity pull touches only the pitch.
+    assert!((v.x - 100.0).abs() < 5.0, "the heading followed the yaw: {}", v.x);
+    assert!(v.y.abs() < 2.0, "a yaw about the vertical pitches nothing: {}", v.y);
+    assert_eq!(v.z, v.x);
+}
+
+/// At the pole the pad's nose is at the sky, and a twist about it is a yaw
+/// about the world's vertical: World mode sends that to the pointer whole,
+/// and the node's position channel - the dot's ride - circles with the
+/// mouse, 60° of it. The pose beside it keeps pointing at the pole, and the
+/// pose's own heading - what the dot used to ride - has nothing to show
+/// there: the nose's azimuth at the zenith is a fiction, its projection a
+/// line, exactly the picture the user named: "the cursor only moves in a
+/// line, not in a circle I'm doing". The dot rides the pointer now.
+#[test]
+fn the_pointer_dot_circles_at_the_pole_with_the_mouse() {
+    let _guard = alone();
+    let uid = 918;
+    let snap = jsm_snap(uid, "GYRO_SPACE = WORLD_TURN\nGYRO_SENS = 1", false);
+    let view_slot = super::eval::gyro_view_out(snap.n_outputs);
+    let aim_slot = super::eval::gyro_aim_out(snap.n_outputs);
+    let dt = 0.010f32;
+    let mut dev: BusMap = BusMap::default();
+    let mut state: HashMap<usize, NodeState> = HashMap::new();
+    // The pad's true pose (canonical, z up), and the reading it sends: the
+    // gyro in the bus's (F, R, -U) basis, the accelerometer's up.
+    let mut q = glam::Quat::IDENTITY;
+    let mut last = (glam::Vec4::ZERO, glam::Quat::IDENTITY);
+    let mut phase = |q: &mut glam::Quat, dev: &mut BusMap, gyro: glam::Vec3, axis: glam::Vec3, n: usize, state: &mut HashMap<usize, NodeState>| {
+        for _ in 0..n {
+            dev.insert((PAD.to_string(), "gyro_x".to_string()), Signal::Float(gyro.x / 2000.0));
+            dev.insert((PAD.to_string(), "gyro_y".to_string()), Signal::Float(gyro.y / 2000.0));
+            dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(gyro.z / 2000.0));
+            let up = q.inverse() * glam::Vec3::Z;
+            dev.insert((PAD.to_string(), "accel_x".to_string()), Signal::Float(up.x));
+            dev.insert((PAD.to_string(), "accel_y".to_string()), Signal::Float(up.y));
+            dev.insert((PAD.to_string(), "accel_z".to_string()), Signal::Float(up.z));
+            let out = super::eval::jsm_publish(&snap, uid, dev, &mut BusMap::default(), state, dt);
+            if let (Some(Some(Signal::Vec4(v))), Some(Some(Signal::Vec4(p)))) = (out.get(aim_slot), out.get(view_slot)) {
+                last = (*v, glam::Quat::from_xyzw(p.x, p.y, p.z, p.w).normalize());
+            }
+            *q = (*q * glam::Quat::from_axis_angle(axis, (gyro.length() * dt).to_radians())).normalize();
+        }
+    };
+    // Half a second flat, so the gravity estimate is the accelerometer's word
+    // (the motion tests' settling), then nose up 90°: the camera is looking
+    // at the sky, and the pointer is at the top of its travel.
+    phase(&mut q, &mut dev, glam::Vec3::ZERO, glam::Vec3::Z, 50, &mut state);
+    phase(&mut q, &mut dev, glam::Vec3::new(0.0, 200.0, 0.0), glam::Vec3::NEG_Y, 45, &mut state);
+    let nose = q * glam::Vec3::X;
+    assert!(nose.z > 0.99, "the pad is at the pole: {nose:?}");
+    // The twist: 60° about the nose, which is the world's vertical. The
+    // pointer circles by all of it; the nose stays at the zenith.
+    phase(&mut q, &mut dev, glam::Vec3::new(200.0, 0.0, 0.0), glam::Vec3::X, 30, &mut state);
+    let (v, pose) = last;
+    assert!(
+        (v.x.abs() - 50.0).abs() < 10.0,
+        "the dot rode the mouse round the pole: {} deg of pointer for 60 of twist (the smoother's window eats the first few ticks)", v.x
+    );
+    assert!((v.y - 90.0).abs() < 8.0, "the twist at the pole pitches nothing: {}", v.y);
+    let nose = pose * glam::Vec3::X;
+    assert!(nose.z > 0.99, "the pose keeps pointing at the pole: {nose:?}");
+}
+
+/// Orient's axes are aim deltas, not rates: the shaping a rate stream wants
+/// (the smoothing window, the cutoff, the brake, the speed ramp) bends the
+/// pointer's path off the nose — over the top, where the camera's deltas
+/// spike by the cap's division, it is the bend you can see. So a config
+/// with half a second of smoothing lands the pointer where a config with
+/// none does, and the pointer stops the instant the nose stops (no coast
+/// out of the smoother). Local, the control, still spills its smoothed turn
+/// on after the turn ends.
+#[test]
+fn the_orient_aim_is_not_shaped_like_a_rate() {
+    let _guard = alone();
+    // `ticks` of yaw right, then the same number of stillness; returns the
+    // mouse moved during the turn and after it, in pixels.
+    let run = |text: &str, uid: usize| -> (f32, f32) {
+        let snap = jsm_snap(uid, text, false);
+        let mut state: HashMap<usize, NodeState> = HashMap::new();
+        let mut sum = (0.0f32, 0.0f32);
+        for (rate, rest) in [(0.1f32, false), (0.0, true)] {
+            let mut dev: BusMap = BusMap::default();
+            dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(rate));
+            dev.insert((PAD.to_string(), "accel_z".to_string()), Signal::Float(1.0));
+            for _ in 0..30 {
+                let mut collector: BusMap = BusMap::default();
+                super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, 0.010);
+                // The node publishes under its own collector key, as the test
+                // harness's `run_node_with` reads it back.
+                let key = format!("collector:{uid}");
+                if let Some(Signal::Vec2(m)) = collector.get(&(key, "mouse_move".to_string())) {
+                    if rest { sum.1 += m.x.abs(); } else { sum.0 += m.x.abs(); }
+                }
+            }
+        }
+        sum
+    };
+    let smooth = run("GYRO_SPACE = ORIENT\nGYRO_SENS = 2\nGYRO_SMOOTH_TIME = 0.5\nGYRO_SMOOTH_THRESHOLD = 300\nREAL_WORLD_CALIBRATION = 1", 916);
+    let plain = run("GYRO_SPACE = ORIENT\nGYRO_SENS = 2\nGYRO_SMOOTH_TIME = 0\nGYRO_SMOOTH_THRESHOLD = 300\nREAL_WORLD_CALIBRATION = 1", 917);
+    // 30 ticks at 200 °/s × sens 2 × 0.01 s = 120 px — and the same with the
+    // smoother set, because the smoother never touches Orient's deltas.
+    assert!((smooth.0 - plain.0).abs() < 0.5, "the same path, smoother or not: {smooth:?} vs {plain:?}");
+    assert!((plain.0 - 120.0).abs() < 12.0, "the camera's heading, doubled: {plain:?}");
+    assert!(smooth.1 < 1e-3, "the pointer stops when the nose stops: {smooth:?}");
+    // Local, the control: with the smoothing window armed under 300 °/s, a
+    // 200 °/s turn runs most of its length through the window — and spills on
+    // after the turn ends. The coast is right for a rate, and exactly what a
+    // pointer riding a camera must not do.
+    let local = run("GYRO_SENS = 2\nGYRO_SMOOTH_TIME = 0.5\nGYRO_SMOOTH_THRESHOLD = 300\nREAL_WORLD_CALIBRATION = 1", 918);
+    assert!(local.1 > 1.0, "Local still coasts (the control): {local:?}");
+    assert!(local.0 < plain.0 - 10.0, "Local's turn runs through the window, Orient's does not: {local:?} vs {plain:?}");
+}
+
 /// The macro an `@Name` waits for is made a frame after the name is typed, and
 /// the text doesn't change again: the config has to pick it up regardless.
 #[test]
@@ -10643,8 +10891,8 @@ fn a_shown_macro_is_an_output_pin_of_the_node() {
     let out = run(&mut state, true);
     assert_eq!(
         out.len(),
-        10,
-        "bus, one pin, the three readouts, then the stick rotation's five"
+        12,
+        "bus, one pin, the three readouts, the stick rotation's five, then the gyro pose and the camera aim"
     );
     assert_eq!(
         out[1].map(|s| s.as_bool()),
@@ -10662,6 +10910,10 @@ fn a_shown_macro_is_an_output_pin_of_the_node() {
     assert!(matches!(
         out[super::eval::rotation_out(2) + 3],
         Some(Signal::Bool(false))
+    ));
+    assert!(matches!(
+        out[super::eval::gyro_view_out(2)],
+        Some(Signal::Vec4(_))
     ));
     // Released, the Any pin carries nothing once last tick's value is gone.
     run(&mut state, false);

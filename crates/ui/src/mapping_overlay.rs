@@ -69,6 +69,66 @@ const OUT_FONT: f32 = 15.0;
 const TAG_FONT: f32 = 13.5;
 const CAPTION_FONT: f32 = 15.0;
 
+/// The accent at full brightness, saturation 85 %, hue kept: the style's
+/// accent is tuned for widgets on panels, and a lit chip over a game wants
+/// the pure hue. A gray accent (no saturation at all) has no hue to keep,
+/// and stays as the theme set it.
+fn lit_accent(c: Color32) -> Color32 {
+    let (h, s, _) = to_hsv(c);
+    if s < 0.05 {
+        return c;
+    }
+    from_hsv(h, 0.85, 1.0, 255)
+}
+
+/// The lit accent's dark tone - the halo a fired line wears: the highlight's
+/// own colour at a third of the brightness, not the black that reads as a
+/// hole punched in the game.
+fn dark_accent(c: Color32) -> Color32 {
+    let (h, s, _) = to_hsv(c);
+    from_hsv(h, s, 0.35, 165)
+}
+
+/// sRGB -> hue (0..360), saturation and value (0..1).
+fn to_hsv(c: Color32) -> (f32, f32, f32) {
+    let (r, g, b) = (c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let hue = if d < 1e-5 {
+        0.0
+    } else if (max - r).abs() < 1e-5 {
+        ((g - b) / d).rem_euclid(6.0) * 60.0
+    } else if (max - g).abs() < 1e-5 {
+        ((b - r) / d + 2.0) * 60.0
+    } else {
+        ((r - g) / d + 4.0) * 60.0
+    };
+    let sat = if max < 1e-5 { 0.0 } else { d / max };
+    (hue, sat, max)
+}
+
+/// hue (0..360), saturation, value (0..1) -> colour.
+fn from_hsv(h: f32, s: f32, v: f32, a: u8) -> Color32 {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match h {
+        h if h < 60.0 => (c, x, 0.0),
+        h if h < 120.0 => (x, c, 0.0),
+        h if h < 180.0 => (0.0, c, x),
+        h if h < 240.0 => (0.0, x, c),
+        h if h < 300.0 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    Color32::from_rgba_unmultiplied(
+        ((r + m) * 255.0).round() as u8,
+        ((g + m) * 255.0).round() as u8,
+        ((b + m) * 255.0).round() as u8,
+        a,
+    )
+}
+
 /// The overlay's colours, read from the theme, so a chip is the inspector's
 /// panel and not gray-on-nothing: every string is drawn on a plate.
 #[derive(Clone, Copy)]
@@ -92,7 +152,7 @@ impl Skins {
             edge: v.widgets.noninteractive.bg_stroke.color,
             text: Color32::WHITE,
             weak: Color32::from_gray(190),
-            accent: v.selection.bg_fill,
+            accent: lit_accent(v.selection.bg_fill),
         }
     }
 
@@ -169,7 +229,9 @@ pub fn render_overlay_toggle(ui: &mut egui::Ui, h: f32) {
     let mut btn =
         egui::Button::new(egui::RichText::new(label).size(crate::settings::ui_size(12.0)))
             .min_size(Vec2::new(84.0, h));
-    let accent = Skins::of(&ctx).accent;
+    // The theme's own accent: the clamped one is for the overlay's chips and
+    // lines, where it must read against the pad's model.
+    let accent = ui.visuals().selection.bg_fill;
     if on {
         btn = btn
             .fill(Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 60))
@@ -219,11 +281,22 @@ fn quat_from(v: Vec4) -> Option<Quat> {
 }
 
 /// The integrated pose a 3DOF to 2D publishes for its Orientation output
-/// (`last_out[5]`, the same value its own preview draws), in view basis.
+/// (`last_out[5]`, the same value its own preview draws), in view basis. A
+/// JSM publishes the same kind of quaternion on its trailing gyro-view slot
+/// (`jsm_gyro_view_out`, the one its Tune panel's Gyro space visualiser
+/// draws), so a patch whose gyro is JSM's own poses the model too.
 fn dof_quat(snarl: &Snarl<NodeData>, dof: NodeId) -> Option<Quat> {
-    snarl
-        .get_node(dof)
-        .and_then(|n| n.extra.last_out.get(5).copied().flatten())
+    let n = snarl.get_node(dof)?;
+    let slot = if n.module_id == "module.jsm" {
+        flexinput_engine::eval::jsm_gyro_view_out(n.outputs.len())
+    } else {
+        5
+    };
+    n.extra
+        .last_out
+        .get(slot)
+        .copied()
+        .flatten()
         .and_then(|s| match s {
             Signal::Vec4(v) => Some(v),
             _ => None,
@@ -248,7 +321,7 @@ fn dof_on_bus(
     dev: &str,
 ) -> Option<Quat> {
     for (id, n) in snarl.nodes_ids_data() {
-        if n.value.module_id == "processing.gyro_3dof" {
+        if n.value.module_id == "processing.gyro_3dof" || n.value.module_id == "module.jsm" {
             if let Some(src) = snarl.in_pin(InPinId { node: id, input: 0 }).remotes.first().copied()
             {
                 let traced = controller3d_physical_devices(snarl, src, parents);
@@ -280,7 +353,7 @@ fn find_dof<'a>(
     dev: &str,
 ) -> Option<(&'a Snarl<NodeData>, NodeId, Vec<Pop<'a>>)> {
     for (id, n) in snarl.nodes_ids_data() {
-        if n.value.module_id == "processing.gyro_3dof" {
+        if n.value.module_id == "processing.gyro_3dof" || n.value.module_id == "module.jsm" {
             if let Some(src) = snarl.in_pin(InPinId { node: id, input: 0 }).remotes.first().copied()
             {
                 let traced = controller3d_physical_devices(snarl, src, parents);
@@ -439,6 +512,16 @@ const PART_ALIASES: &[(&str, &[&str])] = &[
     ("btn_rb", &["right_shoulder", "right_bumper"]),
     ("btn_lt_dig", &["left_trigger"]),
     ("btn_rt_dig", &["right_trigger"]),
+    // SDL's names for the face buttons: the fork's models (a Steam Controller
+    // included) name the parts a_button / b_button / x_button / y_button, and
+    // the bus spells the controls btn_south / btn_east / btn_west / btn_north.
+    ("btn_south", &["a_button", "south_button"]),
+    ("btn_east", &["b_button", "east_button"]),
+    ("btn_west", &["x_button", "west_button"]),
+    ("btn_north", &["y_button", "north_button"]),
+    // The Steam Controller's three-dot button: its own reports call it CAPTURE,
+    // SDL puts the same control in Misc 1.
+    ("btn_capture", &["misc1"]),
     ("left_trigger", &["left_trigger"]),
     ("right_trigger", &["right_trigger"]),
     ("btn_ls", &["left_stick_cap", "left_stick", "left_ring"]),
@@ -557,6 +640,9 @@ struct OutLine {
     color: Option<Color32>,
     pin: bool,
     dev: Option<String>,
+    /// A Macro port's icon: (icon key, embedded custom SVG). Drawn after the
+    /// text, beside the device icon a pass-through line carries.
+    icon: Option<(String, String)>,
 }
 
 /// A response curve as the chip shows it: the module's own shape, plus the
@@ -813,10 +899,11 @@ fn paint_curve(
     }
     // The layer's bend, keyed by the curve node's full path on the context the
     // canvas published tints on (the main one - the viewport's data is empty).
-    if let Some((bpts, bbiases, col)) =
-        crate::layers::curve_tint_path(ctx, &c.path, &c.pts, &c.biases)
-    {
-        p.add(Shape::line(sampled(&bpts, &bbiases), Stroke::new(2.0_f32, col)));
+    // The live dot rides THIS shape: it is the curve the signal is running
+    // along at the layer's level, not the patch's resting line.
+    let bend = crate::layers::curve_tint_path(ctx, &c.path, &c.pts, &c.biases);
+    if let Some((bpts, bbiases, col)) = &bend {
+        p.add(Shape::line(sampled(bpts, bbiases), Stroke::new(2.0_f32, *col)));
     }
     // The card's activation threshold: the dashed line on the curve's OUTPUT,
     // in the card graph's orange.
@@ -831,7 +918,10 @@ fn paint_curve(
     // trail: graph-x is the signal's share of the curve's input range (the
     // magnitude the card gates on), the dot sits on the sampled curve, green
     // past the threshold line, blue under it.
-    let at = |x: f32| flexinput_engine::sample_curve(&c.pts, x, &c.biases).clamp(c.o0, c.o1);
+    let at = |x: f32| match &bend {
+        Some((bpts, bbiases, _)) => flexinput_engine::sample_curve(bpts, x, bbiases).clamp(c.o0, c.o1),
+        None => flexinput_engine::sample_curve(&c.pts, x, &c.biases).clamp(c.o0, c.o1),
+    };
     // A bus curve's dot rides the value the module itself sees on its input
     // (calibrated, deadzoned); a card's entry curve gates on the caller's pin.
     let Some(raw) = (if c.live_from_node { curve_live(top, c).or(live) } else { live }) else {
@@ -1061,42 +1151,179 @@ fn bus_wire(snarl: &Snarl<NodeData>, node: NodeId, out: usize) -> bool {
 /// inlet) is walked to its ends; a 3D view is a picture, not a destination, so
 /// it is skipped. The names are the ones that mean something held over a pad:
 /// the virtual pad a native gyro lands on, the mouse and the RWS scale, keys.
+/// Where the gyro's outputs finally land, and the response curves on the way.
+/// A pass-through chain (Combiner, Fork, Remapper, Response Curve, sub-patch
+/// inlet) is walked to its ends; a 3D view is a picture, not a destination, so
+/// it is skipped. The names are the ones that mean something held over a pad:
+/// the virtual pad a native gyro lands on, the mouse and the RWS scale, keys.
+///
+/// The third answer is the stick-rotation circle: `Some((deadzone, outer))`
+/// when this gyro turns a stick (`GYRO_OUTPUT = *_ROTATION`) — a deflection
+/// widget, which is what the hand watches, so the preview pane draws that
+/// instead of the sphere. The side it turns is in the rows; the circle draws
+/// the deflection itself off the node's trailing outputs.
+type WidgetInfo = (Vec<OutLine>, Vec<CurveThumb>, Option<(f32, Option<f32>)>);
+
 fn dof_targets(
     snarl: &Snarl<NodeData>,
     dof: NodeId,
     reg: &HashMap<String, LayerInfo>,
     pops: &[Pop<'_>],
-) -> (Vec<OutLine>, Vec<CurveThumb>) {
+) -> WidgetInfo {
     let mut rows = Vec::new();
     let mut curves = Vec::new();
+    let mut stick: Option<(f32, Option<f32>)> = None;
     // The gyro's space, named first: the mode this 3DOF turns the pad's turns
     // with (Pointer/Steering and the axis family - the same pair the module's
-    // body shows).
+    // body shows). A JSM's gyro needs no family/axis params: its space is
+    // named by what it drives - the pointer, and the pads behind it.
     if let Some(n) = snarl.get_node(dof) {
-        let family = n.params.get("family").and_then(|v| v.as_str()).unwrap_or("pointer");
-        let axis = n
-            .params
-            .get("axis")
-            .or_else(|| n.params.get("mode"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("pitch_yaw");
-        rows.push(OutLine {
-            text: format!(
-                "Gyro space: {} ({})",
-                crate::canvas::viewer::gyro_body::gyro_axis_label(axis),
-                if family == "steering" { "Steering" } else { "Pointer" }
-            ),
-            color: None,
-            pin: false,
-            dev: None,
-        });
+        if n.module_id == "module.jsm" {
+            // The JSM's config, compiled for DISPLAY only (the tick runs its own
+            // copy; nothing here touches the mapping): the space the config aims
+            // with, what the gyro drives, the RWS it runs at and the smoothing
+            // on the rate - the settings the hand picked, the same rows the
+            // RWS module's readout names.
+            rows.push(OutLine { text: "Gyro: JSM".into(), color: None, pin: false, dev: None, icon: None });
+            let text = n
+                .params
+                .get("jsm_tabs")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| {
+                    let at = n
+                        .params
+                        .get("jsm_active_tab")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize;
+                    let at = if at >= arr.len() { 0 } else { at };
+                    arr.get(at)?.get("text")?.as_str().map(str::to_string)
+                });
+            if let Some(text) = text {
+                let tabs: Vec<(String, String)> = n
+                    .params
+                    .get("jsm_tabs")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|t| {
+                                Some((t.get("name")?.as_str()?.to_string(), t.get("text")?.as_str()?.to_string()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let cfg = flexinput_engine::eval::jsm_compile(&text, &tabs);
+                rows.push(OutLine {
+                    text: format!("Gyro space: {}", jsm_space_name(cfg.motion.space)),
+                    color: None,
+                    pin: false,
+                    dev: None,
+                icon: None,
+                });
+                // What the gyro drives, in the glyph that pin rides.
+                use flexinput_engine::eval::JsmGyroDest as D;
+                let dest = match cfg.pad.gyro_dest {
+                    D::Mouse => Some(OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None, icon: None }),
+                    D::LeftStick => Some(OutLine { text: "left_stick".into(), color: None, pin: true, dev: None, icon: None }),
+                    D::RightStick => Some(OutLine { text: "right_stick".into(), color: None, pin: true, dev: None, icon: None }),
+                    D::LeftStickRotation => Some(OutLine { text: "rotates the left stick".into(), color: None, pin: false, dev: None, icon: None }),
+                    D::RightStickRotation => Some(OutLine { text: "rotates the right stick".into(), color: None, pin: false, dev: None, icon: None }),
+                    D::PsMotion => Some(OutLine { text: "PS Motion sensors".into(), color: None, pin: false, dev: None, icon: None }),
+                    D::Midi => Some(OutLine { text: "MIDI".into(), color: None, pin: false, dev: None, icon: None }),
+                };
+                if let Some(d) = dest {
+                    rows.push(d);
+                }
+                // `GYRO_OUTPUT = *_ROTATION`: the circle the module's own Tune
+                // panel draws, with the settings that shape it. The gyro turns
+                // a stick, not a pointer, so the deflection picture is the
+                // relevant one, and it answers `Some` for the preview pane.
+                if let Some((_, deadzone, outer)) = flexinput_engine::eval::jsm_rotation_of(&cfg) {
+                    stick = Some((deadzone, outer));
+                    let mut bits: Vec<String> = Vec::new();
+                    if (deadzone - flexinput_engine::eval::STICK_ROT_DEADZONE_DEFAULT).abs() > 1e-3 {
+                        bits.push(format!("deadzone {}", num(deadzone as f64)));
+                    }
+                    if cfg.pad.rotation_relative {
+                        bits.push(format!("relative, returns in {} ms", num(cfg.pad.rotation_return as f64 * 1000.0)));
+                    }
+                    if cfg.pad.rotation_takeover {
+                        bits.push(format!(
+                            "takeover above {} deg/s past {}",
+                            num(cfg.pad.rotation_takeover_speed as f64),
+                            num(cfg.pad.rotation_outer as f64)
+                        ));
+                    }
+                    if cfg.pad.rotation_smooth.abs() > 1e-3 {
+                        bits.push(format!("stabilise {} ms", num(cfg.pad.rotation_smooth as f64 * 1000.0)));
+                    }
+                    for b in bits {
+                        rows.push(OutLine { text: b, color: None, pin: false, dev: None, icon: None });
+                    }
+                }
+                // The RWS (GYRO_SENS): 0 in the settings means 1.0 - the scale
+                // is IN USE at any value, so the row speaks even at 1, exactly
+                // as the RWS module's does. A ramp prints its two ends.
+                let sens = |v: f32| num(if v.abs() < 1e-3 { 1.0 } else { v as f64 });
+                let (mn, mx) = (cfg.aim.min_sens, cfg.aim.max_sens);
+                let line = if mn == mx {
+                    format!("RWS scale {}", sens(mn.0))
+                } else {
+                    format!("RWS ramp {} → {}", sens(mn.0), sens(mx.0))
+                };
+                rows.push(OutLine { text: line, color: None, pin: false, dev: None, icon: None });
+                // JSM's own GYRO_SMOOTHING default (0.125 s): the row names the
+                // smoothing only when the config moved it off the default.
+                if (cfg.aim.smooth_time - 0.125).abs() > 1e-3 {
+                    rows.push(OutLine {
+                        text: format!("Smooth {} ms", num(cfg.aim.smooth_time as f64 * 1000.0)),
+                        color: None,
+                        pin: false,
+                        dev: None,
+                    icon: None,
+                    });
+                }
+            }
+        } else {
+            let family = n.params.get("family").and_then(|v| v.as_str()).unwrap_or("pointer");
+            let axis = n
+                .params
+                .get("axis")
+                .or_else(|| n.params.get("mode"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("pitch_yaw");
+            rows.push(OutLine {
+                text: format!(
+                    "Gyro space: {} ({})",
+                    crate::canvas::viewer::gyro_body::gyro_axis_label(axis),
+                    if family == "steering" { "Steering" } else { "Pointer" }
+                ),
+                color: None,
+                pin: false,
+                dev: None,
+            icon: None,
+            });
+        }
     }
     let mut w = Walk { reg, rows: &mut rows, curves: &mut curves, widget: true, on_bus: true };
     let nouts = snarl.get_node(dof).map(|n| n.outputs.len()).unwrap_or(0);
     for o in 0..nouts {
         walk_out(snarl, dof, o, 0, pops, "gyro_2d", &mut w);
     }
-    (rows, curves)
+    (rows, curves, stick)
+}
+
+/// The JSM's gyro space named the way its config spells it, for the readout.
+fn jsm_space_name(s: flexinput_engine::eval::JsmSpace) -> &'static str {
+    use flexinput_engine::eval::JsmSpace as S;
+    match s {
+        S::Local => "Local",
+        S::PlayerTurn => "Player turn",
+        S::PlayerLean => "Player lean",
+        S::WorldTurn => "World turn",
+        S::WorldLean => "World lean",
+        S::YawPlusRoll => "Yaw+Roll",
+        S::Orient => "Orient",
+    }
 }
 
 /// A number written the way the body writes it: whole, or to two places.
@@ -1162,6 +1389,49 @@ fn rws_settings(params: &HashMap<String, serde_json::Value>, flick: bool) -> Vec
 
 /// The card's own JSON entry (the mapping record): mode, timings, flags -
 /// read by `cid` (what a layer cites) and by index.
+/// A stick direction's own lighting: a JSM chip for `LUP = W` rides the bus's
+/// one `left_stick` pin, and every direction's chip lights on any deflection
+/// — all four lighting at once says nothing. This answers the way JSM's
+/// analog read does (the eight sectors, a diagonal lighting both of its
+/// directions, `analog.rs`): the deflection past the stick's deadzone in the
+/// direction's cone. A display name that is not a direction of this pin
+/// — a plain pin, a digital trigger's analog twin — adds nothing.
+fn stick_dir_lit(signals: &HashMap<(String, String), Signal>, dev: &str, pin: &str, display: &str) -> bool {
+    let dir = match display.strip_prefix(pin).and_then(|d| d.strip_prefix('_')) {
+        Some(d) => d,
+        None => return true,
+    };
+    let v = match signals.get(&(dev.to_string(), pin.to_string())) {
+        Some(Signal::Vec2(v)) => *v,
+        // A stick pin the pad does not report (a digital-only pad): nothing
+        // to say, and the base test already spoke for the pin.
+        _ => return true,
+    };
+    let (x, y) = (v.x, v.y);
+    let (ax, ay) = (x.abs(), y.abs());
+    if ax.max(ay) <= 0.0 {
+        return false;
+    }
+    match dir {
+        "up" => y > 0.5 * ax,
+        "down" => y < -0.5 * ax,
+        "left" => x < -0.5 * ay,
+        "right" => x > 0.5 * ay,
+        // A ring (any deflection) and every other name: the base test's word.
+        _ => true,
+    }
+}
+
+/// Whether a section's own gate is met: every pin of its chord active (the
+/// analog ones past this mapping's threshold, on the curve that shapes them),
+/// and every stick direction among its display names lit by its own cone.
+fn sec_lit(sec: &Sec, signals: &HashMap<(String, String), Signal>, dev: &str) -> bool {
+    sec.ins.iter().enumerate().all(|(i, p)| {
+        pin_fired(signals, dev, p, sec.thr, sec.curve.as_ref())
+            && sec.pins.get(i).is_some_and(|d| stick_dir_lit(signals, dev, p, d))
+    })
+}
+
 fn card_entry<'a>(
     top: &'a Snarl<NodeData>,
     path: &[usize],
@@ -1224,7 +1494,7 @@ fn walk_out(
     }
     let push = |rows: &mut Vec<OutLine>, text: String, color: Option<Color32>, pin: bool| {
         if !rows.iter().any(|l| l.text == text) {
-            rows.push(OutLine { text, color, pin, dev: None });
+            rows.push(OutLine { text, color, pin, dev: None, icon: None });
         }
     };
     // What the wire this step travels: the shared bus (every pin's ride),
@@ -1330,7 +1600,7 @@ fn walk_out(
                         && sink_takes_motion(&t.params)
                     {
                         let line =
-                            OutLine { text: "Pass-through → Virtual".into(), color: None, pin: false, dev: Some(id.to_string()) };
+                            OutLine { text: "Pass-through → Virtual".into(), color: None, pin: false, dev: Some(id.to_string()), icon: None };
                         if !w.rows.iter().any(|l| l.dev == line.dev) {
                             w.rows.push(line);
                         }
@@ -1472,7 +1742,7 @@ fn card_chain(
         // mouse-move glyph, so the card's own statement is its settings.
         if list == "flick_stick" {
             for p in rws_settings(&n.params, true) {
-                rows.push(OutLine { text: p, color: None, pin: false, dev: None });
+                rows.push(OutLine { text: p, color: None, pin: false, dev: None, icon: None });
             }
         }
     }
@@ -1488,6 +1758,58 @@ fn card_chain(
     for o in outs {
         walk_out(snarl, node, o, 0, &pops, pin, &mut w);
     }
+    (rows, curves)
+}
+
+/// A card aimed at a Macro port (`macro:{id}`) is not a wire: it publishes to
+/// that port's namespace, and the Macro Output module - wherever it sits,
+/// declaring the port by its random token - reads the port back on its own
+/// output and drives whatever that output is wired to. The chip follows that
+/// wire, so a macro that switches a layer, maps keys or moves the mouse says
+/// so on the card that fires it.
+fn macro_chain(
+    top: &Snarl<NodeData>,
+    port: &str,
+    reg: &HashMap<String, LayerInfo>,
+) -> (Vec<OutLine>, Vec<CurveThumb>) {
+    fn find<'a>(
+        snarl: &'a Snarl<NodeData>,
+        pops: &mut Vec<Pop<'a>>,
+        want: &str,
+    ) -> Option<(&'a Snarl<NodeData>, NodeId, usize)> {
+        for (id, n) in snarl.nodes_ids_data() {
+            if n.value.module_id == "module.macro" {
+                let at = n
+                    .value
+                    .params
+                    .get("output_pin_ids")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.iter().position(|p| p.as_str() == Some(want)));
+                if let Some(i) = at {
+                    return Some((snarl, id, i));
+                }
+            }
+            if let Some(sp) = &n.value.subpatch {
+                pops.push(Pop { snarl, node: id });
+                match find(&sp.snarl, pops, want) {
+                    Some(f) => return Some(f),
+                    None => {
+                        pops.pop();
+                    }
+                }
+            }
+        }
+        None
+    }
+    let want = flexinput_core::macros::macro_pin_id(port);
+    let mut pops = Vec::new();
+    let Some((snarl, id, o)) = find(top, &mut pops, &want) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut rows = Vec::new();
+    let mut curves = Vec::new();
+    let mut w = Walk { reg, rows: &mut rows, curves: &mut curves, widget: false, on_bus: true };
+    walk_out(snarl, id, o, 0, &pops, &want, &mut w);
     (rows, curves)
 }
 
@@ -1635,7 +1957,7 @@ fn build_chips(
             if c.list == "flick_stick" {
                 push_line(
                     &mut lines,
-                    OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None },
+                    OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None, icon: None },
                 );
             }
             // The chain's effects (layer activations, key actions) and, for a
@@ -1643,6 +1965,16 @@ fn build_chips(
             let (chain, ccurves) = card_chain(top, &c.path, reg, c.spout, &r.pin, c.list);
             for line in chain {
                 push_line(&mut lines, line);
+            }
+            // A card aimed at a Macro port publishes to that module, not to a
+            // wire: follow the Macro Output's own wires, so a macro that
+            // switches a layer lands on this card as the layer's row.
+            for o in &c.outs {
+                if let Some(port) = flexinput_core::macros::parse_macro_pin(&o.id) {
+                    for line in macro_chain(top, port, reg).0 {
+                        push_line(&mut lines, line);
+                    }
+                }
             }
             // The curve shaping this pin: the card's own, the bus curve that
             // names it, else a wire curve the signal crosses on its way.
@@ -1658,6 +1990,7 @@ fn build_chips(
                         color: None,
                         pin: false,
                         dev: None,
+                    icon: None,
                     },
                 );
             }
@@ -1666,7 +1999,7 @@ fn build_chips(
                 for t in entry_settings(e) {
                     push_line(
                         &mut lines,
-                        OutLine { text: t, color: None, pin: false, dev: None },
+                        OutLine { text: t, color: None, pin: false, dev: None, icon: None },
                     );
                 }
             }
@@ -1680,6 +2013,7 @@ fn build_chips(
                             color: Some(info.color),
                             pin: false,
                             dev: None,
+                        icon: None,
                         },
                     );
                     for s in &info.rows {
@@ -1690,19 +2024,37 @@ fn build_chips(
                                 color: Some(info.color),
                                 pin: false,
                                 dev: None,
+                            icon: None,
                             },
                         );
                     }
                 }
             }
             // The section lights on its own gate: every pin of its chord
-            // active, the analog ones past this mapping's threshold.
+            // active, the analog ones past this mapping's threshold, a stick
+            // direction by its own cone. The display names pair with the pins
+            // they show (`LUP = W`: the `left_stick` pin, the `left_stick_up`
+            // glyph, the up cone's answer).
+            let src_disp = if digital {
+                vec![key.clone()]
+            } else if !c.src.is_empty() {
+                c.src.clone()
+            } else {
+                c.ins.clone()
+            };
             let fired = c
                 .ins
                 .iter()
-                .all(|p| pin_fired(signals, &map.dev, p, cthr, curve.as_ref()));
+                .enumerate()
+                .all(|(i, p)| {
+                    pin_fired(signals, &map.dev, p, cthr, curve.as_ref())
+                        && src_disp.get(i).is_some_and(|d| stick_dir_lit(signals, &map.dev, p, d))
+                });
             secs.push(Sec {
-                pins: if digital { vec![key.clone()] } else { c.ins.clone() },
+                // The header draws the card's display names when it has them
+                // (a JSM stick direction, the `left_stick_up` glyph, off the
+                // bus's one `left_stick` pin); the chord that FIRES is `ins`.
+                pins: src_disp,
                 ins: c.ins.clone(),
                 digital,
                 lines,
@@ -1852,10 +2204,31 @@ fn curve_live(top: &Snarl<NodeData>, th: &CurveThumb) -> Option<f32> {
 /// as the pad is currently turned, and within a column the chips go in anchor
 /// order top-to-bottom - the part at the top feeds the top chip - so the leader
 /// lines cannot cross. (Sorting by name is what made them cross.)
-fn layout_chips(chips: &mut [Chip], left: Rect, right: Rect, center_x: f32) {
+///
+/// The side keeps what it was within a few pixels of the centre line: a pad
+/// held at neutral turns its parts a hair each side of it, and a bare sign
+/// test made those chips - the centre buttons first - flicker between columns.
+fn layout_chips(
+    chips: &mut [Chip],
+    left: Rect,
+    right: Rect,
+    center_x: f32,
+    dev: &str,
+    ctx: &egui::Context,
+) {
     for (i, c) in chips.iter_mut().enumerate() {
         c.side = match c.anchor {
-            Some(a) => (a.x >= center_x) as u8,
+            Some(a) => {
+                let score = a.x - center_x;
+                let key = egui::Id::new(("chip_side", dev, c.pin.clone()));
+                let prev = ctx.data(|d| d.get_temp::<u8>(key));
+                let side = match prev {
+                    Some(p) if score.abs() < 8.0 => p,
+                    _ => (score >= 0.0) as u8,
+                };
+                ctx.data_mut(|d| d.insert_temp(key, side));
+                side
+            }
             // A chip with no anchor (no part by that name) alternates sides.
             None => (i % 2) as u8,
         };
@@ -1915,9 +2288,9 @@ fn layer_registry(
 /// tail, a mouse output its axis. Never a raw pin id, and never a bare layer id.
 fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
     match d.kind {
-        DestKind::Pad => OutLine { text: d.id.clone(), color: None, pin: true, dev: None },
+        DestKind::Pad => OutLine { text: d.id.clone(), color: None, pin: true, dev: None, icon: None },
         DestKind::Midi => {
-            OutLine { text: format!("♪ {}", midi_tail(&d.id)), color: None, pin: false, dev: None }
+            OutLine { text: format!("♪ {}", midi_tail(&d.id)), color: None, pin: false, dev: None, icon: None }
         }
         DestKind::Layer => match flexinput_core::layers::parse_layer_pin(&d.id) {
             Some((id, action)) => match reg.get(id) {
@@ -1926,12 +2299,14 @@ fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
                     color: Some(info.color),
                     pin: false,
                     dev: None,
+                icon: None,
                 },
                 None => OutLine {
                     text: format!("◈ {id} · {}", action.verb()),
                     color: None,
                     pin: false,
                     dev: None,
+                icon: None,
                 },
             },
             None => OutLine {
@@ -1939,18 +2314,39 @@ fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
                 color: None,
                 pin: false,
                 dev: None,
+            icon: None,
             },
         },
         DestKind::Macro => {
-            OutLine { text: format!("⇄ {}", d.id), color: None, pin: false, dev: None }
+            // A Macro port lands on a name and an icon, not the random token
+            // a card wires to: the app publishes every defined port each
+            // frame (name, icon key, embedded custom SVG), and the chip asks
+            // it - "macro:1f3a9c2b" says nothing, "⇄ Ping" says what fires.
+            match crate::macro_icons::registry_entry(&d.id) {
+                Some(e) if !e.name.is_empty() => OutLine {
+                    text: format!("⇄ {}", e.name),
+                    color: None,
+                    pin: false,
+                    dev: None,
+                    icon: Some((e.icon, e.icon_svg)),
+                },
+                _ => OutLine {
+                    text: format!("⇄ {}", macro_tail(&d.id)),
+                    color: None,
+                    pin: false,
+                    dev: None,
+                    icon: None,
+                },
+            }
         }
         DestKind::Mouse => OutLine {
             text: format!("↦ {}", mouse_tail(&d.id)),
             color: None,
             pin: false,
             dev: None,
+        icon: None,
         },
-        DestKind::Other => OutLine { text: d.id.clone(), color: None, pin: false, dev: None },
+        DestKind::Other => OutLine { text: d.id.clone(), color: None, pin: false, dev: None, icon: None },
     }
 }
 
@@ -1966,6 +2362,10 @@ fn mouse_tail(id: &str) -> &str {
     id.split(':').next_back().unwrap_or(id)
 }
 
+fn macro_tail(id: &str) -> String {
+    id.strip_prefix("macro:").unwrap_or(id).to_string()
+}
+
 /// Where an effect line sits: the glyph box a pin output rides in, and the
 /// text baseline everything else lands on.
 struct At {
@@ -1978,9 +2378,11 @@ struct At {
 /// One effect line: a pad output rides as the pin's own glyph in the OUTPUT
 /// device's skin (a bus landing on a DS4 shows Cross, not "btn_south"), the
 /// bus's own names resolved through `bus_glyph_pin` (a mouse move rides the
-/// mouse glyph), anything else as text.
-fn paint_effect(p: &egui::Painter, ctx: &egui::Context, o: &OutLine, at: &At, out_skin: Skin, s: &Skins) {
-    let col = o.color.unwrap_or(s.text);
+/// mouse glyph), anything else as text. `lit` (the mapping firing) wears the
+/// accent, so the destination lights as the input does - what's being sent
+/// shows at a glance.
+fn paint_effect(p: &egui::Painter, ctx: &egui::Context, o: &OutLine, at: &At, out_skin: Skin, s: &Skins, lit: bool) {
+    let col = o.color.unwrap_or(if lit { s.accent } else { s.text });
     if o.pin {
         paint_chord_chip_tinted(
             p,
@@ -1993,10 +2395,12 @@ fn paint_effect(p: &egui::Painter, ctx: &egui::Context, o: &OutLine, at: &At, ou
         );
     } else {
         let g = p.layout_no_wrap(truncate(&o.text, at.max_chars), FontId::proportional(OUT_FONT), col);
-        // Left-aligned on the row; a virtual device's canvas icon rides the
-        // line's end, so a pass-through reads "Pass-through → Virtual" plus
-        // the pad's own picture.
+        // Left-aligned on the row; a Macro port's icon and a virtual device's
+        // canvas icon ride the line's end, so a pass-through reads
+        // "Pass-through → Virtual" plus the pad's own picture, and a macro
+        // reads "⇄ Ping" plus its icon.
         p.galley(at.text_at - Vec2::Y * g.size().y * 0.5, g.clone(), col);
+        let mut ix = at.text_at.x + g.size().x + 6.0;
         if let Some(id) = &o.dev {
             if let Some(svg) = dev_svg(id) {
                 let sz = (at.glyph_h * 0.75).min(18.0);
@@ -2004,10 +2408,26 @@ fn paint_effect(p: &egui::Painter, ctx: &egui::Context, o: &OutLine, at: &At, ou
                     p,
                     ctx,
                     svg,
-                    Pos2::new(at.text_at.x + g.size().x + 6.0, at.text_at.y - sz * 0.5),
+                    Pos2::new(ix, at.text_at.y - sz * 0.5),
                     sz,
                     col,
                 );
+                ix += sz + 6.0;
+            }
+        }
+        if let Some((key, svg)) = &o.icon {
+            if !key.is_empty() || !svg.is_empty() {
+                let sz = (at.glyph_h * 0.75).min(18.0);
+                if let Some(tex) =
+                    crate::macro_icons::macro_port_icon_texture(ctx, key, svg, sz)
+                {
+                    p.image(
+                        tex.id(),
+                        Rect::from_min_size(Pos2::new(ix, at.text_at.y - sz * 0.5), Vec2::splat(sz)),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        col,
+                    );
+                }
             }
         }
     }
@@ -2088,7 +2508,15 @@ fn paint_chip(
         }
         if !sec.lines.is_empty() {
             let ag = p.layout_no_wrap("→".to_string(), FontId::proportional(OUT_FONT + 3.0), s.text);
-            p.galley(Pos2::new(hx + 2.0, y + CHIP_H * 0.5) - ag.size() * 0.5, ag.clone(), s.text);
+            // The arrow's own galley is wider than the glyph, so centring it
+            // on the run-in point left it touching the input icon with a gap
+            // twice that before the output. Centre it a fixed 7 px clear of
+            // each side: pin edge → 7 → arrow → 7 → effect.
+            p.galley(
+                Pos2::new(hx + 3.0 + ag.size().x * 0.5, y + CHIP_H * 0.5) - ag.size() * 0.5,
+                ag.clone(),
+                s.text,
+            );
             hx += ag.size().x + 10.0;
             let chars = ((right - hx) / (OUT_FONT * 0.55)).max(6.0) as usize;
             paint_effect(
@@ -2103,6 +2531,7 @@ fn paint_chip(
                 },
                 out_skin,
                 s,
+                sec.fired,
             );
         }
         y += CHIP_H + 4.0;
@@ -2120,6 +2549,7 @@ fn paint_chip(
                 },
                 out_skin,
                 s,
+                sec.fired,
             );
             y += LINE_H;
         }
@@ -2168,7 +2598,7 @@ fn paint_line(p: &egui::Painter, c: &Chip, s: &Skins) {
         p.circle_filled(a, 2.2, col);
         return;
     }
-    p.add(Shape::Path(PathShape::line(pts.clone(), Stroke::new(HALO_W, HALO))));
+    p.add(Shape::Path(PathShape::line(pts.clone(), Stroke::new(HALO_W, if c.fired { dark_accent(base) } else { HALO }))));
     p.add(Shape::Path(PathShape::line(pts, Stroke::new(LINE_W, base))));
     p.circle_filled(a, 2.8, base);
 }
@@ -2253,7 +2683,7 @@ struct TopoCache {
     params_fp: u64,
     dev: String,
     chips: Vec<Chip>,
-    widget: Option<(Vec<OutLine>, Vec<CurveThumb>)>,
+    widget: Option<WidgetInfo>,
     lean: Vec<LeanRow>,
     total: usize,
     out_dev: Option<String>,
@@ -2293,7 +2723,275 @@ fn lean_rows(map: &PadMap, reg: &HashMap<String, LayerInfo>) -> Vec<LeanRow> {
     out
 }
 
-/// The gyro's own icon for the widget header, from the shared asset.
+/// The Gyro to Stick Rotation module on this pad's bus, paired with the snarl
+/// that owns it, at any depth — the SAME trace `find_dof` runs (its input 0 is
+/// the bus; the module reads the stick and the gyro off it and republishes the
+/// turned stick). When it exists the gyro widget is its readout: a gyro turned
+/// to a stick is a deflection, and the module's circle — thumb's stick, the
+/// gyro's stick, the arc — is the picture that answers the hand, in place of
+/// any sphere on the bus.
+fn find_rot<'a>(
+    snarl: &'a Snarl<NodeData>,
+    parents: Option<&AutomapGlowParent<'_>>,
+    pops: &[Pop<'a>],
+    dev: &str,
+) -> Option<(&'a Snarl<NodeData>, NodeId, Vec<Pop<'a>>)> {
+    for (id, n) in snarl.nodes_ids_data() {
+        if n.value.module_id == "module.stick_rotation" {
+            if let Some(src) = snarl.in_pin(InPinId { node: id, input: 0 }).remotes.first().copied()
+            {
+                let traced = controller3d_physical_devices(snarl, src, parents);
+                if traced.iter().any(|(d, _)| d == dev) {
+                    return Some((snarl, id, pops.to_vec()));
+                }
+            }
+        }
+        if let Some(sp) = &n.value.subpatch {
+            let frame = AutomapGlowParent { snarl, subpatch_node_id: id, prev: parents };
+            let mut np = pops.to_vec();
+            np.push(Pop { snarl, node: id });
+            if let Some(found) = find_rot(&sp.snarl, Some(&frame), &np, dev) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The widget as the Gyro to Stick Rotation module runs it: the stick it
+/// turns, named in the header's glyph, and the settings that shape the turn
+/// — the sens (degrees of stick turn per degree of pad), the inversion, the
+/// deadzone, the stabiliser, the takeover, the relative return — each spoke
+/// only as it leaves the module's defaults, beside the walking outputs the
+/// turned stick lands on. The third answer names the circle: deadzone and
+/// takeover's outer zone, the same pair the module's body draws.
+fn rot_targets(
+    snarl: &Snarl<NodeData>,
+    id: NodeId,
+    reg: &HashMap<String, LayerInfo>,
+    pops: &[Pop<'_>],
+) -> WidgetInfo {
+    let mut rows: Vec<OutLine> = Vec::new();
+    let mut curves: Vec<CurveThumb> = Vec::new();
+    let Some(n) = snarl.get_node(id) else { return (rows, curves, None) };
+    let p = |k: &str| n.params.get(k).and_then(|v| v.as_f64());
+    let b = |k: &str| n.params.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let text = |text: String| OutLine { text, color: None, pin: false, dev: None, icon: None };
+    rows.push(text("Gyro: Gyro to Stick Rotation".into()));
+    let stick = n
+        .params
+        .get("rot_stick")
+        .and_then(|v| v.as_str())
+        .unwrap_or("right_stick")
+        .to_string();
+    let side = stick.strip_suffix("_stick").unwrap_or(&stick).to_string();
+    rows.push(text(format!("turns the {side} stick")));
+    // The stick's own glyph, in the header, beside the gyro's.
+    rows.push(OutLine { text: stick.clone(), color: None, pin: true, dev: None, icon: None });
+    if let Some(v) = p("rot_sens").filter(|x| (*x - 1.0).abs() > 1e-3) {
+        rows.push(text(format!("sens {}", num(v))));
+    }
+    if b("rot_invert") {
+        rows.push(text("inverted".into()));
+    }
+    let dz = p("rot_deadzone").unwrap_or(0.2);
+    if (dz - 0.2).abs() > 1e-3 {
+        rows.push(text(format!("deadzone {}", num(dz))));
+    }
+    if let Some(v) = p("rot_smooth_ms").filter(|x| x.abs() > 1e-3) {
+        rows.push(text(format!("stabilise {} ms", num(v))));
+    }
+    if b("rot_relative") {
+        rows.push(text(format!("relative, returns in {} ms", num(p("rot_return_ms").unwrap_or(250.0)))));
+    }
+    let outer = b("rot_takeover").then(|| p("rot_outer").unwrap_or(0.9));
+    if let Some(o) = outer {
+        rows.push(text(format!("takeover above {} deg/s past {}", num(p("rot_takeover_dps").unwrap_or(10.0)), num(o))));
+    }
+    // And where the turned stick lands: the module republishes it on the bus,
+    // so the walk speaks the sinks it rides to.
+    let mut w = Walk { reg, rows: &mut rows, curves: &mut curves, widget: true, on_bus: true };
+    for o in 0..n.outputs.len() {
+        walk_out(snarl, id, o, 0, pops, "gyro_2d", &mut w);
+    }
+    (rows, curves, Some((dz as f32, outer.map(|v| v as f32))))
+}
+
+/// The RWS Aim module on this pad's bus, when it has its hands on the gyro.
+///
+/// A native gyro needs no module to be aimed with: the pad's own gyro rides
+/// the bus to the game, and an RWS sitting on that bus reshapes it —
+/// `gyro_scale`, Real World Scale, the vertical bias, the stick's turn
+/// injected onto it, the aim. There is no orientation for such a config to
+/// preview (no 3DOF, no JSM, no rotation module: nothing integrates an aim),
+/// so the widget shows the settings and curves that are applied and skips
+/// the sphere.
+fn find_rws<'a>(
+    snarl: &'a Snarl<NodeData>,
+    parents: Option<&AutomapGlowParent<'_>>,
+    pops: &[Pop<'a>],
+    dev: &str,
+) -> Option<(&'a Snarl<NodeData>, NodeId, Vec<Pop<'a>>)> {
+    let shapes_gyro = |n: &NodeData| {
+        let p = |k: &str, d: f64| n.params.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+        (p("gyro_scale", 1.0) - 1.0).abs() > 1e-3
+            || (p("rws", 1.0) - 1.0).abs() > 1e-3
+            || (p("gyro_vh_ratio", 1.0) - 1.0).abs() > 1e-3
+            || n.params.get("stick_gyro").and_then(|v| v.as_bool()).unwrap_or(false)
+            || n.params.get("stick_aim_enabled").and_then(|v| v.as_bool()).unwrap_or(false)
+    };
+    for (id, n) in snarl.nodes_ids_data() {
+        if n.value.module_id == "processing.rws" && shapes_gyro(&n.value) {
+            if let Some(src) = snarl.in_pin(InPinId { node: id, input: 0 }).remotes.first().copied()
+            {
+                let traced = controller3d_physical_devices(snarl, src, parents);
+                if traced.iter().any(|(d, _)| d == dev) {
+                    return Some((snarl, id, pops.to_vec()));
+                }
+            }
+        }
+        if let Some(sp) = &n.value.subpatch {
+            let frame = AutomapGlowParent { snarl, subpatch_node_id: id, prev: parents };
+            let mut np = pops.to_vec();
+            np.push(Pop { snarl, node: id });
+            if let Some(found) = find_rws(&sp.snarl, Some(&frame), &np, dev) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The widget as a native gyro carried through an RWS: no sphere, no circle -
+/// nothing integrates an aim here. What the hand deserves is the truth of
+/// what is applied to its gyro: the gains, the aim, the stick's turn, and
+/// every response curve that shapes it on the way out to the game.
+fn rws_targets(
+    snarl: &Snarl<NodeData>,
+    id: NodeId,
+    reg: &HashMap<String, LayerInfo>,
+    pops: &[Pop<'_>],
+) -> WidgetInfo {
+    let mut rows: Vec<OutLine> = Vec::new();
+    let mut curves: Vec<CurveThumb> = Vec::new();
+    let Some(n) = snarl.get_node(id) else { return (rows, curves, None) };
+    let p = |k: &str, d: f64| n.params.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+    let b = |k: &str| n.params.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let text = |text: String| OutLine { text, color: None, pin: false, dev: None, icon: None };
+    rows.push(text(if b("stick_aim_enabled") { "Gyro: RWS Aim".into() } else { "Gyro: RWS".into() }));
+    if b("stick_aim_enabled") {
+        rows.push(text(format!("stick aim, rws {}", num(p("stick_aim_rws", 1.0)))));
+    }
+    if (p("gyro_scale", 1.0) - 1.0).abs() > 1e-3 {
+        rows.push(text(format!("gyro scale {}", num(p("gyro_scale", 1.0)))));
+    }
+    if (p("rws", 1.0) - 1.0).abs() > 1e-3 {
+        rows.push(text(format!("real world scale {}", num(p("rws", 1.0)))));
+    }
+    if (p("gyro_vh_ratio", 1.0) - 1.0).abs() > 1e-3 {
+        rows.push(text(format!("gyro V/H {}", num(p("gyro_vh_ratio", 1.0)))));
+    }
+    if b("stick_gyro") {
+        rows.push(text("stick turn rides the gyro".into()));
+    }
+    // Where the reshaped gyro lands, and every curve on the way: the RWS
+    // republishes the bus, so the walk speaks the sinks and shapes it rides.
+    let mut w = Walk { reg, rows: &mut rows, curves: &mut curves, widget: true, on_bus: true };
+    for o in 0..n.outputs.len() {
+        walk_out(snarl, id, o, 0, pops, "gyro_2d", &mut w);
+    }
+    (rows, curves, None)
+}
+
+/// The native gyro's pins on the bus, by every name the automap stamps them:
+/// the scalars (a generic pad's `gyro_x/y/z`), and the vector gyro a Steam
+/// Controller publishes (`gyro`, `gyro_2d`) - the curve builder stamps the
+/// pin's own name, so the vector form must count as gyro shaping too.
+const GYRO_SHAPE_PINS: [&str; 5] = ["gyro", "gyro_2d", "gyro_x", "gyro_y", "gyro_z"];
+
+/// Which gyro axis a curve on the bus shapes: the automap names it
+/// (`am_curve_pin`); a pure wire curve is named by the Splitter take that
+/// feeds it (its `output_pin_ids` - the de-muxed pin on that one wire).
+fn gyro_pin_of_curve(snarl: &Snarl<NodeData>, id: NodeId, n: &NodeData) -> Option<&'static str> {
+    if let Some(p) = n.params.get("am_curve_pin").and_then(|v| v.as_str()) {
+        return GYRO_SHAPE_PINS.iter().find(|g| **g == p).copied();
+    }
+    let src = snarl.in_pin(InPinId { node: id, input: 0 }).remotes.first().copied()?;
+    let s = snarl.get_node(src.node)?;
+    let names = s.params.get("output_pin_ids").and_then(|v| v.as_array())?;
+    let name = names.get(src.output)?.as_str()?;
+    GYRO_SHAPE_PINS.iter().find(|g| **g == name).copied()
+}
+
+/// A response curve the patch has laid on this pad's native gyro, at any
+/// depth: the gyro needs no module to aim with, and a curve on its axes is
+/// applied processing the preview has to say - with nothing integrating an
+/// aim, there is no orientation to draw, so the widget is rows and curve
+/// alone.
+fn find_gyro_shape<'a>(
+    snarl: &'a Snarl<NodeData>,
+    parents: Option<&AutomapGlowParent<'_>>,
+    pops: &[Pop<'a>],
+    dev: &str,
+) -> Option<(&'a Snarl<NodeData>, NodeId, &'static str, Vec<Pop<'a>>)> {
+    for (id, n) in snarl.nodes_ids_data() {
+        if n.value.module_id.contains("response_curve") {
+            if let Some(pin) = gyro_pin_of_curve(snarl, id, &n.value) {
+                if let Some(src) =
+                    snarl.in_pin(InPinId { node: id, input: 0 }).remotes.first().copied()
+                {
+                    let traced = controller3d_physical_devices(snarl, src, parents);
+                    if traced.iter().any(|(d, _)| d == dev) {
+                        return Some((snarl, id, pin, pops.to_vec()));
+                    }
+                }
+            }
+        }
+        if let Some(sp) = &n.value.subpatch {
+            let frame = AutomapGlowParent { snarl, subpatch_node_id: id, prev: parents };
+            let mut np = pops.to_vec();
+            np.push(Pop { snarl, node: id });
+            if let Some(found) = find_gyro_shape(&sp.snarl, Some(&frame), &np, dev) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The widget as the pad's own gyro reshaped on the bus - a response curve
+/// on its axes, gains and all, with no module integrating an aim: no sphere,
+/// no circle. What the hand deserves is the truth of what is applied: the
+/// curve, the settings riding the way out, and where the reshaped gyro lands.
+fn gyro_shape_targets(
+    snarl: &Snarl<NodeData>,
+    id: NodeId,
+    pin: &'static str,
+    reg: &HashMap<String, LayerInfo>,
+    pops: &[Pop<'_>],
+) -> WidgetInfo {
+    let mut rows: Vec<OutLine> = Vec::new();
+    let mut curves: Vec<CurveThumb> = Vec::new();
+    let Some(n) = snarl.get_node(id) else { return (rows, curves, None) };
+    let text = |text: String| OutLine { text, color: None, pin: false, dev: None, icon: None };
+    let axis = match pin {
+        "gyro" | "gyro_2d" => "XY".to_string(),
+        _ => pin.strip_prefix("gyro_").unwrap_or(pin).to_uppercase(),
+    };
+    rows.push(text(format!("Gyro: response curve ({axis})")));
+    // The curve sits at the head of the chain: it previews its own shape.
+    if let Some(th) = curve_thumb(n, id.0, curve_path(pops, id.0)) {
+        curves.push(th);
+    }
+    // And every shape and sink on the way out, spoken as the walk speaks them.
+    let mut w = Walk { reg, rows: &mut rows, curves: &mut curves, widget: true, on_bus: true };
+    for o in 0..n.outputs.len() {
+        walk_out(snarl, id, o, 0, pops, pin, &mut w);
+    }
+    (rows, curves, None)
+}
+
+/// The Gyro's own icon for the widget header, from the shared asset.
 const GYRO_SVG: &str = include_str!("../../../app/assets/general/shared_gyro.svg");
 
 /// Rasterize an embedded SVG through the shared icon cache and stamp it.
@@ -2463,8 +3161,12 @@ fn active_pad(signals: &HashMap<(String, String), Signal>, pads: &[String]) -> O
     .cloned()
 }
 
-/// The header bar: pad picker dropdown and the status line. Deterministic per
-/// screen, so the passthrough hit-test can aim at it before it is drawn.
+/// The header bar's stock size: the paint pass measures the caption and
+/// resizes the real bar to it (see the draw site), so this is only the
+/// fallback for a hit-test that runs before the first paint. Linux keeps the
+/// pre-computed rect (the cursor poll needs it up front); the rest read the
+/// rect the last paint recorded.
+#[cfg(target_os = "linux")]
 fn header_bar(screen: Rect) -> Rect {
     let bar_w = 560.0f32.min(screen.width() - 24.0);
     Rect::from_center_size(
@@ -2540,6 +3242,22 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
     let bus = viewer.and_then(|v| bus_of(snarl, v));
     let pose = pad_pose(snarl, viewer, signals, &dev);
     let dof = find_dof(snarl, None, &[], &dev);
+    // When a Gyro to Stick Rotation module rides this pad's bus, it — not the
+    // 3DOF's sphere — is the gyro's work: the pad model keeps posing from
+    // `pad_pose` above (its own cascade, untouched by this pick), and the
+    // widget shows the module's settings and its deflection circle.
+    let dof = find_rot(snarl, None, &[], &dev).or(dof);
+    // A native gyro the patch only reshapes (an RWS on the bus, no module
+    // integrating an aim) has nothing to draw a sphere from: the widget shows
+    // the applied gains and curves, and no preview pane.
+    let rws = if dof.is_some() { None } else { find_rws(snarl, None, &[], &dev) };
+    // The gyro reshaped by nothing but its own response curve: same - no
+    // pane, and the card says the curve, the settings on the way, the landing.
+    let shape = if dof.is_some() || rws.is_some() {
+        None
+    } else {
+        find_gyro_shape(snarl, None, &[], &dev)
+    };
 
     // The wiring walk and every chip's sections depend only on the graph, the
     // layers and the params - not on the signals. Walking every card's chain
@@ -2555,7 +3273,12 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
     }) {
         Some(c) => (c.chips, c.widget, c.lean, c.total, c.out_dev),
         None => {
-            let map = match mapping_routes::pad_map(&live, &live, &active, &dev) {
+            // The published snapshot is the canvas's build; the engine writes
+            // the active layers over its own running copy every tick. Re-apply
+            // the blend here, or a layer that adds, moves or removes a mapping
+            // only shows up after a canvas edit rebuilt the snapshot.
+            let blended = flexinput_engine::layer_applied_graph(&live, &active);
+            let map = match mapping_routes::pad_map(&blended, &live, &active, &dev) {
                 Some(m) => m,
                 None => {
                     paint_message(ctx, "The pad is connected, but its bus is not in this patch.", fps);
@@ -2566,7 +3289,18 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
             // activator rows and tints them, read once per rebuild.
             let reg = layer_registry(&tab.canvas.layers, snarl);
             let chips = build_chips(&map, signals, &reg, snarl);
-            let widget = dof.as_ref().map(|(ds, di, pops)| dof_targets(ds, *di, &reg, pops));
+            let widget = dof.as_ref().map(|(ds, di, pops)| {
+                if ds.get_node(*di).is_some_and(|n| n.module_id == "module.stick_rotation") {
+                    rot_targets(ds, *di, &reg, pops)
+                } else {
+                    dof_targets(ds, *di, &reg, pops)
+                }
+            }).or_else(|| rws.as_ref().map(|(ds, di, pops)| rws_targets(ds, *di, &reg, pops)))
+                .or_else(|| {
+                    shape
+                        .as_ref()
+                        .map(|(ds, di, pin, pops)| gyro_shape_targets(ds, *di, pin, &reg, pops))
+                });
             let lean = lean_rows(&map, &reg);
             let total = map.routes.len();
             let out_dev = map.sinks.first().map(|s| s.device_id.clone());
@@ -2594,10 +3328,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
     // analog ones past that mapping's gate, on the curve that shapes them.
     for c in chips.iter_mut() {
         for sec in c.secs.iter_mut() {
-            sec.fired = sec
-                .ins
-                .iter()
-                .all(|p| pin_fired(signals, &dev, p, sec.thr, sec.curve.as_ref()));
+            sec.fired = sec_lit(sec, signals, &dev);
         }
         c.fired = c.secs.iter().any(|s| s.fired);
     }
@@ -2611,14 +3342,32 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 Signal::Vec2(v) => Some(v.length()),
                 _ => None,
             })
+    })
+    // A native gyro has no module publishing its rate: the pad's own gyro
+    // pins are the live value, and the header lights off them. A vector gyro
+    // pin (a Steam Controller's `gyro`) measures as its length.
+    .or_else(|| {
+        let mag = |s: &Signal| match s {
+            Signal::Vec2(v) => v.length(),
+            other => other.as_float().abs(),
+        };
+        let g = ["gyro", "gyro_2d", "gyro_x", "gyro_y", "gyro_z"]
+            .iter()
+            .filter_map(|p| signals.get(&(dev.clone(), p.to_string())).map(mag))
+            .fold(0.0f32, f32::max);
+        (g > 0.0).then_some(g)
     });
     let wgh = widget
         .as_ref()
-        .map(|(rows, curves)| {
+        .map(|(rows, curves, _)| {
             let list = rows.iter().filter(|r| !r.pin).count().min(10) as f32;
             let ln = lean.len().min(10) as f32;
-            (84.0 + list.max(ln) * (LINE_H + 2.0) + if curves.is_empty() { 0.0 } else { 62.0 })
-                .clamp(210.0, 560.0)
+            // The card hugs its content: 10 pad, 30 header, 8, the rows, a
+            // 10 bottom pad (the curve, when it has one, keeps its own 14 to
+            // the plate's edge) - the same even inset the preview pane takes
+            // down the left, so neither side of the card trails dead space.
+            (58.0 + list.max(ln) * (LINE_H + 2.0) + if curves.is_empty() { 0.0 } else { 62.0 })
+                .clamp(150.0, 560.0)
         })
         .unwrap_or(210.0);
 
@@ -2678,10 +3427,17 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
         }
 
         // Interactive over the model only: the rest of the screen stays
-        // click-through, so the game keeps the mouse.
+        // click-through, so the game keeps the mouse. The header's width
+        // answers its caption, so the hit-test reads the rect the paint pass
+        // recorded last frame (the bar is static UI; a frame's lag is
+        // invisible) and falls back to the stock width until then.
         #[cfg(target_os = "linux")]
         {
-            overlay::set_input_rects(vctx, Some(vec![plate, header_bar(vctx.content_rect())]));
+            let bar_prev: Option<[f32; 4]> = vctx.data(|d| d.get_temp(bar_id()));
+            let bar_r = bar_prev
+                .map(|b| Rect::from_min_size(Pos2::new(b[0], b[1]), Vec2::new(b[2], b[3])))
+                .unwrap_or_else(|| header_bar(vctx.content_rect()));
+            overlay::set_input_rects(vctx, Some(vec![plate, bar_r]));
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -2720,7 +3476,21 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 // The header: a pad picker (several pads in one patch: the
                 // view follows the hand, the dropdown overrules it) and the
                 // status line. The second interactive region of the overlay.
-                let bar = header_bar(screen);
+                // The bar's width answers the caption's: the picker takes
+                // 210 + gutters, the caption its galley's width, and the
+                // plate squares up to what it has to say - never the other
+                // way round, with the words running over the edge.
+                let mode = if pose.is_some() { "gyro" } else { "drag to turn" };
+                let g = p.layout_no_wrap(
+                    format!("{remapped} of {total} inputs remapped  ·  {mode}  ·  Esc to close"),
+                    FontId::proportional(CAPTION_FONT),
+                    s.text,
+                );
+                let bar_w = (236.0 + g.size().x + 14.0).min(screen.width() - 24.0);
+                let bar = Rect::from_center_size(
+                    Pos2::new(screen.center().x, screen.min.y + GAP + 17.0),
+                    Vec2::new(bar_w.max(240.0), 34.0),
+                );
                 s.plate(&p, bar, 8.0, s.edge);
                 vctx.data_mut(|d| {
                     d.insert_temp(bar_id(), [bar.min.x, bar.min.y, bar.width(), bar.height()])
@@ -2896,7 +3666,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     }
                 }
                 let (lft, rgt) = columns(screen);
-                layout_chips(&mut chips, lft, rgt, plate.center().x);
+                layout_chips(&mut chips, lft, rgt, plate.center().x, &dev2, vctx);
                 for c in &chips {
                     paint_line(&p, c, &s);
                 }
@@ -2921,7 +3691,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     .as_deref()
                     .map(skin_from_device_id)
                     .unwrap_or(skin);
-                if let (Some((rows, tcurves)), Some((ds, di, pops))) = (widget.as_ref(), dof.as_ref()) {
+                if let Some((rows, tcurves, stick)) = widget.as_ref() {
                     let gh = wgh;
                     let gw = 720.0f32.min(screen.width() - 24.0);
                     let gr = Rect::from_center_size(
@@ -2929,25 +3699,76 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                         Vec2::new(gw, gh),
                     );
                     s.plate(&p, gr, 14.0, s.edge);
-                    let pv = Rect::from_min_size(
-                        gr.min + Vec2::new(10.0, 10.0),
-                        Vec2::new((gw * 0.42).min(300.0), gh - 20.0),
-                    );
-                    with_glow_parents(pops, 0, None, |par| {
+                    // The sphere (or a rotation's deflection circle) takes the
+                    // left pane when the widget has a module to read it from.
+                    // A native gyro with only an RWS on its bus has no aim to
+                    // preview: the rows stand alone, filling the card.
+                    let cx = match dof.as_ref() {
+                        None => gr.min.x + 16.0,
+                        Some((ds, di, pops)) => {
+                            let pv = Rect::from_min_size(
+                                gr.min + Vec2::new(10.0, 10.0),
+                                Vec2::new((gw * 0.42).min(300.0), gh - 20.0),
+                            );
+                            let is_jsm =
+                                ds.get_node(*di).is_some_and(|n| n.module_id == "module.jsm");
+                            with_glow_parents(pops, 0, None, |par| {
                         let _ = ui.scope_builder(egui::UiBuilder::new().max_rect(pv), |ui| {
-                            render_gyro_preview_pinned(*di, ui, ds, pv.size(), par, None);
+                            // The gyro turning a stick is a deflection, not an
+                            // orientation: the module's own circle — thumb's
+                            // stick, the gyro's stick, the arc between — is the
+                            // picture that answers the hand, so it takes the
+                            // sphere's place. Its settings ride the rows.
+                            if let Some((dz, outer)) = *stick {
+                                if let Some(n) = ds.get_node(*di) {
+                                    // The JSM publishes its rotation circle's live
+                                    // values on trailing outputs (past its pins);
+                                    // the module's are its outputs from 0.
+                                    let base = if n.module_id == "module.stick_rotation" {
+                                        0
+                                    } else {
+                                        flexinput_engine::eval::jsm_rotation_out(n.outputs.len())
+                                    };
+                                    crate::canvas::viewer::paint_stick_rotation(
+                                        ui,
+                                        pv.size(),
+                                        &n.extra.last_out,
+                                        base,
+                                        dz,
+                                        outer,
+                                    );
+                                }
+                            } else if is_jsm {
+                                crate::canvas::viewer::jsm_gyro_preview_pinned(*di, ui, ds, pv.size(), par);
+                            } else {
+                                render_gyro_preview_pinned(*di, ui, ds, pv.size(), par, None);
+                            }
                         });
-                    });
-                    let cx = pv.max.x + 18.0;
+                            });
+                            pv.max.x + 18.0
+                        }
+                    };
                     // The header: the gyro's own icon, an arrow, and every
                     // output the gyro reaches as an icon, comma-separated.
                     let hy = gr.min.y + 10.0;
                     let isz = 30.0;
+                    // The gyro's icon lights while the gyro is the one turning
+                    // - a still pad reads a quiet header, as the chips read
+                    // quiet inputs.
+                    let lit = raw.is_some_and(|r| r > 0.05);
+                    let hcol = if lit { s.accent } else { s.text };
                     let mut hx = cx;
-                    paint_svg(&p, vctx, GYRO_SVG, Pos2::new(hx, hy + (LINE_H - isz) * 0.5), isz, s.text);
+                    paint_svg(&p, vctx, GYRO_SVG, Pos2::new(hx, hy + (LINE_H - isz) * 0.5), isz, hcol);
                     hx += isz + 6.0;
-                    let ar = p.layout_no_wrap("→".to_string(), FontId::proportional(OUT_FONT), s.text);
-                    p.galley(Pos2::new(hx, hy + LINE_H * 0.5) - ar.size() * 0.5, ar.clone(), s.text);
+                    let ar = p.layout_no_wrap("→".to_string(), FontId::proportional(OUT_FONT), hcol);
+                    // Same 7 px clear of both sides as the chips' arrows: the
+                    // icon's edge is 6 px back from hx, so centre the glyph a
+                    // half-galley + 1 px forward, and the run-on of 8 leaves 7.
+                    p.galley(
+                        Pos2::new(hx + 1.0 + ar.size().x * 0.5, hy + LINE_H * 0.5) - ar.size() * 0.5,
+                        ar.clone(),
+                        hcol,
+                    );
                     hx += ar.size().x + 8.0;
                     for (k, o) in rows.iter().filter(|r| r.pin || r.dev.is_some()).take(5).enumerate() {
                         if k > 0 {
@@ -2963,17 +3784,18 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                                 isz,
                                 crate::canvas::remapper_icons::bus_glyph_pin(&o.text),
                                 out_skin,
-                                s.text,
+                                hcol,
                             ) + 4.0;
                         } else if let Some(id) = &o.dev {
                             if let Some(svg) = dev_svg(id) {
-                                paint_svg(&p, vctx, svg, Pos2::new(hx, hy + (LINE_H - isz) * 0.5), isz, s.text);
+                                paint_svg(&p, vctx, svg, Pos2::new(hx, hy + (LINE_H - isz) * 0.5), isz, hcol);
                             }
                             hx += isz + 4.0;
                         }
                     }
                     // The list: the gyro's space and the RWS output; each
-                    // pass-through row ends with the device's own icon.
+                    // pass-through row ends with the device's own icon, each
+                    // Macro row with the port's.
                     let mut ry = hy + isz + 8.0;
                     for o in rows.iter().filter(|r| !r.pin).take(10) {
                         let g = p.layout_no_wrap(
@@ -2983,9 +3805,28 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                         );
                         let tw = g.size().x;
                         p.galley(Pos2::new(cx, ry + LINE_H * 0.5) - g.size() * 0.5 * Vec2::Y, g, o.color.unwrap_or(s.text));
+                        let mut ix = cx + tw + 8.0;
                         if let Some(id) = &o.dev {
                             if let Some(svg) = dev_svg(id) {
-                                paint_svg(&p, vctx, svg, Pos2::new(cx + tw + 8.0, ry + (LINE_H - 18.0) * 0.5), 18.0, s.text);
+                                paint_svg(&p, vctx, svg, Pos2::new(ix, ry + (LINE_H - 18.0) * 0.5), 18.0, s.text);
+                                ix += 26.0;
+                            }
+                        }
+                        if let Some((key, svg)) = &o.icon {
+                            if !key.is_empty() || !svg.is_empty() {
+                                if let Some(tex) =
+                                    crate::macro_icons::macro_port_icon_texture(vctx, key, svg, 18.0)
+                                {
+                                    p.image(
+                                        tex.id(),
+                                        Rect::from_min_size(
+                                            Pos2::new(ix, ry + (LINE_H - 18.0) * 0.5),
+                                            Vec2::splat(18.0),
+                                        ),
+                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                        s.text,
+                                    );
+                                }
                             }
                         }
                         ry += LINE_H + 2.0;
@@ -3053,17 +3894,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     paint_chip(vctx, &p, c, ChipSkins { pad: skin, out: out_skin, tint: ctx }, &s, live, snarl);
                 }
 
-                let mode = if pose.is_some() { "gyro" } else { "drag to turn" };
-                let caption = format!(
-                    "{remapped} of {total} inputs remapped  ·  {mode}  ·  Esc to close",
-                );
-                p.text(
-                    Pos2::new(bar.min.x + 236.0, bar.center().y),
-                    Align2::LEFT_CENTER,
-                    caption,
-                    FontId::proportional(CAPTION_FONT),
-                    s.text,
-                );
+                p.galley(Pos2::new(bar.min.x + 236.0, bar.center().y) - g.size() * 0.5 * Vec2::Y, g, s.text);
             });
 
         if vctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -3100,7 +3931,7 @@ mod tests {
                 ins: vec![pin.to_string()],
                 digital: false,
                 lines: (0..outs)
-                    .map(|i| OutLine { text: format!("out{i}"), color: None, pin: true, dev: None })
+                    .map(|i| OutLine { text: format!("out{i}"), color: None, pin: true, dev: None, icon: None })
                     .collect(),
                 curve: None,
                 thr: None,
@@ -3130,8 +3961,9 @@ mod tests {
     #[test]
     fn chips_split_between_the_columns_and_overflow_is_dropped() {
         let (l, r) = columns(screen());
+        let ctx = egui::Context::default();
         let mut chips: Vec<Chip> = (0..80).map(|i| chip(&format!("pin{i}"), 1, false)).collect();
-        layout_chips(&mut chips, l, r, 960.0);
+        layout_chips(&mut chips, l, r, 960.0, "dev", &ctx);
         let placed = chips.iter().filter(|c| c.rect.is_positive()).count();
         assert!(placed > 0 && placed < chips.len(), "{placed} of {}", chips.len());
         for c in chips.iter().filter(|c| c.rect.is_positive()) {
@@ -3152,7 +3984,8 @@ mod tests {
         chips[0].anchor = Some(Pos2::new(1400.0, 900.0));
         chips[1].anchor = Some(Pos2::new(1300.0, 100.0));
         chips[2].anchor = Some(Pos2::new(500.0, 500.0));
-        layout_chips(&mut chips, l, r, 960.0);
+        let ctx = egui::Context::default();
+        layout_chips(&mut chips, l, r, 960.0, "dev", &ctx);
         assert_eq!(chips[2].side, 0, "the part on the left feeds the left column");
         assert_eq!(chips[0].side, 1);
         assert_eq!(chips[1].side, 1);
@@ -3284,7 +4117,7 @@ mod tests {
         top.connect(OutPinId { node: sub, output: 0 }, InPinId { node: sink, input: 0 });
 
         let pops = pops_to(&top, &[sub.0, dof.0]);
-        let (rows, _) = dof_targets(
+        let (rows, _, _) = dof_targets(
             &top.get_node(sub).unwrap().subpatch.as_ref().unwrap().snarl,
             dof,
             &HashMap::new(),
@@ -3388,6 +4221,7 @@ mod tests {
                 index: 0,
                 cid: Some("0703f393".into()),
                 ins: vec!["left_trigger".into()],
+                src: vec![],
                 outs: vec![Dest { kind: DestKind::Mouse, id: "mouse:right:x".into() }],
                 layer: None,
                 spout: None,
@@ -3461,6 +4295,7 @@ mod tests {
                     index: 0,
                     cid: None,
                     ins: vec!["right_stick".into()],
+                    src: vec![],
                     outs: vec![],
                     layer: None,
                     spout: None,
@@ -3472,6 +4307,7 @@ mod tests {
                     index: 0,
                     cid: None,
                     ins: vec!["right_stick".into()],
+                    src: vec![],
                     outs: vec![],
                     layer: None,
                     spout: None,
@@ -3769,6 +4605,7 @@ mod tests {
             index,
             cid: None,
             ins: vec![ins.into()],
+            src: vec![],
             outs: vec![Dest { kind: DestKind::Pad, id: out.into() }],
             layer: None,
             spout: None,
@@ -3851,6 +4688,7 @@ mod tests {
                     index: 0,
                     cid: None,
                     ins: vec!["left_trigger".into()],
+                    src: vec![],
                     outs: vec![Dest { kind: DestKind::Pad, id: "mouse_left".into() }],
                     layer: None,
                     spout: None,
@@ -3862,6 +4700,7 @@ mod tests {
                     index: 2,
                     cid: None,
                     ins: vec!["btn_lt_dig".into()],
+                    src: vec![],
                     outs: vec![],
                     layer: None,
                     spout: Some(2),
@@ -3873,6 +4712,7 @@ mod tests {
                     index: 1,
                     cid: None,
                     ins: vec!["left_trigger".into()],
+                    src: vec![],
                     outs: vec![],
                     layer: None,
                     spout: Some(1),
@@ -3921,6 +4761,7 @@ mod tests {
             index: 0,
             cid: None,
             ins: vec![],
+            src: vec![],
             outs: vec![],
             layer: None,
             spout: None,
@@ -3968,7 +4809,7 @@ mod tests {
         for sink in [pad, xbox, kbm] {
             s.connect(OutPinId { node: dof, output: 0 }, InPinId { node: sink, input: 0 });
         }
-        let (rows, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
+        let (rows, _, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
         let devs: Vec<String> = rows.iter().filter_map(|r| r.dev.clone()).collect();
         assert_eq!(devs, vec!["virtual.ds4:1".to_string()], "the gyro passes through to pads that have it: {devs:?}");
     }
@@ -3990,6 +4831,7 @@ mod tests {
                     index: 0,
                     cid: None,
                     ins: vec!["left_stick".into()],
+                    src: vec![],
                     outs: vec![Dest { kind: DestKind::Pad, id: "btn_south".into() }],
                     layer: None,
                     spout: None,
@@ -4001,6 +4843,7 @@ mod tests {
                     index: 0,
                     cid: None,
                     ins: vec!["left_stick".into()],
+                    src: vec![],
                     outs: vec![Dest { kind: DestKind::Pad, id: "btn_north".into() }],
                     layer: None,
                     spout: None,
@@ -4044,6 +4887,7 @@ mod tests {
                 index: 1,
                 cid: None,
                 ins: vec!["btn_lt_dig".into()],
+                src: vec![],
                 outs: vec![],
                 layer: None,
                 spout: Some(1),
@@ -4080,7 +4924,7 @@ mod tests {
             .collect();
         let rws = s.insert_node(at(), rws);
         s.connect(OutPinId { node: dof, output: 0 }, InPinId { node: rws, input: 0 });
-        let (rows, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
+        let (rows, _, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         for want in ["mouse_move", "RWS scale 22"] {
             assert!(texts.iter().any(|t| t.contains(want)), "missing {want} in {texts:?}");
@@ -4230,6 +5074,338 @@ mod tests {
         assert!((segs[0][0].x - 0.0).abs() < 0.01);
     }
 
+    /// A JSM on this pad's bus is a gyro too: the widget names its space,
+    /// the pointer it aims, and the virtual pads that can carry the gyro -
+    /// and the model turns on the pose the module publishes on its
+    /// gyro-view slot.
+    #[test]
+    fn the_gyro_widget_follows_a_jsm_on_the_bus() {
+        let dev = "gilrs:test:0";
+        let mut s = Snarl::<NodeData>::new();
+        let source = s.insert_node(
+            at(),
+            node("device.source", false, true, serde_json::json!({ "device_id": dev })),
+        );
+        let mut jsm = node(
+            "module.jsm",
+            true,
+            true,
+            serde_json::json!({
+                "jsm_active_tab": 0,
+                "jsm_tabs": [{ "name": "default", "text": "GYRO_SENS = 4\nGYRO_SMOOTH_TIME = 0.03\n" }]
+            }),
+        );
+        // The published pose: identity at index `jsm_gyro_view_out(1)`.
+        jsm.extra.last_out = vec![None; 10];
+        jsm.extra.last_out[9] = Some(Signal::Vec4(glam::Quat::IDENTITY.to_array().into()));
+        let jsm = s.insert_node(at(), jsm);
+        let pad = s.insert_node(
+            at(),
+            node(
+                "device.sink",
+                true,
+                false,
+                serde_json::json!({
+                    "device_id": "virtual.hm.dualsense:1",
+                    "input_pin_ids": ["btn_south", "gyro_2d", "orientation"]
+                }),
+            ),
+        );
+        s.connect(OutPinId { node: source, output: 0 }, InPinId { node: jsm, input: 0 });
+        s.connect(OutPinId { node: jsm, output: 0 }, InPinId { node: pad, input: 0 });
+        // The pose trace: the module is on this pad's bus.
+        let q = dof_on_bus(&s, None, dev).expect("the JSM's published pose");
+        assert!(q.dot(to_view_basis(glam::Quat::IDENTITY)).abs() > 0.9999, "identity pose");
+        assert!(dof_on_bus(&s, None, "gilrs:other:0").is_none(), "another pad's bus has no JSM");
+        // The widget: its space and settings (from the config, display-only),
+        // the pointer it aims, the pad behind it.
+        let (rows, curves, _) = dof_targets(&s, jsm, &HashMap::new(), &[]);
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert!(texts.contains(&"Gyro: JSM"), "{texts:?}");
+        assert!(texts.contains(&"Gyro space: Local"), "{texts:?}");
+        assert!(texts.contains(&"RWS scale 4"), "the sens the config runs at: {texts:?}");
+        assert!(texts.contains(&"Smooth 30 ms"), "{texts:?}");
+        assert!(texts.contains(&"mouse_move"), "{texts:?}");
+        assert!(
+            texts.contains(&"Pass-through → Virtual"),
+            "the gyro lands on the pad that carries it: {texts:?}"
+        );
+        assert!(curves.is_empty(), "the JSM's sens curve is not a shape thumb");
+    }
+
+    /// A JSM whose gyro turns a stick is a deflection, not an orientation: the
+    /// widget names the stick it turns, the RWS that scales the turn, and the
+    /// rotation's own settings — and answers with the circle, so the preview
+    /// pane draws the module's deflection circle in place of the sphere.
+    #[test]
+    fn the_gyro_widget_turns_to_the_circle_for_a_stick_rotation() {
+        let dev = "gilrs:test:0";
+        let mut s = Snarl::<NodeData>::new();
+        let source = s.insert_node(
+            at(),
+            node("device.source", false, true, serde_json::json!({ "device_id": dev })),
+        );
+        let jsm = s.insert_node(
+            at(),
+            node(
+                "module.jsm",
+                true,
+                true,
+                serde_json::json!({
+                    "jsm_active_tab": 0,
+                    "jsm_tabs": [{ "name": "default", "text": "GYRO_OUTPUT = LEFT_STICK_ROTATION\nGYRO_SENS = 3\nGYRO_STICK_ROTATION_DEADZONE = 0.4\nGYRO_STICK_ROTATION_TAKEOVER = ON\n" }]
+                }),
+            ),
+        );
+        let sink = s.insert_node(
+            at(),
+            node(
+                "device.sink",
+                true,
+                false,
+                serde_json::json!({
+                    "device_id": "virtual.hm.dualsense:1",
+                    "input_pin_ids": ["btn_south", "gyro_2d", "orientation"]
+                }),
+            ),
+        );
+        s.connect(OutPinId { node: source, output: 0 }, InPinId { node: jsm, input: 0 });
+        s.connect(OutPinId { node: jsm, output: 0 }, InPinId { node: sink, input: 0 });
+        let (rows, _curves, stick) = dof_targets(&s, jsm, &HashMap::new(), &[]);
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert!(texts.contains(&"rotates the left stick"), "{texts:?}");
+        assert!(texts.contains(&"RWS scale 3"), "the sens scales the turn: {texts:?}");
+        assert!(texts.contains(&"deadzone 0.40"), "the deadzone the config sets: {texts:?}");
+        assert!(
+            texts.contains(&"takeover above 10 deg/s past 0.90"),
+            "the takeover the config turned on: {texts:?}"
+        );
+        assert_eq!(stick, Some((0.4, Some(0.9))), "the circle replaces the sphere");
+    }
+
+    /// A Gyro to Stick Rotation module on the bus is the gyro's work, even
+    /// beside a 3DOF used for the model alone: the widget becomes the
+    /// module's readout — the stick it turns, the sens, the deadzone, the
+    /// takeover — and answers with the circle, so the pane draws the
+    /// deflection in place of the sphere.
+    #[test]
+    fn the_widget_shows_the_stick_rotation_module_on_the_bus() {
+        let dev = "gilrs:test:0";
+        let mut s = Snarl::<NodeData>::new();
+        let source = s.insert_node(
+            at(),
+            node("device.source", false, true, serde_json::json!({ "device_id": dev })),
+        );
+        // The 3DOF rides the bus first (its pose poses the model); the
+        // rotation module does the mapping. The widget must follow the module.
+        let mut dof = node("processing.gyro_3dof", true, true, serde_json::json!({}));
+        dof.extra.last_out = vec![Some(Signal::Vec4(glam::Quat::IDENTITY.to_array().into())); 6];
+        let dof = s.insert_node(at(), dof);
+        let rot = s.insert_node(
+            at(),
+            node(
+                "module.stick_rotation",
+                true,
+                true,
+                serde_json::json!({
+                    "rot_stick": "left_stick",
+                    "rot_sens": 2.0,
+                    "rot_deadzone": 0.5,
+                    "rot_takeover": true,
+                    "rot_outer": 0.7,
+                }),
+            ),
+        );
+        let sink = s.insert_node(
+            at(),
+            node(
+                "device.sink",
+                true,
+                false,
+                serde_json::json!({
+                    "device_id": "virtual.hm.dualsense:1",
+                    "input_pin_ids": ["left_stick", "gyro_2d", "orientation"]
+                }),
+            ),
+        );
+        s.connect(OutPinId { node: source, output: 0 }, InPinId { node: dof, input: 0 });
+        s.connect(OutPinId { node: dof, output: 0 }, InPinId { node: rot, input: 0 });
+        s.connect(OutPinId { node: rot, output: 0 }, InPinId { node: sink, input: 0 });
+        // The presenter: the module outranks the 3DOF for the widget (the
+        // model's pose is the `pad_pose` cascade's business, not this one).
+        assert_eq!(find_rot(&s, None, &[], dev).map(|(_, id, _)| id), Some(rot), "the module is on the bus");
+        let (rows, _curves, stick) = rot_targets(&s, rot, &HashMap::new(), &[]);
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert!(texts.contains(&"Gyro: Gyro to Stick Rotation"), "{texts:?}");
+        assert!(texts.contains(&"turns the left stick"), "{texts:?}");
+        assert!(texts.contains(&"sens 2"), "{texts:?}");
+        assert!(texts.contains(&"deadzone 0.50"), "{texts:?}");
+        assert!(
+            texts.contains(&"takeover above 10 deg/s past 0.70"),
+            "{texts:?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.pin && r.text == "left_stick"),
+            "the turned stick rides the header as a glyph: {texts:?}"
+        );
+        assert_eq!(stick, Some((0.5, Some(0.7))), "the circle, not the sphere");
+    }
+
+    /// The pad's own gyro, shaped on the bus by a response curve the automap
+    /// laid on its axes - the Steam Controller's vector form, `gyro` (the
+    /// scalars `gyro_x/y/z` count too): nothing integrates an aim, so the
+    /// widget draws no sphere - it says what is applied (the curve, the RWS
+    /// the gyro rides through on its way, at its scale) and where the
+    /// reshaped gyro lands.
+    #[test]
+    fn the_gyro_widget_shows_a_curve_on_the_native_gyro() {
+        let dev = "gilrs:test:0";
+        let mut s = Snarl::<NodeData>::new();
+        let source = s.insert_node(
+            at(),
+            node("device.source", false, true, serde_json::json!({ "device_id": dev })),
+        );
+        let curve = s.insert_node(
+            at(),
+            node(
+                "module.automap_response_curve",
+                true,
+                true,
+                serde_json::json!({ "am_curve_pin": "gyro", "points": [[0.0, 0.0], [0.5, 0.3], [1.0, 1.0]] }),
+            ),
+        );
+        // An RWS on the way, at its defaults: a passthrough, and the widget
+        // says the scale it runs at all - it is IN use.
+        let mut rws = node("processing.rws", false, false, serde_json::json!({}));
+        rws.inputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("i{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        rws.outputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("o{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        let rws = s.insert_node(at(), rws);
+        let sink = s.insert_node(
+            at(),
+            node(
+                "device.sink",
+                true,
+                false,
+                serde_json::json!({
+                    "device_id": "virtual.hm.dualsense:1",
+                    "input_pin_ids": ["btn_south", "gyro_2d", "orientation"]
+                }),
+            ),
+        );
+        s.connect(OutPinId { node: source, output: 0 }, InPinId { node: curve, input: 0 });
+        s.connect(OutPinId { node: curve, output: 0 }, InPinId { node: rws, input: 0 });
+        s.connect(OutPinId { node: rws, output: 0 }, InPinId { node: sink, input: 0 });
+        // The finder: the curve is on this pad's gyro; nothing on another's.
+        assert_eq!(
+            find_gyro_shape(&s, None, &[], dev).map(|(_, id, pin, _)| (id, pin)),
+            Some((curve, "gyro")),
+        );
+        assert!(find_gyro_shape(&s, None, &[], "gilrs:other:0").is_none());
+        // The presenter: the curve, the gains on the way, the landing - and
+        // no pane (nothing integrates an aim).
+        let (rows, curves, stick) = gyro_shape_targets(&s, curve, "gyro", &HashMap::new(), &[]);
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert!(texts.contains(&"Gyro: response curve (XY)"), "{texts:?}");
+        assert!(texts.contains(&"RWS scale 1"), "the RWS on the way: {texts:?}");
+        assert!(texts.contains(&"Pass-through → Virtual"), "where the reshaped gyro lands: {texts:?}");
+        assert!(rows.iter().any(|r| r.pin && r.text == "mouse_move"), "the mouse the gyro drives: {texts:?}");
+        assert!(stick.is_none(), "no sphere, no circle");
+        assert!(!curves.is_empty(), "the applied curve previews");
+    }
+
+    /// A card aimed at a Macro port names the port the canvas names it -
+    /// the display registry's name and icon, not the random token the wire
+    /// carries - and the card follows what the macro DOES: the Macro
+    /// Output's own output, walked, is the layer it switches.
+    #[test]
+    fn a_macro_destination_names_the_port_and_follows_what_it_does() {
+        use crate::macro_icons::{publish_registry, MacroDisplayEntry};
+        publish_registry(std::sync::Arc::new(vec![MacroDisplayEntry {
+            pin: "macro:7f3a".into(),
+            name: "Ping".into(),
+            icon: "gyro".into(),
+            icon_svg: String::new(),
+            signal_type: flexinput_core::SignalType::Bool,
+            tint: None,
+        }]));
+        let l = out_line(&Dest { kind: DestKind::Macro, id: "macro:7f3a".into() }, &HashMap::new());
+        assert_eq!(l.text, "⇄ Ping", "the port's name, not its id");
+        assert_eq!(l.icon.as_ref().map(|(k, _)| k.as_str()), Some("gyro"));
+        // An unnamed port (not in the registry) says its tail, not the raw pin.
+        let u = out_line(&Dest { kind: DestKind::Macro, id: "macro:zz99".into() }, &HashMap::new());
+        assert_eq!(u.text, "⇄ zz99");
+
+        // The macro's own wires, walked: a Macro Output whose port the card
+        // targets, feeding a layer's activator.
+        let mut s = Snarl::<NodeData>::new();
+        let mac = s.insert_node(
+            at(),
+            node(
+                "module.macro",
+                true,
+                true,
+                serde_json::json!({
+                    "macro_ports": [{ "id": "7f3a", "name": "Ping", "icon": "gyro", "type": "bool" }],
+                    "output_pin_ids": ["macro:7f3a"],
+                }),
+            ),
+        );
+        let act = s.insert_node(
+            at(),
+            node(
+                "module.layer_activator",
+                true,
+                false,
+                serde_json::json!({ "layer_rows": [{ "id": "aim", "action": "toggle" }] }),
+            ),
+        );
+        s.connect(OutPinId { node: mac, output: 0 }, InPinId { node: act, input: 0 });
+        let mut reg = HashMap::new();
+        reg.insert(
+            "aim".to_string(),
+            LayerInfo { label: "🎯 Aim".into(), color: Color32::RED, rows: vec![] },
+        );
+        let (rows, _c) = macro_chain(&s, "7f3a", &reg);
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert!(texts.contains(&"◈ 🎯 Aim · Toggle"), "the macro lands on the layer it switches: {texts:?}");
+        // A port no module declares walks nowhere.
+        assert!(macro_chain(&s, "nope", &reg).0.is_empty());
+    }
+
+    /// A stick direction's chip lights in its own cone, not on any
+    /// deflection: the eight sectors as JSM's analog read has them, a
+    /// diagonal lighting both of its directions.
+    #[test]
+    fn a_stick_direction_lights_only_in_its_cone() {
+        let mut signals = HashMap::new();
+        let set = |signals: &mut HashMap<(String, String), Signal>, v: glam::Vec2| {
+            signals.insert(("pad".to_string(), "left_stick".to_string()), Signal::Vec2(v));
+        };
+        set(&mut signals, glam::Vec2::new(0.0, 0.8));
+        assert!(stick_dir_lit(&signals, "pad", "left_stick", "left_stick_up"), "straight up");
+        assert!(!stick_dir_lit(&signals, "pad", "left_stick", "left_stick_right"), "not right");
+        assert!(!stick_dir_lit(&signals, "pad", "left_stick", "left_stick_down"), "not down");
+        // The diagonal lights both of its directions, as JSM's sectors do.
+        set(&mut signals, glam::Vec2::new(0.7, 0.7));
+        assert!(stick_dir_lit(&signals, "pad", "left_stick", "left_stick_up"), "up-right: up");
+        assert!(stick_dir_lit(&signals, "pad", "left_stick", "left_stick_right"), "up-right: right");
+        assert!(!stick_dir_lit(&signals, "pad", "left_stick", "left_stick_left"), "up-right: not left");
+        // Dead centre lights nothing; a ring (any deflection) lights on any;
+        // a display name that is the pin itself, and a pin the pad does not
+        // report, answer with the base test's word.
+        set(&mut signals, glam::Vec2::ZERO);
+        assert!(!stick_dir_lit(&signals, "pad", "left_stick", "left_stick_up"), "centre");
+        set(&mut signals, glam::Vec2::new(0.7, 0.7));
+        assert!(stick_dir_lit(&signals, "pad", "left_stick", "left_stick_ring"), "ring: any");
+        assert!(stick_dir_lit(&signals, "pad", "left_stick", "left_stick"), "the pin's own name");
+        assert!(stick_dir_lit(&signals, "pad", "right_stick", "right_stick_up"), "unreported pin");
+        assert!(stick_dir_lit(&signals, "pad", "btn_south", "btn_south"), "not a stick at all");
+    }
+
     /// The card-list a layer carries is the whole point of a layer whose chip
     /// says "Hold" - so the chip's rows must include it, where the tooltip's
     /// `describe` (params only) would show nothing.
@@ -4292,7 +5468,7 @@ mod tests {
         s.connect(OutPinId { node: dof, output: 0 }, InPinId { node: curve, input: 0 });
         s.connect(OutPinId { node: curve, output: 0 }, InPinId { node: sink, input: 0 });
 
-        let (rows, curves) = dof_targets(&s, dof, &HashMap::new(), &[]);
+        let (rows, curves, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         assert!(
             texts.contains(&"Gyro space: Pitch+Yaw (Pointer)"),
@@ -4313,7 +5489,7 @@ mod tests {
         let dof = s.insert_node(at(), node("processing.gyro_3dof", true, true, serde_json::json!({})));
         let rws = s.insert_node(at(), node("processing.rws", true, true, serde_json::json!({ "scale": 11.0, "rws": 22.0 })));
         s.connect(OutPinId { node: dof, output: 0 }, InPinId { node: rws, input: 0 });
-        let (rows, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
+        let (rows, _, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         assert!(texts.contains(&"RWS scale 22"), "{texts:?}");
     }
@@ -4345,7 +5521,7 @@ mod tests {
         s.connect(OutPinId { node: rws, output: 3 }, InPinId { node: sink, input: 0 });
         // The widget: the gyro lands on the mouse (at the set sensitivity)
         // and the pad behind it.
-        let (rows, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
+        let (rows, _, _) = dof_targets(&s, dof, &HashMap::new(), &[]);
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         assert!(texts.contains(&"Pass-through → Virtual"), "the bus leaves the RWS and lands on the pad behind it: {texts:?}");
         assert!(texts.contains(&"RWS scale 22"), "{texts:?}");
@@ -4391,6 +5567,7 @@ mod tests {
                 index: 0,
                 cid: Some("c1".into()),
                 ins: vec!["left_trigger".into()],
+                src: vec![],
                 outs: vec![Dest { kind: DestKind::Mouse, id: "mouse:left:x".into() }],
                 layer: None,
                 spout: None,
@@ -4559,6 +5736,7 @@ mod tests {
                 index: 0,
                 cid: None,
                 ins: vec!["btn_lb".into(), "btn_south".into()],
+                src: vec![],
                 outs: vec![Dest { kind: DestKind::Pad, id: "btn_north".into() }],
                 layer: None,
                 spout: None,
@@ -4628,7 +5806,9 @@ mod tests {
 
     /// Pins and parts rhyme but do not match: "btn_paddle_l1" is part
     /// "paddle1", "mouse_left" is the "touchpad". The join is a table, not
-    /// hope.
+    /// hope. The SDL-fork models (a Steam Controller) name the face buttons
+    /// a/b/x/y_button while the bus spells them south/east/west/north, and
+    /// the three-dot button is `btn_capture` on the part `misc1`.
     #[test]
     fn pins_find_their_parts_through_the_alias_table() {
         for (pin, part) in [
@@ -4639,6 +5819,10 @@ mod tests {
             ("btn_lb", "left_shoulder"),
             ("btn_rb", "right_shoulder"),
             ("btn_west", "west_button"),
+            ("btn_south", "a_button"),
+            ("btn_east", "b_button"),
+            ("btn_north", "y_button"),
+            ("btn_capture", "misc1"),
             ("btn_lt_dig", "left_trigger"),
             ("btn_ls", "left_stick_cap"),
             ("btn_start", "start_button"),
@@ -4647,5 +5831,20 @@ mod tests {
         }
         assert!(!part_matches("gyro_2d", "orientation"), "no part for a pin the shell has no key for");
         assert!(!part_matches("left_trigger", "gyro_2d"));
+    }
+
+    /// The lit accent: the style's hue at full brightness and 85 % saturation
+    /// (the theme's accent is tuned for panels, not for a chip over a game);
+    /// the fired line's halo is the same hue at a third of the brightness -
+    /// a dark tone of the highlight, not the black that reads as a hole.
+    #[test]
+    fn the_lit_accent_is_the_pure_hue_and_the_halo_its_dark_tone() {
+        let a = lit_accent(Color32::from_rgb(0, 0, 255));
+        assert_eq!(a, Color32::from_rgb(38, 38, 255), "{a:?}");
+        // A gray accent has no hue to keep: it stays as themed.
+        assert_eq!(lit_accent(Color32::from_gray(120)), Color32::from_gray(120));
+        let h = dark_accent(a);
+        assert!(h.b() > 40 && h.b() < 110 && h.r() < 30, "dark blue, not black: {h:?}");
+        assert_eq!(h.a(), 165);
     }
 }

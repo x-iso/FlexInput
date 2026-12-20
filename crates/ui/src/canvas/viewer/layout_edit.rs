@@ -446,15 +446,15 @@ pub(crate) fn layout_inspector_strip_core(
     layout_inspector(ui, state, sel_module, None, Some(room));
 }
 
-/// An overlay toolbar's Inspector strip: one slim line, up to about two thirds of the screen
-/// - past that its sections go to tabs.
+/// An overlay toolbar's Inspector strip: one slim line, as wide as its sections need - up to
+/// the toolbar's own width, past which they go to tabs.
 pub(crate) fn overlay_inspector_strip(
     ui: &mut egui::Ui,
     state: &mut LayoutStateMut<'_>,
     sel_module: SelectedModuleInfo,
 ) {
     let screen = ui.ctx().content_rect().width();
-    let room = (screen * 0.7).min(screen - 64.0).max(240.0);
+    let room = (screen - 64.0).max(240.0);
     layout_inspector(ui, state, sel_module, None, Some(room));
 }
 

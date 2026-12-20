@@ -35,12 +35,12 @@ pub use automap_math::{
 };
 pub(crate) use automap_math::eval_automap_math_node;
 // JSM's own gravity estimate, for everything that measures against gravity.
-pub(crate) use gravity::{GravityFusion, OrientCamera, GRAVITY_FUSION_LEN, ORIENT_CAMERA_LEN};
+pub(crate) use gravity::{GravityFusion, NoseAim, GRAVITY_FUSION_LEN, NOSE_AIM_LEN};
 pub(crate) use gyro3dof::*;
 pub use gyro3dof::{edge_turn_preview, GYRO_AIM_OUT, GYRO_VIEW_OUT};
 pub(crate) use jsm::*;
 // Read by the UI to compile the config text it is showing.
-pub use jsm::{jsm_at_names, jsm_at_name_spans, jsm_bindings, jsm_catalogue, jsm_compile, jsm_compile_full, jsm_fi_tag,
+pub use jsm::{jsm_at_names, jsm_at_name_spans, jsm_bindings, jsm_catalogue, jsm_compile, jsm_compile_full, jsm_fi_tag, jsm_maps, jsm_space_of_text, JsmOut, JsmSpace, JsmGyroDest,
     jsm_input_names_by_pin,
     jsm_names_by_pin, jsm_cursor_clamped, jsm_cursor_delete,
     jsm_insert_line, jsm_insert_pick, jsm_insert_slot, jsm_kinds_at, JSM_SLOT,
@@ -52,7 +52,7 @@ pub use jsm::{jsm_at_names, jsm_at_name_spans, jsm_bindings, jsm_catalogue, jsm_
     jsm_effect_orderings, jsm_effect_params, jsm_effect_pins, jsm_settle_effect_values,
     JsmEffectParam, JSM_TRIGGER_PINS,
     jsm_sens_curve, jsm_sens_curve_warped, jsm_set_knob, jsm_set_setting, jsm_setting_line,
-    jsm_cal_deg_out, jsm_cal_peak_out, jsm_curve_dps_out, jsm_rotation_out, JSM_MACROS_PARAM, JSM_MACRO_OUTS_PARAM,
+    jsm_cal_deg_out, jsm_cal_peak_out, jsm_curve_dps_out, jsm_gyro_aim_out, jsm_gyro_view_out, jsm_rotation_out, JSM_MACROS_PARAM, JSM_MACRO_OUTS_PARAM,
     jsm_set_knob_part, jsm_toggle_pair, jsm_knob_key_setting, jsm_pairable, jsm_replace_word,
     set_jsm_editor_focus, JsmConfig, JsmCurvePoint, JsmFeel,
     JsmHand, JsmItem, JsmKind, JsmKnob, JsmLineInfo, JsmLineStatus, JsmSupportState};

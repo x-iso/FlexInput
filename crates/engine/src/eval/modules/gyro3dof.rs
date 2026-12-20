@@ -580,7 +580,7 @@ pub(crate) fn compute_gyro_3dof(
     // pad by it.
     while state.aux_f32.len() < FUSION_AUX + GRAVITY_FUSION_LEN { state.aux_f32.push(0.0); }
     let gyro_dps = glam::Vec3::new(gx_phys, gy, gz) * (GYRO_REF_DPS / dev_gyro_mult);
-    let (down_held, pad_q, pad_q_before) = {
+    let (down_held, pad_q, _pad_q_before) = {
         let mut fusion = GravityFusion::load(&state.aux_f32[FUSION_AUX..]);
         let before = fusion.orientation();
         let d = fusion.update(gyro_dps, Some(glam::Vec3::new(ax, ay, az)), dt);
@@ -589,7 +589,11 @@ pub(crate) fn compute_gyro_3dof(
     };
     // Orient's pad, in the hold's frame: the orientation itself (the preview's pad).
     let orient_now = (axis == "orient").then(|| nose_angles(pad_q, hold));
-    while state.aux_f32.len() < ORIENT_AUX + ORIENT_CAMERA_LEN + 1 { state.aux_f32.push(0.0); }
+    // World's preview pad is the pad as gravity holds it too, and its dot the
+    // nose itself: the preview shows what the hand does at any tilt - a yaw at
+    // the pole circles - while the 2D output stays World's own camera math.
+    let world_now = (axis == "world" && family != "steering").then(|| nose_angles(pad_q, hold));
+    while state.aux_f32.len() < ORIENT_AUX + NOSE_AIM_LEN { state.aux_f32.push(0.0); }
     while state.aux_f32.len() < JASON_AUX + 4 { state.aux_f32.push(0.0); }
     // A pad with no accelerometer is taken as held flat.
     let down = down_held.unwrap_or(glam::Vec3::Z);
@@ -632,30 +636,42 @@ pub(crate) fn compute_gyro_3dof(
             (jason_turn(hgz, hgx, d), hgy, 0.0)
         }
         "orient" => {
-            // A camera kept looking where the nose points (`OrientCamera`): the gyro's own
-            // turn of the pad this tick, taken along the camera's up and its level right.
-            // Over the top the pitch carries on, upside down with the pad; gravity holds
-            // the frame the move is measured in, and while the pad moves brings the
-            // camera's pitch back onto the pad's by a share of the move (a turn about the
-            // vertical otherwise spirals it down or up), never its heading.
-            let mut cam = OrientCamera::load(&state.aux_f32[ORIENT_AUX..]);
-            let (d_psi, d_theta, fresh) = cam.step(pad_q_before, pad_q, gyro_dps, dt, hold);
-            cam.store(&mut state.aux_f32[ORIENT_AUX..]);
-            if fresh {
-                // The heading's zero: here, until a Reset.
-                state.aux_f32[ORIENT_AUX + ORIENT_CAMERA_LEN] = cam.world_aim().0;
+            // The pointer IS the aim (`NoseAim`): the pad's turn about gravity
+            // - World's own heading, right + - and its own pitch, carried past
+            // 90 over the top, added up. The mode
+            // sends where that aim moved this tick, and the preview's dot and
+            // trail are the same numbers, so they cannot part: a yaw at the
+            // pole circles as the mouse circles, a pitch over the top carries
+            // the pointer up and down the far side, and no bend round the pole
+            // leaves an offset (the camera this replaces read a heading off
+            // the nose's azimuth - singular at straight up, where it froze,
+            // clipped and jumped a half turn - and integrated a heading of its
+            // own, so every tumble left the pointer further from where the pad
+            // pointed until a Reset brought it back).
+            let mut nose = NoseAim::load(&state.aux_f32[ORIENT_AUX..]);
+            let (d_h, d_e, _) = nose.step(pad_q, gyro_dps, dt, None);
+            // Auto re-centre: after three still seconds, the pose the pad is
+            // in becomes the neutral reference - at once, and sending nothing:
+            // the pointer is a mouse, and a re-centre that steers it is the
+            // desync this mode is here to end (ease-in belongs to steering,
+            // never to a pointer). While the pad stays still there is nothing
+            // to integrate, so holding the aim at neutral every idle tick is
+            // what "the current orientation is neutral" means.
+            if pb("orient_auto_recenter", false) && state.aux_f32[16] >= 3.0 {
+                nose.aim_at();
             }
+            nose.store(&mut state.aux_f32[ORIENT_AUX..]);
             // In the rates' units: ±1 = GYRO_REF_DPS, with the device's multiplier.
             let per = dev_gyro_mult / GYRO_REF_DPS / dt.max(1e-6);
-            (d_psi * per, d_theta * per, 0.0)
+            (d_h * per, d_e * per, 0.0)
         }
         // pitch_yaw: gz=yaw→X (plus the roll share), gy=pitch→Y
         _ => (hgz - hgx * roll_share, hgy, 0.0),
     };
 
     if axis != "orient" {
-        // Back to Orient later, it starts afresh.
-        state.aux_f32[ORIENT_AUX..ORIENT_AUX + ORIENT_CAMERA_LEN].fill(0.0);
+        // Back to Orient later, it starts afresh (the aim's neutral with it).
+        state.aux_f32[ORIENT_AUX..ORIENT_AUX + NOSE_AIM_LEN].fill(0.0);
     }
     if axis != "jason" {
         // And Jason from the accelerometer.
@@ -1122,7 +1138,11 @@ pub(crate) fn compute_gyro_3dof(
     // left out, the preview shows that as the world turning. It starts, and
     // starts over, where the pose's nose points as the outputs read it: at a
     // Reset (and while it or Auto re-center eases the pose home), a Set
-    // Neutral Forward, or a change of pose source or of mode.
+    // Neutral Forward, or a change of pose source or of mode. Orient and
+    // World are the exception: their aim is the nose's own heading and
+    // elevation (Orient's the added-up aim the pointer moves by, World's the
+    // pad as gravity holds it), so the model, the dot and the trail show the
+    // hand's real gesture at any tilt.
     while state.aux_f32.len() < AIM_AUX + 5 { state.aux_f32.push(0.0); }
     let kind = match (pose, device_q) {
         (None, _) => 3.0,
@@ -1133,28 +1153,26 @@ pub(crate) fn compute_gyro_3dof(
     let inv3 = [inv("inv_yaw"), inv("inv_pitch"), inv("inv_roll")];
     // Steering puts out an angle of its own - added up, centred, eased home by
     // a Reset - so the preview shows that, in degrees, as it goes out.
-    // Orient's aim is its camera: heading from where a Reset put it, the pitch as it is
-    // (gravity says where level is; past ±90 over the top), in real degrees. A Reset puts
-    // the camera back where the nose points.
+    // Orient's aim is the pad's turn about gravity and its own pitch, added
+    // up from the last neutral: the same numbers the pointer moves by, so the
+    // dot, the trail and the mouse are one thing. A Reset, or Auto re-centre,
+    // makes the pose as it is the neutral reference at once and moves the
+    // pointer nowhere.
+    //
+    // World's preview is the pad as gravity holds it, and the dot its nose:
+    // the hand's whole gesture, at any tilt - a yaw at the pole circles the
+    // pole. The 2D output is untouched, World's own camera maths; the dot
+    // shows the pad the hand moves, not the two numbers the game adds up.
     let orient_aim = orient_now.map(|_| {
-        let mut cam = OrientCamera::load(&state.aux_f32[ORIENT_AUX..]);
+        let mut nose = NoseAim::load(&state.aux_f32[ORIENT_AUX..]);
         if q_reset_edge || neutral_now {
-            cam.aim_at(pad_q, hold);
-            cam.store(&mut state.aux_f32[ORIENT_AUX..]);
-            state.aux_f32[ORIENT_AUX + ORIENT_CAMERA_LEN] = cam.world_aim().0;
-        } else if pb("orient_auto_recenter", false) && state.aux_f32[16] >= 3.0 && dt > 0.0 {
-            // Auto re-center, the pad still a while: the camera eases onto its nose and
-            // the heading back to forward (τ ≈ 1 s, as the Orientation output eases
-            // home), sending nothing - a slow Reset.
-            let step = 1.0 - (-dt / 1.0_f32).exp();
-            cam.ease_onto(pad_q, hold, step);
-            cam.store(&mut state.aux_f32[ORIENT_AUX..]);
-            let r = &mut state.aux_f32[ORIENT_AUX + ORIENT_CAMERA_LEN];
-            *r += step * wrap180(cam.world_aim().0 - *r);
+            nose.aim_at();
+            nose.store(&mut state.aux_f32[ORIENT_AUX..]);
         }
-        let (psi, theta) = cam.world_aim();
-        (wrap180(psi - state.aux_f32[ORIENT_AUX + ORIENT_CAMERA_LEN]) * inv3[0], theta * inv3[1])
+        let (h, e) = nose.aim();
+        (h * inv3[0], e * inv3[1])
     });
+    let world_aim = world_now.map(|(h, e, _)| (h * inv3[0], e * inv3[1]));
     let steer = (family == "steering").then(|| {
         let k = GYRO_REF_DPS / dev_gyro_mult * if device_q.is_some() { 1.0 } else { orient_disp_scale };
         let x = state.aux_f32[0] * inv3[0] * k;
@@ -1165,7 +1183,7 @@ pub(crate) fn compute_gyro_3dof(
     // re-center once the pad has been still a while: the aim rides it there.
     let easing = pose_easing || (pb("orient_auto_recenter", false) && state.aux_f32[16] >= 3.0);
     let a = &mut state.aux_f32[AIM_AUX..AIM_AUX + 5];
-    if let Some((x, y)) = steer.or(orient_aim) {
+    if let Some((x, y)) = steer.or(orient_aim).or(world_aim) {
         a.copy_from_slice(&[x, y, x, kind, mode]);
     } else if q_reset_edge || easing || neutral_now || a[3] != kind || a[4] != mode {
         let (x, y, base) = pose.map_or((0.0, 0.0, 0.0), |q| aim_start(q, axis, roll_share, inv3, device_q.is_some(), hold));
@@ -1192,14 +1210,19 @@ pub(crate) fn compute_gyro_3dof(
     // output's - whatever path the pad took to them, and wherever the
     // Orientation output, integrated on its own, has wandered. In the hold's
     // frame, canonical (forward, left, up).
-    // Orient's is the pad's own orientation: no angles rebuilt into one, so nothing
-    // spins as the nose goes over a pole.
+    // Orient's and World's are the pad's own orientation: no angles rebuilt
+    // into one, so nothing spins as the nose goes over a pole.
     let roll = down_held.map_or(0.0, |d| d.y.atan2(d.z));
     let view = {
-        let frd = match orient_now {
-            Some((_, _, v)) if family != "steering" => {
-                glam::Quat::from_rotation_z(-state.aux_f32[ORIENT_AUX + ORIENT_CAMERA_LEN].to_radians()) * v
-            }
+        let frd = match (orient_now, world_now) {
+            // Orient's pad is the pad itself, as gravity holds it: the preview
+            // shows the real controller, and the dot rides the aim - the
+            // pointer - the mode outputs. World's is the same pad, with the
+            // dot on its nose: the model and the hand agree at any tilt, and
+            // the mouse keeps turning as World's camera maths says.
+            (Some((_, _, v)), _) | (_, Some((_, _, v))) if family != "steering" => v,
+            // The rest: a camera built from the output's own angles, rolled as
+            // gravity says.
             _ => {
                 glam::Quat::from_rotation_z(aim.x.to_radians())
                     * glam::Quat::from_rotation_y(aim.y.to_radians())
@@ -1222,15 +1245,14 @@ pub(crate) fn compute_gyro_3dof(
     let mut final_x = final_x;
     let mut final_y = final_y;
     let edge = edge_cfg(params);
-    let deflection = match (orient_now, pose) {
-        // Orient: where the pad's nose is against the reference - right of the heading a
-        // Reset made zero, up from level - as the preview's pad and pointer show it. It
-        // went by the Orientation output, which measures from the pad as it was at the
-        // Reset: where a Reset wasn't level, or the accelerometer read level wrong, the
-        // edge came at a pitch the preview didn't show it at.
-        (Some((heading, elevation, _)), _) => Some(glam::Vec2::new(
-            wrap180(heading - state.aux_f32[ORIENT_AUX + ORIENT_CAMERA_LEN]) * inv("inv_yaw"),
-            elevation * inv("inv_pitch"),
+    let deflection = match (orient_now.or(world_now), pose) {
+        // Orient and World: where the pointer (Orient) / the nose (World)
+        // sits against the neutral reference - the pad's turn about gravity
+        // right +, its own pitch up + - as the preview's pad, dot and trail
+        // all show it: one set of numbers, three views.
+        (Some(_), _) => Some(glam::Vec2::new(
+            aim.x,
+            aim.y,
         )),
         (None, Some(q)) => {
             let a = pose_angles(q);
@@ -1281,12 +1303,16 @@ pub(crate) fn compute_gyro_3dof(
 /// where the X/Y outputs have got to, added up (see `compute_gyro_3dof`):
 /// `Vec4(x°, y°, x° without roll's share, pose kind)` - kind 1 a computed pose
 /// (already turned by the inverts), 2 the device's own (physical), 3 none.
+/// Orient and World are the exception: their x/y is the nose's own heading and
+/// elevation (right +, up +) - the pointer the mode moves (Orient), the pad
+/// the hand holds (World).
 pub const GYRO_AIM_OUT: usize = 7;
 
 /// Index in a 3DOF node's `last_out` of the display-only trailing output with
 /// the pad as the output has it: a quaternion, canonical (forward, left, up), in
 /// the hold's frame - its nose on the aim, rolled as gravity says. The preview
-/// draws the pad from it (the hold turned by it).
+/// draws the pad from it (the hold turned by it). Orient and World publish the
+/// pad as gravity holds it, the real controller, nose and all.
 pub const GYRO_VIEW_OUT: usize = 8;
 
 /// Where in `aux_f32` the aim is kept: x, y, base x, then the pose kind and
@@ -1300,11 +1326,12 @@ const FUSION_AUX: usize = 35;
 /// centre), and whether it has one.
 const STEER_REF_AUX: usize = 46;
 
-/// Where in `aux_f32` Orient keeps its camera (`OrientCamera`), then the heading
+/// Where in `aux_f32` Orient keeps its aim (`NoseAim`), then the heading
 /// a Reset made zero.
 const ORIENT_AUX: usize = 50;
 
 /// A difference of angles, the short way round: -180..180.
+#[cfg(test)]
 fn wrap180(d: f32) -> f32 {
     (d + 180.0).rem_euclid(360.0) - 180.0
 }
@@ -1983,7 +2010,7 @@ mod orientation_frame_tests {
 
 #[cfg(test)]
 mod aim_tests {
-    use super::{compute_gyro_3dof, pose_angles, GYRO_AIM_OUT, GYRO_VIEW_OUT};
+    use super::{compute_gyro_3dof, pose_angles, wrap180, ORIENT_AUX, GYRO_AIM_OUT, GYRO_VIEW_OUT};
     use crate::NodeState;
     use flexinput_core::{BusMap, Signal};
     use glam::{Quat, Vec3};
@@ -2062,6 +2089,39 @@ mod aim_tests {
             self.turn(axis, deg, dps);
         }
 
+        /// Turn `deg` about the pad's own axis `axis` at `dps`, summing the X
+        /// output on the way: how far the mouse moved, in degrees.
+        fn turn_x_deg(&mut self, axis: Vec3, deg: f32, dps: f32) -> f32 {
+            let n = ((deg.abs() / dps) / DT).ceil().max(1.0) as usize;
+            let step = deg / n as f32;
+            let mut sum = 0.0;
+            for _ in 0..n {
+                self.q = (self.q * Quat::from_axis_angle(axis, step.to_radians())).normalize();
+                self.tick(axis * (step / DT), false);
+                if let Some(Signal::Float(x)) = self.out[1] {
+                    sum += x * 2000.0 * DT;
+                }
+            }
+            sum
+        }
+
+        /// Turn `deg` right about the world's up at `dps`, summing the Y
+        /// output on the way: how far the mouse moved, in degrees.
+        fn turn_world_y_deg(&mut self, deg: f32, dps: f32) -> f32 {
+            let n = ((deg.abs() / dps) / DT).ceil().max(1.0) as usize;
+            let step = deg / n as f32;
+            let mut sum = 0.0;
+            for _ in 0..n {
+                let axis = self.q.inverse() * Vec3::NEG_Z;
+                self.q = (self.q * Quat::from_axis_angle(axis, step.to_radians())).normalize();
+                self.tick(axis * (step / DT), false);
+                if let Some(Signal::Float(y)) = self.out[2] {
+                    sum += y * 2000.0 * DT;
+                }
+            }
+            sum
+        }
+
         /// Turn the body `deg` right about the world's up with the pad `r` metres out in
         /// front, up to `peak` °/s and smoothly back down: the accelerometer feels the
         /// pull outward and the push along the way too. The X output added up, degrees.
@@ -2123,13 +2183,22 @@ mod aim_tests {
         (a.0 - b.0).abs() < tol && (a.1 - b.1).abs() < tol
     }
 
-    // Just connected and lying flat, a pad's gyro reads a turn it isn't making until
-    // its calibration settles: the camera follows the gyro, gravity holds the pad
-    // level, and the pointer ends up off the pad's nose. Auto re-center, once the pad
-    // has lain still a while, puts the camera back on the nose and the heading back
-    // to forward, as a Reset would - without sending the move.
+    /// A difference of carried elevations, mod a whole turn.
+    fn wrap360(d: f32) -> f32 {
+        (d + 180.0).rem_euclid(360.0) - 180.0
+    }
+
+    // Just connected and lying flat, a pad's gyro reads a turn it isn't making
+    // until its calibration settles. The pointer is the gyro's sum - the
+    // mouse: the phantom turn moves the mouse (the gyro said so), and when
+    // the pad is truly still the pointer stays exactly where it was put: the
+    // accelerometer brings the PAD (the preview's model) home, and the
+    // pointer, like the mouse, is not dragged after it. Auto re-centre is
+    // the way a player takes it home: the pose as it stands becomes neutral,
+    // at once, sending nothing of its own (ease-in belongs to steering,
+    // never to a pointer).
     #[test]
-    fn orient_auto_recenter_puts_the_pointer_back_on_the_pad() {
+    fn the_orient_pointer_rides_the_nose_phantom_turn_and_all() {
         for recenter in [false, true] {
             let mut pad = Pad::new(&[("axis", json!("orient")), ("orient_auto_recenter", json!(recenter))]);
             // Two seconds of a phantom 6°/s nose-up and 4°/s right, the pad flat.
@@ -2137,7 +2206,7 @@ mod aim_tests {
                 pad.tick(NOSE_UP * 6.0 + YAW_RIGHT * 4.0, false);
             }
             let drifted = pad.aim();
-            assert!(drifted.1.abs() > 3.0, "the camera followed the phantom turn: {drifted:?}");
+            assert!(drifted.1.abs() > 3.0, "the pointer rode the phantom tilt, as the mouse did: {drifted:?}");
             // Calibrated now: still.
             let mut sent = (0.0f32, 0.0f32);
             for _ in 0..(8.0 / DT) as usize {
@@ -2147,13 +2216,70 @@ mod aim_tests {
                 }
             }
             let rested = pad.aim();
+            assert!(sent.0 + sent.1 < 1e-6, "a silent gyro sends nothing: {sent:?}");
             if recenter {
-                assert!(near(rested, (0.0, 0.0), 1.0), "re-centred, the pointer is still off the pad: {rested:?}");
-                assert!(sent.0 < 1e-6 && sent.1 < 1e-6, "re-centring sent a move: {sent:?}");
+                // Idle past the threshold: the pose as it stands is neutral.
+                assert!(near(rested, (0.0, 0.0), 1.0), "re-centred: the pointer starts at neutral: {rested:?}");
             } else {
-                assert!(near(rested, drifted, 0.5), "without it, nothing moves the pointer: {drifted:?} -> {rested:?}");
+                // The pointer stays where the gyro put it; only the model
+                // (the pad) comes home under the accelerometer.
+                assert!(near(rested, drifted, 1.0), "the pointer is a mouse: it stays put: {drifted:?} -> {rested:?}");
+                assert!(pose_angles(pad.view()).y.abs() < 1.0, "the model's tilt came home: {:?}", pad.view());
             }
         }
+    }
+
+    // The case that used to end in desync: a pad tumbled over the top, rolled,
+    // turned - the camera's integration landing the pointer somewhere the pad
+    // does not point, with only a Reset to bring it back. The pointer IS the
+    // gyro's sum, the mouse: every turn pays out in full - the heading by its
+    // share about gravity, the elevation by the pad's own pitch - and nothing
+    // is capped, owed or forgotten, so there is nothing to be out of sync
+    // with, and nothing to reset.
+    #[test]
+    fn the_orient_pointer_needs_no_reset_after_a_tumble() {
+        let mut pad = Pad::new(&[("axis", json!("orient"))]);
+        // The pointer's expected journey: the same legs, integrated the same
+        // way the mode does it - each tick's turn about gravity into the
+        // heading, each tick's turn about the pad's own right into the pitch.
+        let mut pq = Quat::IDENTITY;
+        let mut pred = (0.0f32, 0.0f32);
+        let leg = |pq: &mut Quat, pred: &mut (f32, f32), axis: Vec3, deg: f32, dps: f32| {
+            let n = ((deg.abs() / dps) / DT).ceil().max(1.0) as usize;
+            let step = deg / n as f32;
+            for _ in 0..n {
+                *pq = (*pq * Quat::from_axis_angle(axis, step.to_radians())).normalize();
+                let w = axis * (step / DT);
+                pred.0 = wrap180(pred.0 - (*pq * w).z * DT);
+                pred.1 += -w.y * DT;
+            }
+        };
+        let legs: [(Vec3, f32, f32); 6] = [
+            (YAW_RIGHT, 40.0, 200.0),
+            (NOSE_UP, 140.0, 300.0), // over the top
+            (ROLL_RIGHT, 120.0, 300.0),
+            (NOSE_UP, -60.0, 250.0), // back below the top
+            (YAW_RIGHT, -90.0, 250.0),
+            (ROLL_RIGHT, 200.0, 400.0),
+        ];
+        for (axis, deg, dps) in legs {
+            pad.turn(axis, deg, dps);
+            leg(&mut pq, &mut pred, axis, deg, dps);
+        }
+        pad.hold_still(0.5);
+        let (h, e) = pad.aim();
+        assert!(
+            near((wrap180(h - pred.0), wrap360(e - pred.1)), (0.0, 0.0), 3.0),
+            "every turn paid out in full: pointer ({h}, {e}); the gyro's sum {pred:?}"
+        );
+        // And from there a world yaw right sends the pointer right, exactly
+        // as World mode does - the whole tumble left nothing to repair.
+        pad.turn_world(20.0, 200.0);
+        let (x, _y) = match (&pad.out[1], &pad.out[2]) {
+            (Some(Signal::Float(x)), Some(Signal::Float(y))) => (*x, *y),
+            other => panic!("{other:?}"),
+        };
+        assert!(x > 0.0, "a yaw right from the tumble reads right: {x}");
     }
 
     // Yawed while tipped up, the nose sweeps a slanted circle - and Pitch+Yaw's
@@ -2237,12 +2363,15 @@ mod aim_tests {
         assert!(near(pad.aim(), (20.0, 0.0), 0.5), "{:?}", pad.aim());
     }
 
-    // Orient keeps the output on the nose whatever path the pad takes, short of
-    // pointing straight up or down: rolled, pitched about its own tilted axes,
-    // yawed, back and forth - and ends where the nose points. Pitch+Yaw, on the
-    // same path, doesn't.
+    // Orient pays out every turn the pad makes, on any path: rolled, pitched
+    // about its own tilted axes, yawed, back and forth - the pointer ends
+    // exactly at the gyro's sum (no cap, no debt, no jump), the heading by
+    // each tick's share about gravity, the elevation by each tick's turn about
+    // the pad's own right. Pitch+Yaw, on the same path, lands elsewhere: two
+    // added-up numbers can't follow every path of a 3D turn, and this is how
+    // Orient splits one.
     #[test]
-    fn orient_ends_where_the_nose_points_whatever_the_path() {
+    fn the_orient_pointer_adds_up_every_turn_it_makes() {
         let path = |pad: &mut Pad| {
             pad.turn(ROLL_RIGHT, 70.0, 250.0);
             pad.turn(NOSE_UP, 40.0, 250.0);
@@ -2254,36 +2383,102 @@ mod aim_tests {
         };
         let mut pad = Pad::new(&[("axis", json!("orient"))]);
         path(&mut pad);
-        let nose = pad.nose();
-        assert!(near(pad.aim(), nose, 1.0), "Orient {:?}, the nose {nose:?}", pad.aim());
+        let mut pred = (0.0f32, 0.0f32);
+        {
+            let mut pq = Quat::IDENTITY;
+            let leg = |pq: &mut Quat, pred: &mut (f32, f32), axis: Vec3, deg: f32, dps: f32| {
+                let n = ((deg.abs() / dps) / DT).ceil().max(1.0) as usize;
+                let step = deg / n as f32;
+                for _ in 0..n {
+                    *pq = (*pq * Quat::from_axis_angle(axis, step.to_radians())).normalize();
+                    let w = axis * (step / DT);
+                    pred.0 = wrap180(pred.0 - (*pq * w).z * DT);
+                    pred.1 += -w.y * DT;
+                }
+            };
+            leg(&mut pq, &mut pred, ROLL_RIGHT, 70.0, 250.0);
+            leg(&mut pq, &mut pred, NOSE_UP, 40.0, 250.0);
+            leg(&mut pq, &mut pred, YAW_RIGHT, 40.0, 250.0);
+            leg(&mut pq, &mut pred, ROLL_RIGHT, -120.0, 250.0);
+            leg(&mut pq, &mut pred, NOSE_UP, -25.0, 250.0);
+            leg(&mut pq, &mut pred, YAW_RIGHT, -70.0, 250.0);
+            leg(&mut pq, &mut pred, ROLL_RIGHT, 50.0, 250.0);
+        }
+        pad.hold_still(0.5);
+        let (h, e) = pad.aim();
+        assert!(
+            near((wrap180(h - pred.0), wrap360(e - pred.1)), (0.0, 0.0), 3.0),
+            "the pointer is the gyro's sum, whole: ({h}, {e}) vs {pred:?}"
+        );
         let mut py = Pad::new(&[("axis", json!("pitch_yaw"))]);
         path(&mut py);
+        let nose = pad.nose();
         assert!(!near(py.aim(), nose, 5.0), "Pitch+Yaw went elsewhere: {:?}", py.aim());
     }
 
-    // The nose 60° up, twisted a quarter turn about itself: it points where it
-    // did. World turns the camera by the twist's share about gravity (sin 60°),
-    // Player - JSM's PLAYER_TURN, relaxed - by all of it; Orient not at all, and
-    // nor does Jason, whose turn is the pad's own yaw.
+    // The nose 60° up, twisted a quarter turn about itself: the nose points
+    // where it did. Orient's pointer - and World's mouse - turn by the twist's
+    // share about gravity (sin 60°); Player - JSM's PLAYER_TURN, relaxed -
+    // takes all of it; Jason, whose turn is the pad's own yaw, not at all.
+    // World's preview dot is the nose, so it moves nowhere while its mouse
+    // turns by the share: the model shows the hand, the output shows the game.
+    // The pad's own pitch moves nothing: a twist about the nose is no pitch
+    // about the pad's right.
     #[test]
-    fn a_twist_about_a_raised_nose_turns_world_and_player_but_not_orient() {
+    fn a_twist_about_a_raised_nose_turns_the_pointer_by_its_gravity_share() {
         let twist = |axis: &str| {
             let mut pad = Pad::new(&[("axis", json!(axis))]);
             pad.turn(NOSE_UP, 60.0, 300.0);
-            let before = pad.aim().0;
+            let before = pad.aim();
             pad.turn(ROLL_RIGHT, 90.0, 300.0);
-            (pad.aim().0 - before).abs()
+            let after = pad.aim();
+            (after.0 - before.0, after.1 - before.1)
         };
-        assert!(twist("orient") < 1.0, "Orient: {}", twist("orient"));
-        assert!(twist("jason") < 1.0, "Jason: {}", twist("jason"));
-        assert!((twist("world") - 90.0 * 60f32.to_radians().sin()).abs() < 1.5, "World: {}", twist("world"));
-        assert!((twist("player") - 90.0).abs() < 1.5, "Player: {}", twist("player"));
+        let share = 90.0 * 60f32.to_radians().sin();
+        let (o, op) = twist("orient");
+        assert!((o.abs() - share).abs() < 1.5, "Orient takes World's share: {o}");
+        assert!(op.abs() < 1.0, "a twist about the nose pitches nothing: {op}");
+        let (j, _) = twist("jason");
+        assert!(j.abs() < 1.0, "Jason: {j}");
+        let mut w = Pad::new(&[("axis", json!("world"))]);
+        w.turn(NOSE_UP, 60.0, 300.0);
+        let before = w.aim();
+        let turned = w.turn_x_deg(ROLL_RIGHT, 90.0, 300.0);
+        let after = w.aim();
+        assert!(
+            near((after.0 - before.0, after.1 - before.1), (0.0, 0.0), 1.0),
+            "World's dot rides the nose, and a twist about it moves it nowhere: {before:?} -> {after:?}"
+        );
+        assert!((turned.abs() - share).abs() < 2.0, "World's mouse takes the gravity share: {turned}");
+        let (p, _) = twist("player");
+        assert!((p.abs() - 90.0).abs() < 1.5, "Player: {p}");
+    }
+
+    // The nose near straight up, a yaw about the world's up: the hand swings
+    // the nose in a circle round the pole, and World's preview shows exactly
+    // that - the dot circles, the elevation stays at the top. (A camera built
+    // from a heading read a line going up and down there.)
+    #[test]
+    fn world_dot_circles_the_pole_as_the_hand_does() {
+        let mut pad = Pad::new(&[("axis", json!("world"))]);
+        pad.turn(NOSE_UP, 85.0, 300.0);
+        let (x0, y0) = pad.aim();
+        assert!(near((x0, y0), (0.0, 85.0), 1.5), "the nose 85° up: ({x0}, {y0})");
+        pad.turn_world(90.0, 200.0);
+        let (x1, y1) = pad.aim();
+        assert!(
+            near((x1, y1), (90.0, 85.0), 2.5),
+            "a yaw at the pole circles the pole: ({x0}, {y0}) -> ({x1}, {y1})"
+        );
+        pad.turn_world(-45.0, 200.0);
+        let (x2, y2) = pad.aim();
+        assert!(near((x2, y2), (45.0, 85.0), 2.5), "and back: ({x1}, {y1}) -> ({x2}, {y2})");
     }
 
     // Over the top - the nose up past straight up and down the far side - Orient
     // carries on pitching, upside down with the pad, as a game with no cap on its
-    // pitch does: the heading doesn't turn round. The aim is still where the nose
-    // points, and the preview's pad is the pad as it is.
+    // pitch does: the heading turns only by what turns about gravity, and the
+    // preview's pad is the pad as it is, the dot riding the pointer.
     #[test]
     fn orient_carries_on_over_the_top() {
         let mut pad = Pad::new(&[("axis", json!("orient"))]);
@@ -2291,17 +2486,22 @@ mod aim_tests {
         pad.turn(NOSE_UP, 130.0, 300.0);
         pad.turn(ROLL_RIGHT, 25.0, 200.0);
         let (x, y) = pad.aim();
-        assert!((x - 30.0).abs() < 1.0 && (y - 130.0).abs() < 1.0, "the heading turned round: {x}, {y}");
-        let dir = Vec3::new(x.to_radians().cos() * y.to_radians().cos(), -x.to_radians().sin() * y.to_radians().cos(), y.to_radians().sin());
-        let nose = pad.q * Vec3::X;
-        assert!(dir.angle_between(nose).to_degrees() < 1.0, "aim {x}, {y} vs the nose {nose:?}");
+        // The yaw whole; the roll about a nose 40° past vertical by its share
+        // about gravity, sin(130°), as World's mouse takes it; the pitch
+        // carried past straight up, upside down with the pad.
+        assert!(
+            (x - (30.0 - 25.0 * 130.0f32.to_radians().sin())).abs() < 1.5,
+            "the heading carries the yaw whole and the roll by its gravity share: {x}, {y}"
+        );
+        assert!((y - 130.0).abs() < 1.0, "the pitch carried past straight up: {x}, {y}");
         let off = pad.view().angle_between(pad.q).to_degrees();
-        assert!(off < 1.0, "the preview's pad is {off}° off the real one");
+        assert!(off < 1.0, "the preview's pad is the real pad: {off}° off");
     }
 
-    // Over the top, the pad's up is still up: turned right about its own up and
-    // pitched up about its own right, the outputs go right and up - not mirrored -
-    // and the aim stays on the nose.
+    // Over the top, the pad's up is still up: a world yaw right sends the
+    // pointer right (the heading is the turn about gravity, as World mode
+    // reads it, at any tilt), and a pitch up about the pad's own right sends
+    // it up, carried past 90 with the pad.
     #[test]
     fn orient_keeps_the_pads_up_over_the_top() {
         let mut pad = Pad::new(&[("axis", json!("orient"))]);
@@ -2310,22 +2510,26 @@ mod aim_tests {
             (Some(Signal::Float(x)), Some(Signal::Float(y))) => (*x, *y),
             other => panic!("{other:?}"),
         };
-        pad.turn(YAW_RIGHT, 20.0, 200.0);
+        pad.turn_world(20.0, 200.0);
         let (x, y) = xy(&pad);
-        assert!(x > 0.0 && y.abs() < x * 0.2, "turned right about its own up: {x}, {y}");
+        assert!(x > 0.0 && y.abs() < x * 0.35, "a world yaw right reads right, upside down and all: {x}, {y}");
         pad.turn(NOSE_UP, 10.0, 200.0);
         let (x, y) = xy(&pad);
-        assert!(y > 0.0 && x.abs() < y * 0.2, "pitched up about its own right: {x}, {y}");
-        let (ax, ay) = pad.aim();
-        let dir = Vec3::new(ax.to_radians().cos() * ay.to_radians().cos(), -ax.to_radians().sin() * ay.to_radians().cos(), ay.to_radians().sin());
-        let nose = pad.q * Vec3::X;
-        assert!(dir.angle_between(nose).to_degrees() < 1.5, "aim {ax}, {ay} vs the nose {nose:?}");
+        assert!(y > 0.0 && x.abs() < y * 0.35, "pitched up about its own right: the pad's up is still up: {x}, {y}");
+        let (h, e) = pad.aim();
+        assert!(
+            near((wrap180(h - 20.0), wrap360(e - 160.0)), (0.0, 0.0), 1.0),
+            "the yaw whole, the pitch carried: ({h}, {e})"
+        );
     }
 
-    // Over the top, then rolled about the nose until level again and turned back to
-    // face forward - the tumble that left the camera upside down against a level pad
-    // (x +178, y +178 at neutral) and the outputs mirrored. The camera keeps the pad's
-    // up through the twist: level and forward again, a turn right reads right.
+    // Up and over: nose 150°, rolled 180° about it (the pad stands on its
+    // head's chin: up forward, nose up-back, not inverted), pitched back to
+    // 120°, spun half round and turned. The pointer carried the pad's pitch
+    // past vertical with it - 150 up, 30 back = 120, exactly where the nose
+    // stands - and a world yaw right reads right, as World mode reads it at
+    // any tilt. The preview's pad is the pad. (The camera this replaces put
+    // out x +178, y +178 against a pad pointing at 120°, mirrored.)
     #[test]
     fn orient_keeps_the_pads_up_through_a_twist() {
         let mut pad = Pad::new(&[("axis", json!("orient"))]);
@@ -2333,17 +2537,23 @@ mod aim_tests {
         pad.turn(ROLL_RIGHT, 180.0, 300.0);
         pad.turn(NOSE_UP, -30.0, 300.0);
         pad.turn(YAW_RIGHT, 180.0, 300.0);
-        // The pad's nose: wherever the tumble left it, level and with its up up.
+        // The pad, rolled about a nose 60° past vertical: its up kept up.
         let up = pad.q * Vec3::Z;
-        assert!(up.z > 0.9, "the pad came back the right way up: {up:?}");
-        pad.turn(YAW_RIGHT, 20.0, 200.0);
+        assert!(up.z > 0.5, "the pad's up stayed up through the twist: {up:?}");
+        let (_h, e) = pad.aim();
+        assert!((e - 120.0).abs() < 1.0, "the pitch carried past vertical with the pad: {e}");
+        // A world yaw right sends the pointer right: the heading is the pad's
+        // turn about gravity, at any tilt.
+        let before = pad.aim().0;
+        pad.turn_world(20.0, 200.0);
         let x = match &pad.out[1] {
             Some(Signal::Float(x)) => *x,
             other => panic!("{other:?}"),
         };
-        assert!(x > 0.0, "a turn right about the pad's own up read {x}");
-        let (ax, ay) = pad.aim();
-        assert!(ay.abs() < 90.0, "the camera is upside down against a level pad: {ax}, {ay}");
+        assert!(x > 0.0, "a world yaw right reads right: {x}");
+        assert!(pad.aim().0 > before, "the pointer rode it right: {before} -> {}", pad.aim().0);
+        let off = pad.view().angle_between(pad.q).to_degrees();
+        assert!(off < 1.0, "the preview's pad is the real pad: {off}° off");
     }
 
     // Round a whole loop and back to where it started, the heading never jumps, and
@@ -2363,28 +2573,48 @@ mod aim_tests {
         assert!(near(pad.aim(), (0.0, 0.0), 1.0), "{:?}", pad.aim());
     }
 
-    // The gyro moves the camera and gravity never does: a pad whose gyro drifted, held
-    // still while gravity brings its orientation back, keeps its pointer where it is.
+    // The pointer is the gyro's sum - the mouse. A pad whose gyro reports a
+    // roll it isn't making moved the game's mouse by that roll's share about
+    // gravity (sin of the nose's height, about the pad's own pitch not at
+    // all), and the pointer rides the same numbers: it moved the same. When
+    // the pad is truly still, the accelerometer brings the PAD's tilt home
+    // (the preview's model, truthfully), and the pointer - like the mouse,
+    // whose position the game keeps - stays exactly where it was put.
     #[test]
-    fn orient_ignores_the_drift_fix() {
+    fn the_orient_pointer_rides_the_drift_fix_home() {
         let mut pad = Pad::new(&[("axis", json!("orient"))]);
-        // Half a second of a roll the gyro reports and the pad isn't making, nose up
-        // a little so the tilt it leaves shows in the pitch.
+        // Half a second of a roll the gyro reports, nose up a little so the
+        // share shows in the heading.
         pad.turn(NOSE_UP, 20.0, 200.0);
         for _ in 0..500 {
             pad.tick(ROLL_RIGHT * 40.0, false);
         }
+        // 20° of roll at a nose 20° up: a turn about gravity by sin(20°) of
+        // it, the nose's own share; the pad's own pitch moves not at all.
+        let (h, e) = pad.aim();
+        assert!(
+            (h + 20.0 * 20f32.to_radians().sin()).abs() < 1.0,
+            "the pointer took the roll's gravity share, as the mouse did: {h}"
+        );
+        assert!((e - 20.0).abs() < 1.0, "a twist about the nose pitches nothing: {e}");
         let at = pad.aim();
         pad.hold_still(3.0);
-        assert!(near(pad.aim(), at, 0.01), "a still pad's pointer crept: {at:?} -> {:?}", pad.aim());
+        assert!(
+            near(pad.aim(), at, 0.01),
+            "a silent gyro keeps the pointer where the mouse is: {at:?} -> {:?}",
+            pad.aim()
+        );
+        let v = pose_angles(pad.view());
+        assert!(v.y > 19.0 && v.y < 21.0, "the model came home to the pad's true pitch: {}", v.y);
     }
 
-    // Up past the heading's cap (75°), turned a quarter about the world's up and back down:
-    // as the pad comes down the camera gives back what the cap held back, and ends where
-    // the nose is - it came down 6° short from 80° up and 12° from 85°. Only while the pad
-    // moves: held still after, the pointer stays put.
+    // Near straight up, a quarter turn about the world's up used to leave a
+    // debt the camera paid back only partially (it came down 6° short from
+    // 80° up and 12° from 85°). There is no cap and no debt now: at 80° and
+    // 85° up, turned and back down, the pointer is exactly where the nose is
+    // - and a still pad's pointer stays put.
     #[test]
-    fn orient_gives_back_what_the_cap_held_near_the_top() {
+    fn the_pointer_comes_down_from_the_top_exactly_on_the_nose() {
         for up in [80.0_f32, 85.0] {
             let mut pad = Pad::new(&[("axis", json!("orient"))]);
             pad.turn(NOSE_UP, up, 200.0);
@@ -2398,12 +2628,15 @@ mod aim_tests {
         }
     }
 
-    // Orient's Edge turn goes by the nose as the preview shows it - up from level, right of
-    // the heading a Reset made zero - not by the Orientation output, which measures from the
-    // pad as it was at the Reset. Reset pointing 20° down, the nose 20° up is inside a 30°
-    // zone (the output had it 40° past the Reset, and turned), 40° up past it.
+    // Orient's Edge turn goes by the pointer, as the preview shows it: the
+    // mouse's distance from the neutral a Reset made. Reset pointing 20°
+    // down: the nose level - 20° of pitch from the Reset, the pointer 20°
+    // off centre - is inside a 30° zone; 20° more (the pointer at 40°) is
+    // past it, and turns. Not by the Orientation output, which measures from
+    // the pad as it was at the Reset: the pointer is the preview's dot, the
+    // trail and the mouse - one sum, and the edge comes where it is.
     #[test]
-    fn orient_edge_turn_goes_by_the_nose_as_shown() {
+    fn orient_edge_turn_goes_by_the_pointer_as_shown() {
         let mut pad = Pad::new(&[
             ("axis", json!("orient")),
             ("edge_mode", json!("ramp")),
@@ -2418,12 +2651,12 @@ mod aim_tests {
         pad.turn(NOSE_UP, -20.0, 200.0);
         pad.tick(Vec3::ZERO, true);
         pad.hold_still(0.3);
-        pad.turn(NOSE_UP, 40.0, 200.0);
-        pad.hold_still(0.3);
-        assert!(y(&pad).abs() < 1e-4, "20° up is inside the zone: {}", y(&pad));
         pad.turn(NOSE_UP, 20.0, 200.0);
         pad.hold_still(0.3);
-        assert!(y(&pad) > 1e-3, "40° up is past it: {}", y(&pad));
+        assert!(y(&pad).abs() < 1e-4, "the pointer 20° from neutral is inside the zone: {}", y(&pad));
+        pad.turn(NOSE_UP, 20.0, 200.0);
+        pad.hold_still(0.3);
+        assert!(y(&pad) > 1e-3, "the pointer 40° from neutral is past it: {}", y(&pad));
     }
 
     // Held upright like a wheel and turned, Pitch+Yaw steering knows where
@@ -2479,11 +2712,19 @@ mod aim_tests {
         assert!((shown - real).abs() < 1.0, "shown {shown}, really {real}");
     }
 
-    // A turn about the world's up that the sensors don't quite agree on - an accelerometer
-    // reading 0.02 g to the side, or a gyro set a degree askew against it - reads as part
-    // pitch: a half turn took Orient's pointer 2.6-3.6° down (up, turned the other way),
-    // as it takes World's, while the pad's own orientation, held to gravity, stayed level.
-    // Orient's pitch now comes back onto it as the pad turns; still after, it stays put.
+    // A turn about the world's up that the sensors don't quite agree on: an
+    // accelerometer reading 0.02 g to the side tilts the frame World pitches
+    // in, so a half turn takes World's mouse 2.6-3.6° down (up, turned the
+    // other way) - the leak is the path integral of the pitch in that tilted
+    // frame. World's preview dot is the nose, a state: a yaw at the same
+    // elevation puts it back at the same elevation, and the dot shows that
+    // whole path as the hand makes it. Orient's pitch is the gyro along the
+    // pad's OWN right axis - a body quantity, with no gravity in it - so the
+    // bias moves its pointer not at all, and the pad's model, held to gravity,
+    // stays level. A gyro set a degree askew, though, is a yaw that genuinely
+    // reads as 1.4°/s of pitch: the mouse moves, and Orient takes the leak as
+    // World's mouse does. Still after, the pointer stays put: a silent gyro
+    // moves a mouse nowhere.
     #[test]
     fn orient_keeps_level_through_a_turn_the_sensors_disagree_on() {
         let skewed = [
@@ -2499,13 +2740,25 @@ mod aim_tests {
                     pad.turn(NOSE_UP, 25.0, 200.0);
                     pad.hold_still(1.5);
                     let y0 = pad.aim().1;
-                    pad.turn_world(deg, 90.0);
-                    (pad.aim().1 - y0, pad)
+                    // The mouse's Y, added up over the way.
+                    let mouse = pad.turn_world_y_deg(deg, 90.0);
+                    (pad.aim().1 - y0, mouse, pad)
                 };
-                let (world, _) = turned("world");
-                assert!(world.abs() > 2.0, "World keeps JSM's maths and the leak: {world} ({bias:?}, {deg}°)");
-                let (orient, mut pad) = turned("orient");
-                assert!(orient.abs() < 0.3, "Orient's pitch moved {orient}° on a {deg}° turn ({bias:?})");
+                let (dot, mouse, _) = turned("world");
+                assert!(mouse.abs() > 2.0, "World's mouse keeps JSM's maths and the leak: {mouse} ({bias:?}, {deg}°)");
+                assert!(
+                    dot.abs() < 0.5,
+                    "World's dot rides the nose, and a yaw at the same elevation leaves it there: {dot} ({bias:?}, {deg}°)"
+                );
+                let (orient, _, mut pad) = turned("orient");
+                if skew == Quat::IDENTITY {
+                    assert!(orient.abs() < 0.3, "the pad's own pitch has no gravity in it to leak: {orient} ({bias:?})");
+                } else {
+                    assert!(
+                        (orient - mouse).abs() < 1.5,
+                        "a skewed gyro's yaw IS part pitch: the pointer takes it, as World's mouse: {orient} vs {mouse}"
+                    );
+                }
                 let at = pad.aim();
                 pad.hold_still(3.0);
                 assert!(near(pad.aim(), at, 0.01), "a still pad's pointer moved: {at:?} -> {:?}", pad.aim());

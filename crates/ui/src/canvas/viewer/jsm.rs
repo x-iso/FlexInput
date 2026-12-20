@@ -196,6 +196,201 @@ fn pins_this_pad_reports(
         .collect()
 }
 
+/// The icon of the pad this node reads - its device card's - or `None` for the
+/// generic one. The same lookup the 3DOF preview uses, over the devices traced
+/// out through the AutoMap bus (`jsm_gyro_preview_pinned`).
+fn jsm_pad_svg(devs: &[String]) -> Option<&'static [u8]> {
+    devs.iter().find_map(|d| match crate::canvas::remapper_icons::device_node_icon_for_id(d)? {
+        crate::canvas::remapper_icons::NodeIconSpec::Single(svg) => Some(svg),
+    })
+}
+
+/// How the preview draws the pad: `icon`, `outline` or `model` - the 3DOF
+/// preview's own params (`view_look`, and the legacy `view_model` switch a
+/// pre-choice patch carries), reimplemented here because `gyro_preview_look` is
+/// private to that module. Same names, so the look a JSM picks is read the same
+/// way everywhere it is drawn.
+fn jsm_preview_look(n: &NodeData) -> &'static str {
+    match n.params.get("view_look").and_then(|v| v.as_str()) {
+        Some("outline") => "outline",
+        Some("model") => "model",
+        Some(_) => "icon",
+        None if n.params.get("view_model").and_then(|v| v.as_bool()) == Some(true) => "model",
+        None => "icon",
+    }
+}
+
+/// How opaque the preview's 3D model is, by default.
+const JSM_GYRO_MODEL_ALPHA: f32 = 0.5;
+
+/// How opaque the preview's 3D model is (`view_model_alpha`, as the 3DOF
+/// preview reads it).
+fn jsm_model_alpha(n: &NodeData) -> f32 {
+    n.params.get("view_model_alpha").and_then(|v| v.as_f64()).map_or(JSM_GYRO_MODEL_ALPHA, |v| v as f32).clamp(0.05, 1.0)
+}
+
+/// The gyro space on its own: the pad's integrated pose, drawn as the 3DOF
+/// module's preview draws it, read off this node's trailing outputs.
+///
+/// The JSM integrates the gyro for its own aim; the pose rides the same channel
+/// the Tune panel's graph mark uses (a trailing output, `jsm_gyro_view_out`) as
+/// a canonical (forward, left, up) unit quaternion - the 3DOF's Orientation
+/// output's convention - so the sphere turns with the pad, through whatever
+/// reshapes the gyro on its way in. The pointer rides the node's own position
+/// channel (`jsm_gyro_aim_out`): the camera rate this node sends, added up -
+/// where the mode's mouse has been put, and the trace under the dot is the
+/// path it took. The picture's pointer is the output's pointer: at the pole,
+/// where the pad's heading has no direction to point, the dot circles with
+/// the mouse while the pad points at the sky. The widget beside the sphere
+/// names the space and the settings, which is what the pointer's own numbers
+/// are made of. The node has none of the 3DOF module's behaviour params (no
+/// family, no Edge turn, no Lean), only the picture's - the pad's `view_look`
+/// and `view_model_alpha` - so what it does not draw is the 3DOF's world.
+/// `container` is all the room the caller gives; `parent` is the sub-patch the
+/// node sits in, so the icon and model are traced out through the AutoMap bus
+/// (input 0) to the device.
+pub(crate) fn jsm_gyro_preview_pinned(
+    node_id: NodeId,
+    ui: &mut egui::Ui,
+    snarl: &Snarl<NodeData>,
+    container: egui::Vec2,
+    parent: Option<&AutomapGlowParent<'_>>,
+) {
+    let (rect, _) = ui.allocate_exact_size(container, egui::Sense::hover());
+    let Some(n) = snarl.get_node(node_id) else { return };
+    let pose = match n.extra.last_out.get(flexinput_engine::eval::jsm_gyro_view_out(n.outputs.len())) {
+        Some(Some(Signal::Vec4(v))) if v.length_squared() > 1e-6 => Some(glam::Quat::from_xyzw(v.x, v.y, v.z, v.w).normalize()),
+        _ => None,
+    };
+    // The pointer is the node's own position channel (`jsm_gyro_aim_out`):
+    // heading and pitch in degrees, the camera rate added up - exactly where
+    // the mode's mouse has been put, past ±90 over the top included (the
+    // Orient chart is that sum; every other space's is the same sum of its
+    // own rates). The pad turns on the pose beside it, and the trace under
+    // the dot is the path the output took: the picture and the pointer are
+    // one promise.
+    let aim = match n.extra.last_out.get(flexinput_engine::eval::jsm_gyro_aim_out(n.outputs.len())) {
+        Some(Some(Signal::Vec4(v))) => Some(*v),
+        _ => None,
+    };
+    // The pad feeding the bus, traced through a Combiner if one merges it; the
+    // icon - or the model - drawn on the sphere is that pad's.
+    let traced_devs = {
+        let traced = snarl
+            .in_pin(InPinId { node: node_id, input: 0 })
+            .remotes
+            .first()
+            .copied()
+            .map(|src| super::controller3d_physical_devices(snarl, src, parent))
+            .unwrap_or_default();
+        super::controller3d_devices_and_deadzone(traced).0
+    };
+    let look = jsm_preview_look(n);
+    // The model folder, when the look asks for one: the pad's own, as the 3DOF
+    // preview picks it, falling back to the stock one.
+    let model = (look == "model")
+        .then(|| crate::model::model_for_devices(&traced_devs).unwrap_or_else(crate::model::default_model));
+    let view = super::gyro_view::GyroView {
+        axes: super::gyro_view::GyroAxes::of(ui.visuals()),
+        pose,
+        // The pointer is the node's aim (above): the output's own position,
+        // added up - the dot, the trail and the mouse are one sum, in every
+        // space. The pad beside it turns on the pose, as it is.
+        aim,
+        // No view pose, no hold, no Edge turn, no Lean: none of the 3DOF's
+        // behaviour belongs to a JSM. The pad is drawn from the pose, and the
+        // pointer from the same pose.
+        view: None,
+        hold: glam::Quat::IDENTITY,
+        zone: None,
+        proj: super::gyro_view::GyroProjection {
+            axis: "pitch_yaw",
+            roll_share: 0.0,
+            inv: [false, false, false],
+            // The pose is the device's own — physical, in the widget's word:
+            // JSM integrates the raw bus rates, and its inverts live in the
+            // config's aim, not in the pose drawn here.
+            physical: true,
+        },
+        model: model.as_deref(),
+        pad_svg: jsm_pad_svg(&traced_devs),
+        outline: look == "outline",
+        lean: 0.0,
+        lean_threshold: 0.3,
+        edge: None,
+        orient_scale: 1.0,
+        // The pane's own dark fill, no outline: a section in a panel, not a pin
+        // carrying its own frame.
+        frame: None,
+        model_alpha: jsm_model_alpha(n),
+    };
+    super::gyro_view::draw_gyro_view(ui, node_id, rect, &view);
+}
+
+/// The pad's picture, the row under the Gyro space preview: the icon, the
+/// icon's outline, the 3D model - the 3DOF preview's corner control, as a row
+/// (the 3DOF's floats over its own preview; this sits under a panel section) -
+/// and, when a model is picked, how opaque it is. Same labels, same measure,
+/// same params (`view_look`, `view_model_alpha`). The writes ride out in
+/// `params` for the panel to apply once its borrow of the snarl is released -
+/// the tune strip only borrows the snarl to read.
+fn jsm_gyro_look_row(
+    node_id: NodeId,
+    ui: &mut egui::Ui,
+    snarl: &Snarl<NodeData>,
+    width: f32,
+    params: &mut Vec<(&'static str, Value)>,
+) {
+    let Some(n) = snarl.get_node(node_id) else { return };
+    let look = jsm_preview_look(n);
+    let band = super::curve_rows::band_h(ui);
+    let ctrl = band - 4.0;
+    // As wide as its longest choice in the control font, plus the arrow: the
+    // 3DOF's corner control's own measure (a fixed width spilled out of its
+    // corner past 13 points).
+    let look_w = super::curve_rows::word_w(ui, "3D model") + 26.0;
+    let model = look == "model";
+    let (row, _) = ui.allocate_exact_size(
+        egui::vec2(width, ctrl * if model { 2.0 } else { 1.0 }),
+        egui::Sense::hover(),
+    );
+    let opts: [(&str, &str); 3] = [("icon", "icon"), ("outline", "outline"), ("model", "3D model")];
+    let r = egui::Rect::from_min_size(row.min, egui::vec2(look_w, ctrl - 4.0));
+    if let Some(pick) = super::curve_rows::pill_combo(
+        ui,
+        r,
+        "",
+        &look.to_string(),
+        &opts.map(|(k, l)| (k.to_string(), l)),
+        "How the pad is drawn: its icon, the icon's outline, or its 3D model (half see-through).",
+        ("gyro_look", node_id),
+    ) {
+        params.push(("view_look", Value::String(pick)));
+    }
+    // With the model drawn, how opaque it is, under the choice - the 3DOF's
+    // label, range and default, the same.
+    if model {
+        let r = r.translate(egui::vec2(0.0, ctrl));
+        let mut a = jsm_model_alpha(n);
+        let shown = format!("{:.0}%", a * 100.0);
+        if super::curve_rows::real_pill(
+            ui,
+            node_id,
+            "gyro_model_alpha",
+            r,
+            "\u{03b1}|opacity",
+            &mut a,
+            &shown,
+            0.05..=1.0,
+            0.005,
+            "How opaque the pad's model is over the sphere (its neutral hold's ghost fainter in proportion).",
+            JSM_GYRO_MODEL_ALPHA,
+        ) {
+            params.push(("view_model_alpha", serde_json::json!(a as f64)));
+        }
+    }
+}
+
 /// The same body at an explicit size — the config overlay's pinned editor.
 pub(crate) fn show_jsm_body_sized(
     node_id: NodeId,
@@ -1865,6 +2060,33 @@ fn knob_rows(
     register_exposable_element(ui, node_id, "curve", rect);
     let new_warp = super::jsm_widgets::warp_slider(ui, width, warp, paint);
 
+    // ── Gyro space ───────────────────────────────────────────────────────────
+    // The pose the pad has got to, as the 3DOF module draws it. The JSM
+    // integrates the gyro for its own aim, and that pose rides the same
+    // trailing channel the graph mark above reads (`jsm_gyro_view_out`) - so the
+    // sphere turns with the pad, pointer and all, and the config's space and
+    // shaping is named in the readout beside it, not drawn into the picture.
+    // Collapsed by default: it is what you open to watch the aim, not what you
+    // tune, and an open sphere would push the faders out of a node-height body.
+    // As wide as the graph it sits under, and the 3DOF preview's own shape -
+    // never smaller than the viewport worth drawing (`GYRO_VIEW_MIN`: under it
+    // the gimbal is a smear of lines).
+    let gyro_size = egui::vec2(
+        width.max(super::gyro_view::GYRO_VIEW_MIN.x),
+        (width * 0.8).max(super::gyro_view::GYRO_VIEW_MIN.y),
+    );
+    // The pad's picture (its look, the model's opacity) is written like the
+    // calibration's answers: the strip only borrows the snarl to read, so the
+    // params ride out and the panel stamps them once the borrow is done.
+    let mut gyro_params: Vec<(&'static str, Value)> = Vec::new();
+    egui::CollapsingHeader::new("Gyro space")
+        .id_salt("jsm_gyro_space")
+        .default_open(false)
+        .show(ui, |ui| {
+            jsm_gyro_preview_pinned(node_id, ui, snarl, gyro_size, parent);
+            jsm_gyro_look_row(node_id, ui, snarl, width, &mut gyro_params);
+        });
+
     // `GYRO_OUTPUT = *_ROTATION`: the stick the gyro turns, live — where the
     // thumb has it and where the gyro has taken it. On the canvas only; pinned,
     // the strip's budget is the faders', and the circle pins on its own.
@@ -1898,7 +2120,7 @@ fn knob_rows(
                 .weak(),
         );
         publish_nav_field_rects(ui, node_id, &[cal_header]);
-        return KnobRows { text: cal_edits.text, warp: new_warp, params: cal_edits.params };
+        return KnobRows { text: cal_edits.text, warp: new_warp, params: { let mut p = cal_edits.params; p.extend(gyro_params); p } };
     }
 
     // Inside a scroll area the bar takes a lane off the right — without allowing
@@ -2003,7 +2225,7 @@ fn knob_rows(
     KnobRows {
         text: cal_edits.text.or(edited),
         warp: new_warp,
-        params: cal_edits.params,
+        params: { let mut p = cal_edits.params; p.extend(gyro_params); p },
     }
 }
 

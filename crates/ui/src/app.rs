@@ -2389,7 +2389,12 @@ impl eframe::App for FlexInputApp {
         // started from the real Settings window (mouse). Pump it from any
         // connected gamepad so the user can still press a controller combo
         // there. The gamepad-panel path captures inside nav_drive_gp_settings.
-        if self.gamepad_nav.chord_learn.is_some() && !self.gamepad_nav.settings_open {
+        // Held off while the mappings preview is up: the pad is previewing, and
+        // a random press must not land in a Learn that is open behind it.
+        if self.gamepad_nav.chord_learn.is_some()
+            && !self.gamepad_nav.settings_open
+            && !crate::mapping_overlay::overlay_visible(ctx)
+        {
             self.drive_chord_learn_desktop();
         }
 
@@ -3737,6 +3742,12 @@ impl FlexInputApp {
             || self.settings.pin_active
             || self.gamepad_nav.alt_tab_active
             || config_visible;
+        // While the mappings preview is up, the pad is previewing, not driving:
+        // presses under it must not move the selection or edit the settings
+        // behind it. The chord that raises and lowers it lives in the
+        // background watcher, and Escape is a global hotkey, so closing stays
+        // live whatever nav does.
+        let focused = focused && !crate::mapping_overlay::overlay_visible(ctx);
 
         // ALL nav-enabled physical gamepads drive the UI at once, merged into one
         // `NavInput` (see `merge_nav_input`): a split Joy-Con pair is one

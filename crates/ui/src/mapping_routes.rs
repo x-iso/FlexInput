@@ -64,6 +64,12 @@ pub fn dest_kind(id: &str) -> DestKind {
         DestKind::Macro
     } else if flexinput_engine::is_displacement_pin(id) || flexinput_engine::is_click_pin(id) {
         DestKind::Mouse
+    } else if id.starts_with("key_") {
+        // Keyboard keys: the modifier names sit in ALL_PINS; letters, digits
+        // and punctuation are sink-side only (the KB/M device's pin list).
+        // They ride the chip as their own keycap glyph (the icon table has
+        // them), not as raw text.
+        DestKind::Pad
     } else if core::automap::ALL_PINS.iter().any(|p| p.id == id) {
         DestKind::Pad
     } else {
@@ -104,6 +110,11 @@ pub struct Card {
     /// The chord that fires it. More than one entry means every one has to be
     /// held - and every one of them that belongs to this pad gets a line here.
     pub ins: Vec<String>,
+    /// The header glyphs to draw for the chord, parallel to `ins` where it has
+    /// an opinion: a JSM's `Lup` reads the bus's single `left_stick` pin, and
+    /// this names the `left_stick_up` glyph that shows which direction of the
+    /// stick the mapping is. Empty = draw `ins` (every card list's own cards).
+    pub src: Vec<String>,
     pub outs: Vec<Dest>,
     /// The layer whose copy of the list this card came from, by layer id. `None`
     /// = the patch's own card. This is what lets the panel say "that mapping is
@@ -358,6 +369,7 @@ fn shapers_into<'a>(
                     index: 0,
                     cid: None,
                     ins: vec![pin],
+                    src: vec![],
                     outs: vec![],
                     layer: None,
                     spout: None,
@@ -412,6 +424,7 @@ fn shapers_into<'a>(
                         index,
                         cid,
                         ins,
+                        src: vec![],
                         outs,
                         layer,
                         spout: None,
@@ -516,10 +529,68 @@ pub fn pad_map(
                     index,
                     cid,
                     ins,
+                    src: vec![],
                     outs,
                     layer,
                     spout: None,
                 });
+            }
+        }
+        // A JSM's mappings live in its config text, not a card list, so the
+        // preview asks the compiler: each binding as the bus pins its trigger
+        // reads (chord members included, aliased controls under whichever
+        // name this pad publishes) onto the pins its steps hold. A trigger
+        // nothing on the bus carries rides no chip and is dropped.
+        if n.module_id == "module.jsm" {
+            let text = n
+                .params
+                .get("jsm_tabs")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| {
+                    let at = n
+                        .params
+                        .get("jsm_active_tab")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize;
+                    let at = if at >= arr.len() { 0 } else { at };
+                    arr.get(at)?.get("text")?.as_str()
+                });
+            if let Some(text) = text {
+                let cfg = flexinput_engine::eval::jsm_compile(text, &[]);
+                for (index, (ins, src, outs)) in
+                    flexinput_engine::eval::jsm_maps(&cfg).into_iter().enumerate()
+                {
+                    // Keep the pins this pad publishes, and the display names
+                    // beside them: a stick direction reads the bus's one stick
+                    // pin and shows its own glyph.
+                    let keep: Vec<usize> = (0..ins.len())
+                        .filter(|i| pins.iter().any(|q| q == &ins[*i]))
+                        .collect();
+                    if keep.is_empty() {
+                        continue;
+                    }
+                    let ins: Vec<String> = keep.iter().map(|i| ins[*i].clone()).collect();
+                    let src: Vec<String> = keep.iter().map(|i| src[*i].clone()).collect();
+                    let outs = outs
+                        .into_iter()
+                        .map(|o| match o {
+                            flexinput_engine::eval::JsmOut::Pin(p) => Dest { kind: dest_kind(&p), id: p },
+                            flexinput_engine::eval::JsmOut::Text(t) => Dest { kind: DestKind::Other, id: t },
+                        })
+                        .collect();
+                    cards.push(Card {
+                        node: s.uid,
+                        path: s.path.clone(),
+                        list: "jsm",
+                        index,
+                        cid: None,
+                        ins,
+                        src,
+                        outs,
+                        layer: None,
+                        spout: None,
+                    });
+                }
             }
         }
     }
@@ -579,6 +650,7 @@ pub fn pad_map(
                 index: k,
                 cid: None,
                 ins: vec![pid.to_string()],
+                src: vec![],
                 outs: vec![],
                 layer: None,
                 spout: Some(k),
@@ -602,6 +674,7 @@ pub fn pad_map(
                     index: 0,
                     cid: None,
                     ins: vec![dig.to_string()],
+                    src: vec![],
                     outs: vec![Dest { kind: dest_kind(ana), id: ana.to_string() }],
                     layer: None,
                     spout: None,
@@ -838,6 +911,97 @@ mod tests {
                 { "id": "aaaaaaaa", "in": ["btn_south"], "out": [to] }
             ]),
         )])
+    }
+
+    /// A JSM's bindings are mappings too, and they live in the config text:
+    /// a `W = PS_TRIANGLE` line belongs on the west button's chip with the
+    /// north button as its destination, a chord (`Zr,E = PS_CROSS`) on both
+    /// members' pins, and a Steam Controller's three-dot button (JSM's
+    /// CAPTURE, aliased to `btn_misc1` through SDL) lands on the pin THIS pad
+    /// publishes. A stick direction (`LUP = W`) rides the bus's one stick pin
+    /// and carries the direction's own glyph name for the header.
+    #[test]
+    fn jsm_bindings_land_on_their_trigger_pins() {
+        let at = egui::Pos2::ZERO;
+        let pins = ["btn_west", "btn_north", "btn_east", "btn_south", "btn_rt_dig", "btn_misc1", "btn_capture", "left_stick"];
+        let mut s: Snarl<NodeData> = Snarl::new();
+        let source = s.insert_node(
+            at,
+            node("device.source", serde_json::json!({ "device_id": DEV, "output_pin_ids": pins }), false, true),
+        );
+        let jsm = s.insert_node(
+            at,
+            node(
+                "module.jsm",
+                serde_json::json!({
+                    "jsm_active_tab": 0,
+                    "jsm_tabs": [{ "name": "default", "text": "W = PS_TRIANGLE\nZr,E = PS_CROSS\nCAPTURE = PS_TRIANGLE\nLUP = W\n" }]
+                }),
+                true,
+                true,
+            ),
+        );
+        let sink = s.insert_node(
+            at,
+            node("device.sink", serde_json::json!({ "device_id": "xiso", "input_pin_ids": pins }), true, false),
+        );
+        s.connect(OutPinId { node: source, output: 0 }, InPinId { node: jsm, input: 0 });
+        s.connect(OutPinId { node: jsm, output: 0 }, InPinId { node: sink, input: 0 });
+        let (g, _) = build_processing_graph(&s, Default::default());
+        let map = pad_map(&g, &g, &[], DEV).expect("the pad's map");
+        let for_pin = |pin: &str| -> Vec<(String, Vec<String>)> {
+            map.routes
+                .iter()
+                .find(|r| r.pin == pin)
+                .map(|r| {
+                    r.cards
+                        .iter()
+                        .map(|i| {
+                            let c = &map.cards[*i];
+                            (c.list.to_string(), c.outs.iter().map(|o| o.id.clone()).collect())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            for_pin("btn_west"),
+            vec![("jsm".to_string(), vec!["btn_north".to_string()])],
+            "`W = N`: west rides with north as its destination"
+        );
+        // The chord rides both members. `Zr` is JSM's trigger: the digital
+        // pin's name, the one that groups onto the analog trigger's chip.
+        assert!(
+            for_pin("btn_east").iter().any(|(l, o)| l == "jsm" && o.contains(&"btn_south".to_string())),
+            "the chord's target button: {:?}",
+            for_pin("btn_east")
+        );
+        assert!(
+            for_pin("btn_rt_dig").iter().any(|(l, _)| l == "jsm"),
+            "the chord's holder: {:?}",
+            for_pin("btn_rt_dig")
+        );
+        // CAPTURE reads `btn_capture` on this pad (it publishes it) and drops
+        // the SDL alias - one chip, not two.
+        assert!(
+            for_pin("btn_capture").iter().any(|(l, o)| l == "jsm" && o.contains(&"btn_north".to_string())),
+            "the three-dot button's own binding: {:?}",
+            for_pin("btn_capture")
+        );
+        assert!(for_pin("btn_misc1").is_empty(), "the alias name publishes, this pad's word wins");
+        // `LUP = W`: one direction of the stick mapped to a key, shown as that
+        // direction. The
+        // route rides the bus's single `left_stick` pin; the header draws the
+        // stick-up glyph the icon table has.
+        let stick = map
+            .cards
+            .iter()
+            .find(|c| c.list == "jsm" && c.ins.iter().any(|p| p == "left_stick"))
+            .expect("the stick direction's card");
+        assert_eq!(stick.src, vec!["left_stick_up".to_string()], "the direction's own glyph");
+        assert_eq!(stick.ins, vec!["left_stick".to_string()], "and the pin that fires it");
+        // A motion trigger has no bus pin: no card invented for it.
+        assert!(map.cards.iter().all(|c| c.list != "jsm" || !c.ins.iter().any(|p| p.starts_with("accel"))));
     }
 
     /// A pad whose source runs the "Digital triggers -> analog" bridge (opt-in
@@ -1127,7 +1291,7 @@ mod tests {
             assert_eq!(m.route(pin).expect(pin).cards.len(), 1, "{pin} should carry the chord");
         }
         let card = &m.cards[m.route("btn_south").expect("s").cards[0]];
-        assert_eq!(card.outs[0].kind, DestKind::Other, "an unrecognised name is not a pad pin");
+        assert_eq!(card.outs[0].kind, DestKind::Pad, "a keyboard key rides its keycap glyph");
         assert!(!m.fires(card, &|p| p == "btn_south"), "half a chord is not a press");
         assert!(m.fires(card, &|p| p == "btn_south" || p == "btn_lb"), "the whole chord fires");
     }

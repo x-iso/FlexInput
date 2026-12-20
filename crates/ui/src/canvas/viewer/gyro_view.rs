@@ -303,6 +303,11 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
     let h = heading_of(v.pose.unwrap_or(glam::Quat::IDENTITY), &v.proj);
     // Orient's Edge turn goes by the nose as the pad is drawn (the view), as the engine's does.
     let orient_view = v.view.filter(|_| v.proj.axis == "orient" && v.pose.is_some());
+    // Orient's dot rides the engine's aim chart (`GYRO_AIM_OUT`): heading and
+    // carried elevation, from the heading's zero - the pointer's own numbers,
+    // so the dot, its trail and the mouse it drives never part. Without a
+    // running engine, the nose of the drawn pad stands in.
+    let orient_aim = orient_view.and_then(|_| v.aim);
     // A computed pose turns by the 3D rot x, so Edge turn divides it back out of the pose and
     // its own turn is drawn turned by it; a device's own pose is physical, and so is the view.
     let scale = if v.proj.physical || orient_view.is_some() { 1.0 } else { v.orient_scale.abs().max(1e-3) };
@@ -310,11 +315,16 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
         let (d, nose) = match orient_view {
             Some(view) => {
                 let n = view * glam::Vec3::X;
-                let sign = |b: bool| if b { -1.0 } else { 1.0 };
-                let d = glam::Vec2::new(
-                    (-n.y).atan2(n.x).to_degrees() * sign(v.proj.inv[0]),
-                    n.z.clamp(-1.0, 1.0).asin().to_degrees() * sign(v.proj.inv[1]),
-                );
+                let d = match orient_aim {
+                    Some(a) => glam::Vec2::new(a.x, a.y),
+                    None => {
+                        let sign = |b: bool| if b { -1.0 } else { 1.0 };
+                        glam::Vec2::new(
+                            (-n.y).atan2(n.x).to_degrees() * sign(v.proj.inv[0]),
+                            n.z.clamp(-1.0, 1.0).asin().to_degrees() * sign(v.proj.inv[1]),
+                        )
+                    }
+                };
                 (d, n)
             }
             None => (edge_deflection(&h, &v.proj, scale), v.pose.unwrap_or(glam::Quat::IDENTITY) * glam::Vec3::X),
@@ -326,11 +336,13 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
     // turn is the world turning past it (`Output::world`).
     let world = (egui::vec2(trace.offset.x, trace.offset.y) * scale, trace.shown);
     let (out, base_x) = match (v.proj.axis, v.view.filter(|_| v.pose.is_some()), v.aim.filter(|_| v.pose.is_some())) {
-        // Orient: where the nose is from the reference - the pad drawn - its outputs' inverts
-        // turning it round, as they turn the outputs. Its output is a camera following the
-        // nose by its moves, which can part from where the nose points (past straight up,
-        // where it holds its heading back); the picture shows the pad's own relation to the
-        // reference, the one Edge turn goes by.
+        // Orient: the engine's aim chart - heading and carried elevation, from
+        // the heading's zero - the pointer's own numbers, so the dot, its
+        // trail and the mouse never part. The chart carries the elevation
+        // past straight up, upside down with the pad, and measures the heading
+        // in the pad's own right: over the top, the pad's right sends the dot
+        // right. Without a running engine, the nose of the drawn pad stands in.
+        ("orient", _, Some(a)) => (egui::vec2(a.x, a.y), a.x),
         ("orient", Some(view), _) => {
             let n = view * glam::Vec3::X;
             let sign = |b: bool| if b { -1.0 } else { 1.0 };
