@@ -1071,10 +1071,41 @@ impl FlexInputApp {
                 let item = self.tabs[tab].canvas.snarl.get_node(oid)
                     .and_then(|n| n.subpatch.as_ref())
                     .and_then(|sp| {
-                        sp.items.iter().position(|it| {
-                            matches!(it, crate::canvas::node::LayoutItem::Module(m)
-                                if m.inner_node_id == last && m.source_path.is_empty())
-                        })
+                        let hits: Vec<usize> = sp
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, it)| {
+                                matches!(it, crate::canvas::node::LayoutItem::Module(m)
+                                    if m.inner_node_id == last && m.source_path.is_empty())
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        if nav.curve {
+                            // The click asked for a response curve: ring the
+                            // graph, not the module's other pinned rows. A
+                            // whole-widget pin carries the graph inside it;
+                            // the `"curve"` element pin is the graph alone;
+                            // the header rows (scale, labels, grid) are not.
+                            let rank = |i: usize| -> u8 {
+                                match &sp.items[i] {
+                                    crate::canvas::node::LayoutItem::Module(m)
+                                        if m.element_id == "default" =>
+                                    {
+                                        0
+                                    }
+                                    crate::canvas::node::LayoutItem::Module(m)
+                                        if m.element_id == "curve" =>
+                                    {
+                                        1
+                                    }
+                                    _ => 2,
+                                }
+                            };
+                            hits.iter().copied().min_by_key(|i| rank(*i))
+                        } else {
+                            hits.first().copied()
+                        }
                     })?;
                 Some((oid, item))
             });
@@ -1095,6 +1126,7 @@ impl FlexInputApp {
                         inner: last,
                         scope,
                         cid,
+                        curve: nav.curve,
                         item,
                         start: std::time::Instant::now(),
                     },
@@ -1117,6 +1149,7 @@ impl FlexInputApp {
                         inner: last,
                         scope: "digital_triggers",
                         cid: Some(String::new()),
+                        curve: false,
                         item: usize::MAX,
                         start: std::time::Instant::now(),
                     },
@@ -1222,6 +1255,7 @@ impl FlexInputApp {
                 scope,
                 cid,
                 dest: nav.dest.clone(),
+                curve: nav.curve,
                 from_easy,
                 began,
             });
@@ -1248,6 +1282,7 @@ impl FlexInputApp {
                 inner: last,
                 scope,
                 cid,
+                curve: nav.curve,
                 item: usize::MAX,
                 start: std::time::Instant::now(),
             },

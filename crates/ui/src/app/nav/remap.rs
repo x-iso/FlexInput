@@ -2414,6 +2414,9 @@ pub(crate) struct JumpGlow {
     pub inner: usize,
     pub scope: &'static str,
     pub cid: Option<String>,
+    /// Ring the card's response-curve section (the curve channel) rather than
+    /// the card itself - a curve click on a card.
+    pub curve: bool,
     pub item: usize,
     pub start: std::time::Instant,
 }
@@ -2438,6 +2441,7 @@ impl Default for JumpGlow {
             inner: 0,
             scope: "",
             cid: None,
+            curve: false,
             item: usize::MAX,
             start: std::time::Instant::now(),
         }
@@ -2469,6 +2473,24 @@ pub(crate) fn jump_glow_wants(ctx: &egui::Context, inner: usize, scope: &str, ci
     })
 }
 
+/// True when a live glow is aimed at this card AND asks for its response-curve
+/// section (the curve click): the section publishes its rect and scrolls
+/// itself into view for the ring.
+pub(crate) fn jump_glow_wants_curve(
+    ctx: &egui::Context,
+    inner: usize,
+    scope: &str,
+    cid: &str,
+) -> bool {
+    ctx.data(|d| d.get_temp::<JumpGlow>(jump_glow_id())).is_some_and(|g| {
+        g.curve
+            && g.start.elapsed().as_secs_f32() <= 5.0
+            && g.inner == inner
+            && g.scope == scope
+            && g.cid.as_deref() == Some(cid)
+    })
+}
+
 /// Age the live jump glow: `None` when absent (and cleared once spent).
 /// Keeps the repaints coming, so the fade animates.
 pub(crate) fn jump_glow_age(ctx: &egui::Context) -> Option<(JumpGlow, f32)> {
@@ -2492,12 +2514,20 @@ pub(crate) fn jump_glow_age(ctx: &egui::Context) -> Option<(JumpGlow, f32)> {
 
 /// The card's global rect as the body published it THIS pass (the remapper
 /// family's bodies publish every card's rect keyed by the card id), for a
-/// jump ring on that exact card.
-fn jump_card_rect(ctx: &egui::Context, inner: usize, scope: &str, cid: &str) -> Option<egui::Rect> {
+/// jump ring on that exact card. `curve` asks for the card's response-curve
+/// SECTION rect, published on the same channel under a `~curve` suffix.
+fn jump_card_rect(
+    ctx: &egui::Context,
+    inner: usize,
+    scope: &str,
+    cid: &str,
+    curve: bool,
+) -> Option<egui::Rect> {
     let vp = ctx.viewport_id();
     let pass = ctx.cumulative_pass_nr();
+    let cid = crate::mapping_overlay::jump_rect_cid(cid, curve);
     ctx.data(|d| {
-        d.get_temp::<(u64, egui::Rect)>(egui::Id::new(("fxi_jump_card_rect", vp, inner, scope, cid)))
+        d.get_temp::<(u64, egui::Rect)>(egui::Id::new(("fxi_jump_card_rect", vp, inner, scope, &cid)))
     })
     .filter(|(p, r)| pass.saturating_sub(*p) <= 2 && r.is_finite())
     .map(|(_, r)| r)
@@ -2545,10 +2575,22 @@ fn easy_jump_rect(
                 egui::vec2(ls[0].max(1.0), ls[1].max(1.0)),
             )
         });
-    g.cid
-        .as_deref()
-        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
-        .or(item)
+    let rect = if g.curve {
+        // The curve section; a collapsed card has no section - the card.
+        g.cid
+            .as_deref()
+            .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid, true))
+            .or_else(|| {
+                g.cid
+                    .as_deref()
+                    .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid, false))
+            })
+    } else {
+        g.cid
+            .as_deref()
+            .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid, false))
+    };
+    rect.or(item)
 }
 
 /// The Easy body's jump ring, in BODY-LOCAL space, for the panel's auto-scroll:
@@ -2605,7 +2647,8 @@ pub(crate) fn draw_io_panel_jump_glow(
     let rect = g
         .cid
         .as_deref()
-        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid));
+        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid, g.curve))
+        .or_else(|| g.cid.as_deref().and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid, false)));
     if let Some(r) = rect {
         paint_jump_ring(ctx, host, view, r, a);
     }
@@ -2629,7 +2672,8 @@ pub(crate) fn draw_canvas_jump_glow(
     let rect = g
         .cid
         .as_deref()
-        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
+        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid, g.curve))
+        .or_else(|| g.cid.as_deref().and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid, false)))
         .or_else(|| node_rect(g.inner));
     if let Some(r) = rect {
         paint_jump_ring(ctx, host, view, r, a);

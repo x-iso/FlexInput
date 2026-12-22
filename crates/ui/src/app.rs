@@ -76,7 +76,8 @@ pub(crate) use nav::{
 };
 pub(crate) use nav::{
     draw_canvas_jump_glow, draw_easy_jump_glow, draw_io_panel_jump_glow, jump_glow_active,
-    jump_glow_body_rect, jump_glow_wants, io_jump_host, request_jump_glow, JumpGlow,
+    jump_glow_body_rect, jump_glow_wants, jump_glow_wants_curve, io_jump_host,
+    request_jump_glow, JumpGlow,
 };
 pub(crate) use subpatch::*;
 pub(crate) use threads::*;
@@ -99,6 +100,9 @@ pub(crate) struct JumpNav {
     /// level setting no card list spells, which in Easy mode lands on the
     /// device's row in the I/O panel. `None` for every other section.
     pub dest: Option<String>,
+    /// A curve click: the ring belongs on the card's response-curve section
+    /// (or, for a wire curve, the module's node) rather than the card.
+    pub curve: bool,
     /// Whether the walk borrowed Advanced mode from an Easy layout, to hand
     /// it back when it lands in a window of its own.
     pub from_easy: bool,
@@ -3116,9 +3120,14 @@ impl eframe::App for FlexInputApp {
         // frame (each step's sub-patch editor appears the frame after it is
         // asked for).
         if let Some(req) = ctx.data_mut(|d| {
-            d.remove_temp::<(usize, Vec<usize>, &'static str, Option<String>, Option<String>)>(
-                crate::mapping_overlay::jump_id(),
-            )
+            d.remove_temp::<(
+                usize,
+                Vec<usize>,
+                &'static str,
+                Option<String>,
+                Option<String>,
+                bool,
+            )>(crate::mapping_overlay::jump_id())
         }) {
             self.jump_nav = Some(JumpNav {
                 tab: req.0,
@@ -3127,6 +3136,7 @@ impl eframe::App for FlexInputApp {
                 scope: req.2,
                 cid: req.3,
                 dest: req.4,
+                curve: req.5,
                 from_easy: false,
                 began: std::time::Instant::now(),
             });

@@ -643,6 +643,46 @@ struct OutLine {
     /// A Macro port's icon: (icon key, embedded custom SVG). Drawn after the
     /// text, beside the device icon a pass-through line carries.
     icon: Option<(String, String)>,
+    /// Where clicking this line points: the module (and card) that
+    /// implements the binding it names, so a click on a gyro-widget row
+    /// opens the editor where the setting lives.
+    jump: Option<JumpRef>,
+}
+
+/// A line's jump address: the chain of node ids from the tab canvas to the
+/// module that owns the binding, the card list (and card id) when the binding
+/// is a mapping, and whether the ring belongs on the card's response-curve
+/// section (a curve click on a card) rather than the card.
+#[derive(Debug, Clone)]
+struct JumpRef {
+    path: Vec<usize>,
+    scope: &'static str,
+    cid: Option<String>,
+    curve: bool,
+}
+
+/// The full click request: a `JumpRef` plus the digital-triggers bridge's
+/// destination pin - a source-level setting no card list spells, which names
+/// the analog trigger it drives.
+#[derive(Debug, Clone)]
+struct JumpRequest {
+    path: Vec<usize>,
+    scope: &'static str,
+    cid: Option<String>,
+    dest: Option<String>,
+    curve: bool,
+}
+
+impl From<JumpRef> for JumpRequest {
+    fn from(jr: JumpRef) -> Self {
+        Self { path: jr.path, scope: jr.scope, cid: jr.cid, dest: None, curve: jr.curve }
+    }
+}
+
+/// The card-rect channel's key for a ring: the card itself, or its
+/// response-curve section (a curve click on the card).
+pub(crate) fn jump_rect_cid(cid: &str, curve: bool) -> String {
+    if curve { format!("{cid}~curve") } else { cid.to_string() }
 }
 
 /// A response curve as the chip shows it: the module's own shape, plus the
@@ -688,6 +728,10 @@ struct CurveThumb {
     /// raw signal. A card's entry-curve thumb is false: its dot is the
     /// caller's pin magnitude, as the card graph gates on the pin.
     live_from_node: bool,
+    /// The card whose entry curve this is (`path` = the card's module,
+    /// and the click rings that card's response-curve section). A wire
+    /// curve module's thumb names no card: the click opens the module.
+    card_cid: Option<String>,
 }
 
 /// The thumb read off a Response Curve module's params (read-only: a preview
@@ -750,7 +794,7 @@ fn curve_thumb(n: &NodeData, node: usize, path: Vec<usize>) -> Option<CurveThumb
         in1: view.in_max,
         path,
         live_from_node: true,
-    })
+    card_cid: None})
 }
 
 /// The gate a mapping card carries: its own response curve (`curve`, the card
@@ -819,7 +863,7 @@ fn card_gate(
                 in1: 1.0,
                 path: path.to_vec(),
                 live_from_node: false,
-            }),
+            card_cid: c.cid.clone()}),
             threshold,
         );
     }
@@ -841,7 +885,7 @@ fn card_gate(
             in1: 1.0,
             path: path.to_vec(),
             live_from_node: false,
-        }),
+        card_cid: c.cid.clone()}),
         threshold,
     )
 }
@@ -1184,7 +1228,7 @@ fn dof_targets(
             // with, what the gyro drives, the RWS it runs at and the smoothing
             // on the rate - the settings the hand picked, the same rows the
             // RWS module's readout names.
-            rows.push(OutLine { text: "Gyro: JSM".into(), color: None, pin: false, dev: None, icon: None });
+            rows.push(OutLine { text: "Gyro: JSM".into(), color: None, pin: false, dev: None, icon: None , jump: None});
             let text = n
                 .params
                 .get("jsm_tabs")
@@ -1218,17 +1262,17 @@ fn dof_targets(
                     pin: false,
                     dev: None,
                 icon: None,
-                });
+                jump: None});
                 // What the gyro drives, in the glyph that pin rides.
                 use flexinput_engine::eval::JsmGyroDest as D;
                 let dest = match cfg.pad.gyro_dest {
-                    D::Mouse => Some(OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None, icon: None }),
-                    D::LeftStick => Some(OutLine { text: "left_stick".into(), color: None, pin: true, dev: None, icon: None }),
-                    D::RightStick => Some(OutLine { text: "right_stick".into(), color: None, pin: true, dev: None, icon: None }),
-                    D::LeftStickRotation => Some(OutLine { text: "rotates the left stick".into(), color: None, pin: false, dev: None, icon: None }),
-                    D::RightStickRotation => Some(OutLine { text: "rotates the right stick".into(), color: None, pin: false, dev: None, icon: None }),
-                    D::PsMotion => Some(OutLine { text: "PS Motion sensors".into(), color: None, pin: false, dev: None, icon: None }),
-                    D::Midi => Some(OutLine { text: "MIDI".into(), color: None, pin: false, dev: None, icon: None }),
+                    D::Mouse => Some(OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None, icon: None , jump: None}),
+                    D::LeftStick => Some(OutLine { text: "left_stick".into(), color: None, pin: true, dev: None, icon: None , jump: None}),
+                    D::RightStick => Some(OutLine { text: "right_stick".into(), color: None, pin: true, dev: None, icon: None , jump: None}),
+                    D::LeftStickRotation => Some(OutLine { text: "rotates the left stick".into(), color: None, pin: false, dev: None, icon: None , jump: None}),
+                    D::RightStickRotation => Some(OutLine { text: "rotates the right stick".into(), color: None, pin: false, dev: None, icon: None , jump: None}),
+                    D::PsMotion => Some(OutLine { text: "PS Motion sensors".into(), color: None, pin: false, dev: None, icon: None , jump: None}),
+                    D::Midi => Some(OutLine { text: "MIDI".into(), color: None, pin: false, dev: None, icon: None , jump: None}),
                 };
                 if let Some(d) = dest {
                     rows.push(d);
@@ -1257,7 +1301,7 @@ fn dof_targets(
                         bits.push(format!("stabilise {} ms", num(cfg.pad.rotation_smooth as f64 * 1000.0)));
                     }
                     for b in bits {
-                        rows.push(OutLine { text: b, color: None, pin: false, dev: None, icon: None });
+                        rows.push(OutLine { text: b, color: None, pin: false, dev: None, icon: None , jump: None});
                     }
                 }
                 // The RWS (GYRO_SENS): 0 in the settings means 1.0 - the scale
@@ -1270,7 +1314,7 @@ fn dof_targets(
                 } else {
                     format!("RWS ramp {} → {}", sens(mn.0), sens(mx.0))
                 };
-                rows.push(OutLine { text: line, color: None, pin: false, dev: None, icon: None });
+                rows.push(OutLine { text: line, color: None, pin: false, dev: None, icon: None , jump: None});
                 // JSM's own GYRO_SMOOTHING default (0.125 s): the row names the
                 // smoothing only when the config moved it off the default.
                 if (cfg.aim.smooth_time - 0.125).abs() > 1e-3 {
@@ -1280,7 +1324,7 @@ fn dof_targets(
                         pin: false,
                         dev: None,
                     icon: None,
-                    });
+                    jump: None});
                 }
             }
         } else {
@@ -1301,7 +1345,16 @@ fn dof_targets(
                 pin: false,
                 dev: None,
             icon: None,
-            });
+            jump: None});
+        }
+    }
+    // Every row this module names - the space, the destination, the RWS it
+    // runs at, the smoothing, the rotation settings - is a setting ON the
+    // module: the click opens the module, where the ring lands.
+    let jp = JumpRef { path: curve_path(pops, dof.0), scope: "", cid: None, curve: false };
+    for r in rows.iter_mut() {
+        if r.jump.is_none() {
+            r.jump = Some(jp.clone());
         }
     }
     let mut w = Walk { reg, rows: &mut rows, curves: &mut curves, widget: true, on_bus: true };
@@ -1492,9 +1545,23 @@ fn walk_out(
     if depth > 12 {
         return;
     }
-    let push = |rows: &mut Vec<OutLine>, text: String, color: Option<Color32>, pin: bool| {
+    // Every row a walk step emits names the module it landed on: the click
+    // jumps the editor there (`pops` + the node spell its chain).
+    let push = |rows: &mut Vec<OutLine>, text: String, color: Option<Color32>, pin: bool, node: usize| {
         if !rows.iter().any(|l| l.text == text) {
-            rows.push(OutLine { text, color, pin, dev: None, icon: None });
+            rows.push(OutLine {
+                text,
+                color,
+                pin,
+                dev: None,
+                icon: None,
+                jump: Some(JumpRef {
+                    path: curve_path(pops, node),
+                    scope: "",
+                    cid: None,
+                    curve: false,
+                }),
+            });
         }
     };
     // What the wire this step travels: the shared bus (every pin's ride),
@@ -1573,12 +1640,14 @@ fn walk_out(
                             format!("◈ {} · {}", info.label, row.action.verb()),
                             Some(info.color),
                             false,
+                            c.node.0,
                         ),
                         None => push(
                             w.rows,
                             format!("◈ {} · {}", row.id, row.action.verb()),
                             None,
                             false,
+                            c.node.0,
                         ),
                     }
                 }
@@ -1599,8 +1668,19 @@ fn walk_out(
                     if !(low.contains("keymouse") || low.contains("keyboard") || low.contains("kbm"))
                         && sink_takes_motion(&t.params)
                     {
-                        let line =
-                            OutLine { text: "Pass-through → Virtual".into(), color: None, pin: false, dev: Some(id.to_string()), icon: None };
+                        let line = OutLine {
+                            text: "Pass-through → Virtual".into(),
+                            color: None,
+                            pin: false,
+                            dev: Some(id.to_string()),
+                            icon: None,
+                            jump: Some(JumpRef {
+                                path: curve_path(pops, c.node.0),
+                                scope: "",
+                                cid: None,
+                                curve: false,
+                            }),
+                        };
                         if !w.rows.iter().any(|l| l.dev == line.dev) {
                             w.rows.push(line);
                         }
@@ -1629,14 +1709,14 @@ fn walk_out(
                     .unwrap_or("right_stick");
                 let flick = c.input == 1 || (c.input != 0 && stick == pin);
                 if w.widget {
-                    push(w.rows, "mouse_move".into(), None, true);
+                    push(w.rows, "mouse_move".into(), None, true, c.node.0);
                     for p in rws_settings(&t.params, false) {
-                        push(w.rows, p, None, false);
+                        push(w.rows, p, None, false, c.node.0);
                     }
                 } else if flick || c.input == 0 {
-                    push(w.rows, "mouse_move".into(), None, true);
+                    push(w.rows, "mouse_move".into(), None, true, c.node.0);
                     for p in rws_settings(&t.params, flick) {
-                        push(w.rows, p, None, false);
+                        push(w.rows, p, None, false, c.node.0);
                     }
                 }
                 for o in 0..t.outputs.len() {
@@ -1669,7 +1749,7 @@ fn walk_out(
                 walk_out(snarl, c.node, o, depth + 1, pops, pin, w);
             }
             "module.map_action" => {
-                push(w.rows, "Keys / mouse / midi · mapped".into(), None, false)
+                push(w.rows, "Keys / mouse / midi · mapped".into(), None, false, c.node.0)
             }
             _ => {
                 for o in 0..t.outputs.len() {
@@ -1742,7 +1822,14 @@ fn card_chain(
         // mouse-move glyph, so the card's own statement is its settings.
         if list == "flick_stick" {
             for p in rws_settings(&n.params, true) {
-                rows.push(OutLine { text: p, color: None, pin: false, dev: None, icon: None });
+                rows.push(OutLine {
+                    text: p,
+                    color: None,
+                    pin: false,
+                    dev: None,
+                    icon: None,
+                    jump: Some(JumpRef { path: path.to_vec(), scope: "", cid: None, curve: false }),
+                });
             }
         }
     }
@@ -1846,8 +1933,10 @@ struct Sec {
 
 /// The section whose band the point falls in - the click's jump target, so a
 /// trigger chip with several mappings (RT's mouse click and RT's layer
-/// activation) jumps to the one under the pointer, not always the first.
-fn sec_hit(c: &Chip, at: Pos2) -> Option<usize> {
+/// activation) jumps to the one under the pointer, not always the first. The
+/// flag says whether the point is on that section's curve thumb: a click on
+/// the curve opens the response curve, not the card.
+fn sec_hit(c: &Chip, at: Pos2) -> Option<(usize, bool)> {
     if !c.rect.is_positive() || !c.rect.contains(at) {
         return None;
     }
@@ -1857,10 +1946,14 @@ fn sec_hit(c: &Chip, at: Pos2) -> Option<usize> {
         if i > 0 {
             y += 6.0;
         }
+        // The curve thumb's band, as `paint_chip` lays it: after the header
+        // and the stacked lines, 2 px in, 52 tall.
+        let curve_top = y + 8.0 + CHIP_H + 4.0 + LINE_H * sec_lines(sec) as f32 + 2.0;
+        let on_curve = sec.curve.is_some() && at.y >= curve_top && at.y <= curve_top + 52.0;
         // The last band runs to the plate's edge, so a click in the bottom
         // padding still lands on the last mapping.
         if i + 1 == n || at.y < y + sec_h(sec) {
-            return Some(i);
+            return Some((i, on_curve));
         }
         y += sec_h(sec);
     }
@@ -1986,7 +2079,7 @@ fn build_chips(
             if c.list == "flick_stick" {
                 push_line(
                     &mut lines,
-                    OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None, icon: None },
+                    OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None, icon: None , jump: None},
                 );
             }
             // stick→gyro: the stick's rotation lands on the gyro - the game's
@@ -1996,7 +2089,7 @@ fn build_chips(
             if c.list == "stick_gyro" {
                 push_line(
                     &mut lines,
-                    OutLine { text: "gyro".into(), color: None, pin: true, dev: None, icon: None },
+                    OutLine { text: "gyro".into(), color: None, pin: true, dev: None, icon: None , jump: None},
                 );
                 if let Some((snarl, node)) = resolve_snarl(top, &c.path) {
                     if let Some(n) = snarl.get_node(node) {
@@ -2014,7 +2107,7 @@ fn build_chips(
                                     pin: false,
                                     dev: None,
                                     icon: None,
-                                },
+                                jump: None},
                             );
                         }
                     }
@@ -2055,7 +2148,7 @@ fn build_chips(
                         pin: false,
                         dev: None,
                     icon: None,
-                    },
+                    jump: None},
                 );
             }
             // The card's press mode, timings and flags - its own words.
@@ -2063,7 +2156,7 @@ fn build_chips(
                 for t in entry_settings(e) {
                     push_line(
                         &mut lines,
-                        OutLine { text: t, color: None, pin: false, dev: None, icon: None },
+                        OutLine { text: t, color: None, pin: false, dev: None, icon: None , jump: None},
                     );
                 }
             }
@@ -2078,7 +2171,7 @@ fn build_chips(
                             pin: false,
                             dev: None,
                         icon: None,
-                        },
+                        jump: None},
                     );
                     for s in &info.rows {
                         push_line(
@@ -2089,7 +2182,7 @@ fn build_chips(
                                 pin: false,
                                 dev: None,
                             icon: None,
-                            },
+                            jump: None},
                         );
                     }
                 }
@@ -2355,9 +2448,9 @@ fn layer_registry(
 /// tail, a mouse output its axis. Never a raw pin id, and never a bare layer id.
 fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
     match d.kind {
-        DestKind::Pad => OutLine { text: d.id.clone(), color: None, pin: true, dev: None, icon: None },
+        DestKind::Pad => OutLine { text: d.id.clone(), color: None, pin: true, dev: None, icon: None , jump: None},
         DestKind::Midi => {
-            OutLine { text: format!("♪ {}", midi_tail(&d.id)), color: None, pin: false, dev: None, icon: None }
+            OutLine { text: format!("♪ {}", midi_tail(&d.id)), color: None, pin: false, dev: None, icon: None , jump: None}
         }
         DestKind::Layer => match flexinput_core::layers::parse_layer_pin(&d.id) {
             Some((id, action)) => match reg.get(id) {
@@ -2367,14 +2460,14 @@ fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
                     pin: false,
                     dev: None,
                 icon: None,
-                },
+                jump: None},
                 None => OutLine {
                     text: format!("◈ {id} · {}", action.verb()),
                     color: None,
                     pin: false,
                     dev: None,
                 icon: None,
-                },
+                jump: None},
             },
             None => OutLine {
                 text: format!("◈ {}", layer_tail(&d.id)),
@@ -2382,7 +2475,7 @@ fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
                 pin: false,
                 dev: None,
             icon: None,
-            },
+            jump: None},
         },
         DestKind::Macro => {
             // A Macro port lands on a name and an icon, not the random token
@@ -2396,14 +2489,14 @@ fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
                     pin: false,
                     dev: None,
                     icon: Some((e.icon, e.icon_svg)),
-                },
+                jump: None},
                 _ => OutLine {
                     text: format!("⇄ {}", macro_tail(&d.id)),
                     color: None,
                     pin: false,
                     dev: None,
                     icon: None,
-                },
+                jump: None},
             }
         }
         DestKind::Mouse => OutLine {
@@ -2412,8 +2505,8 @@ fn out_line(d: &Dest, reg: &HashMap<String, LayerInfo>) -> OutLine {
             pin: false,
             dev: None,
         icon: None,
-        },
-        DestKind::Other => OutLine { text: d.id.clone(), color: None, pin: false, dev: None, icon: None },
+        jump: None},
+        DestKind::Other => OutLine { text: d.id.clone(), color: None, pin: false, dev: None, icon: None , jump: None},
     }
 }
 
@@ -2755,6 +2848,13 @@ fn chips_rects_id() -> Id {
     Id::from("fxi_mappings_chip_rects")
 }
 
+/// The gyro widget plate's rect as the last paint pass left it. The viewport
+/// is click-through, so the passthrough gate must know this rect too, or a
+/// click over a row passes straight through the overlay into the game.
+fn widget_rects_id() -> Id {
+    Id::from("fxi_mappings_widget_rects")
+}
+
 /// The graph, layers and params a chip's sections are read from - and the
 /// answer they produced. Everything is owned (no borrows), so it rides
 /// egui's context data between frames; the entry is only rebuilt when
@@ -2794,7 +2894,15 @@ fn lean_rows(map: &PadMap, reg: &HashMap<String, LayerInfo>) -> Vec<LeanRow> {
         };
         let mut outs: Vec<OutLine> = Vec::new();
         for o in &c.outs {
-            let l = out_line(o, reg);
+            let mut l = out_line(o, reg);
+            // The lean row is a mapping: its card, in the list this pad's
+            // lean zones publish to.
+            l.jump = Some(JumpRef {
+                path: c.path.clone(),
+                scope: c.list,
+                cid: c.cid.clone(),
+                curve: false,
+            });
             if !outs.iter().any(|x| x.text == l.text) {
                 outs.push(l);
             }
@@ -2860,7 +2968,14 @@ fn rot_targets(
     let Some(n) = snarl.get_node(id) else { return (rows, curves, None) };
     let p = |k: &str| n.params.get(k).and_then(|v| v.as_f64());
     let b = |k: &str| n.params.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-    let text = |text: String| OutLine { text, color: None, pin: false, dev: None, icon: None };
+    let text = |text: String| OutLine {
+        text,
+        color: None,
+        pin: false,
+        dev: None,
+        icon: None,
+        jump: Some(JumpRef { path: curve_path(pops, id.0), scope: "", cid: None, curve: false }),
+    };
     rows.push(text("Gyro: Gyro to Stick Rotation".into()));
     let stick = n
         .params
@@ -2871,7 +2986,7 @@ fn rot_targets(
     let side = stick.strip_suffix("_stick").unwrap_or(&stick).to_string();
     rows.push(text(format!("turns the {side} stick")));
     // The stick's own glyph, in the header, beside the gyro's.
-    rows.push(OutLine { text: stick.clone(), color: None, pin: true, dev: None, icon: None });
+    rows.push(OutLine { text: stick.clone(), color: None, pin: true, dev: None, icon: None , jump: None});
     if let Some(v) = p("rot_sens").filter(|x| (*x - 1.0).abs() > 1e-3) {
         rows.push(text(format!("sens {}", num(v))));
     }
@@ -2961,7 +3076,14 @@ fn rws_targets(
     let Some(n) = snarl.get_node(id) else { return (rows, curves, None) };
     let p = |k: &str, d: f64| n.params.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
     let b = |k: &str| n.params.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-    let text = |text: String| OutLine { text, color: None, pin: false, dev: None, icon: None };
+    let text = |text: String| OutLine {
+        text,
+        color: None,
+        pin: false,
+        dev: None,
+        icon: None,
+        jump: Some(JumpRef { path: curve_path(pops, id.0), scope: "", cid: None, curve: false }),
+    };
     rows.push(text(if b("stick_aim_enabled") { "Gyro: RWS Aim".into() } else { "Gyro: RWS".into() }));
     if b("stick_aim_enabled") {
         rows.push(text(format!("stick aim, rws {}", num(p("stick_aim_rws", 1.0)))));
@@ -3057,7 +3179,14 @@ fn gyro_shape_targets(
     let mut rows: Vec<OutLine> = Vec::new();
     let mut curves: Vec<CurveThumb> = Vec::new();
     let Some(n) = snarl.get_node(id) else { return (rows, curves, None) };
-    let text = |text: String| OutLine { text, color: None, pin: false, dev: None, icon: None };
+    let text = |text: String| OutLine {
+        text,
+        color: None,
+        pin: false,
+        dev: None,
+        icon: None,
+        jump: Some(JumpRef { path: curve_path(pops, id.0), scope: "", cid: None, curve: false }),
+    };
     let axis = match pin {
         "gyro" | "gyro_2d" => "XY".to_string(),
         _ => pin.strip_prefix("gyro_").unwrap_or(pin).to_uppercase(),
@@ -3531,6 +3660,14 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
             .iter()
             .map(|r| Rect::from_min_size(Pos2::new(r[0], r[1]), Vec2::new(r[2], r[3])))
             .collect();
+        // The gyro widget plate is clickable too (its rows, glyphs and curve
+        // thumb jump the editor), so it joins the interactive regions - read
+        // from what the paint pass recorded last frame, like the chips.
+        let widget_prev: Vec<[f32; 4]> = vctx.data(|d| d.get_temp(widget_rects_id())).unwrap_or_default();
+        let widget_rects: Vec<Rect> = widget_prev
+            .iter()
+            .map(|r| Rect::from_min_size(Pos2::new(r[0], r[1]), Vec2::new(r[2], r[3])))
+            .collect();
         #[cfg(target_os = "linux")]
         {
             let bar_prev: Option<[f32; 4]> = vctx.data(|d| d.get_temp(bar_id()));
@@ -3539,6 +3676,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 .unwrap_or_else(|| header_bar(vctx.content_rect()));
             let mut rects = vec![hit, bar_r];
             rects.extend(chip_rects.iter().copied());
+            rects.extend(widget_rects.iter().copied());
             overlay::set_input_rects(vctx, Some(rects));
         }
         #[cfg(not(target_os = "linux"))]
@@ -3554,6 +3692,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     hit.expand(4.0).contains(c)
                         || bar_prev.is_some_and(|b| b.expand(3.0).contains(c))
                         || chip_rects.iter().any(|r| r.expand(2.0).contains(c))
+                        || widget_rects.iter().any(|r| r.expand(2.0).contains(c))
                 }
             };
             let applied: Option<bool> = vctx.data(|d| d.get_temp(passthrough_id()));
@@ -3811,6 +3950,10 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     .as_deref()
                     .map(skin_from_device_id)
                     .unwrap_or(skin);
+                // The widget plate's clickable bindings: each row, header glyph, lean
+                // line and curve thumb paints a rect; a click jumps the editor to the
+                // module (or card) that implements what the line names.
+                let mut widget_hits: Vec<(Rect, JumpRef)> = Vec::new();
                 if let Some((rows, tcurves, stick)) = widget.as_ref() {
                     let gh = wgh;
                     let gw = 720.0f32.min(screen.width() - 24.0);
@@ -3896,6 +4039,14 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                             p.galley(Pos2::new(hx, hy + LINE_H * 0.5) - cm.size() * 0.5, cm.clone(), s.weak);
                             hx += cm.size().x + 6.0;
                         }
+                        // The header glyph is a binding the module drives:
+                        // clickable, like the rows below.
+                        if let Some(jr) = o.jump.clone() {
+                            widget_hits.push((
+                                Rect::from_min_size(Pos2::new(hx, hy), Vec2::new(isz, isz)),
+                                jr,
+                            ));
+                        }
                         if o.pin {
                             hx += paint_chord_chip_tinted(
                                 &p,
@@ -3916,8 +4067,24 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     // The list: the gyro's space and the RWS output; each
                     // pass-through row ends with the device's own icon, each
                     // Macro row with the port's.
+                    // The row band's right edge: where the lean divider starts,
+                    // so a row never covers the lean column beside it.
+                    let row_right = if lean.is_empty() {
+                        gr.max.x - 12.0
+                    } else {
+                        (gr.max.x - 176.0).max(cx + 220.0)
+                    };
                     let mut ry = hy + isz + 8.0;
                     for o in rows.iter().filter(|r| !r.pin).take(10) {
+                        if let Some(jr) = o.jump.clone() {
+                            widget_hits.push((
+                                Rect::from_min_size(
+                                    Pos2::new(cx, ry),
+                                    Vec2::new(row_right - cx, LINE_H),
+                                ),
+                                jr,
+                            ));
+                        }
                         let g = p.layout_no_wrap(
                             truncate(&o.text, 40),
                             FontId::proportional(OUT_FONT),
@@ -3971,6 +4138,15 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                         );
                         let mut ly = gr.min.y + 40.0;
                         for lr in lean.iter().take(10) {
+                            if let Some(jr) = lr.outs.first().and_then(|o| o.jump.clone()) {
+                                widget_hits.push((
+                                    Rect::from_min_size(
+                                        Pos2::new(lx, ly),
+                                        Vec2::new(gr.max.x - 12.0 - lx, LINE_H),
+                                    ),
+                                    jr,
+                                ));
+                            }
                             let g = p.layout_no_wrap(
                                 format!("lean {}", lr.dir),
                                 FontId::proportional(OUT_FONT),
@@ -4006,8 +4182,31 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     if let Some(th) = one {
                         let w = (col_right - cx - 12.0).clamp(140.0, 340.0);
                         let r = Rect::from_min_size(Pos2::new(cx, gr.max.y - 64.0), Vec2::new(w, 50.0));
+                        widget_hits.push((
+                            r,
+                            JumpRef {
+                                path: th.path.clone(),
+                                scope: "",
+                                cid: None,
+                                // The click asks for the CURVE: the flag lets
+                                // an Easy landing rank the graph element above
+                                // the module's other pinned rows.
+                                curve: true,
+                            },
+                        ));
                         paint_curve(&p, ctx, snarl, r, th, raw, "gyro_out");
                     }
+                    // The plate is interactive: hand the passthrough gate the
+                    // card's rect (its rows, glyphs and thumb all live inside),
+                    // as the chips hand over theirs.
+                    vctx.data_mut(|d| {
+                        d.insert_temp(
+                            widget_rects_id(),
+                            vec![[gr.min.x, gr.min.y, gr.width(), gr.height()]],
+                        )
+                    });
+                } else {
+                    vctx.data_mut(|d| d.insert_temp(widget_rects_id(), Vec::<[f32; 4]>::new()));
                 }
                 for c in &chips {
                     let live = pin_mag(signals, &dev2, &c.pin);
@@ -4017,7 +4216,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 // the main window to open the editor where the mapping lives -
                 // the screen Layout where the module is pinned there, the
                 // canvas (sub-patch editors included) otherwise.
-                let mut jump: Option<(Vec<usize>, &'static str, Option<String>, Option<String>)> = None;
+                let mut jump: Option<JumpRequest> = None;
                 for c in chips.iter() {
                     if c.rect.is_positive() {
                         let resp = ui.interact(c.rect, str_id("fxi_mappings_chip", &c.pin), Sense::click());
@@ -4035,9 +4234,32 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                             // a trigger chip stacks its mappings, and each
                             // section carries the address of ITS card.
                             let at = at.unwrap_or(c.rect.center());
-                            let sec = sec_hit(c, at)
-                                .and_then(|i| c.secs.get(i))
+                            let hit = sec_hit(c, at);
+                            let sec = hit
+                                .and_then(|(i, _)| c.secs.get(i))
                                 .or_else(|| c.secs.first());
+                            // A click on the curve thumb opens the curve: the
+                            // card's entry curve rings that card's response-
+                            // curve section; a wire curve module's thumb lands
+                            // on the module.
+                            if let Some((_, true)) = hit {
+                                if let Some(sec) = sec {
+                                    if let Some(th) = sec.curve.as_ref() {
+                                        jump = Some(JumpRequest {
+                                            path: th.path.clone(),
+                                            scope: if th.card_cid.is_some() { sec.list } else { "" },
+                                            cid: th.card_cid.clone(),
+                                            dest: None,
+                                            // The click asks for the curve,
+                                            // whether it rides a card section
+                                            // or a wire module: the flag lets
+                                            // both landings ring the graph.
+                                            curve: true,
+                                        });
+                                    }
+                                }
+                            }
+                            if jump.is_none() {
                             if let Some(s) = sec {
                                 // Only real card lists publish card rects;
                                 // other shapers ring the module/item.
@@ -4054,13 +4276,42 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                                         s.lines.iter().find(|l| l.pin).map(|l| l.text.clone())
                                     })
                                     .flatten();
-                                jump = Some((s.path.clone(), scope, s.cid.clone(), dest));
+                                jump = Some(JumpRequest {
+                                    path: s.path.clone(),
+                                    scope,
+                                    cid: s.cid.clone(),
+                                    dest,
+                                    curve: false,
+                                });
+                            }
                             }
                         }
                     }
                 }
-                if let Some((path, scope, cid, dest)) = jump {
-                    ctx.data_mut(|d| d.insert_temp(jump_id(), (tab_idx, path, scope, cid, dest)));
+                // The gyro widget's bindings: every row, glyph, lean line and
+                // curve thumb the plate painted carries the address of the
+                // module (or card) that implements it.
+                for (i, (r, jr)) in widget_hits.iter().enumerate() {
+                    if !r.is_positive() {
+                        continue;
+                    }
+                    let resp = ui.interact(*r, str_id("fxi_widget_hit", &i.to_string()), Sense::click());
+                    let clicked = resp.clicked();
+                    if resp.hovered() {
+                        resp.on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Open this binding in the editor");
+                    } else {
+                        drop(resp);
+                    }
+                    if clicked && jump.is_none() {
+                        jump = Some(JumpRequest::from(jr.clone()));
+                    }
+                }
+                if let Some(j) = jump {
+                    ctx.data_mut(|d| d.insert_temp(
+                        jump_id(),
+                        (tab_idx, j.path, j.scope, j.cid, j.dest, j.curve),
+                    ));
                     set_overlay_visible(ctx, false);
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
@@ -4103,7 +4354,7 @@ mod tests {
                 ins: vec![pin.to_string()],
                 digital: false,
                 lines: (0..outs)
-                    .map(|i| OutLine { text: format!("out{i}"), color: None, pin: true, dev: None, icon: None })
+                    .map(|i| OutLine { text: format!("out{i}"), color: None, pin: true, dev: None, icon: None , jump: None})
                     .collect(),
                 curve: None,
                 thr: None,
@@ -4138,7 +4389,7 @@ mod tests {
                 pin: false,
                 dev: None,
                 icon: None,
-            }],
+            jump: None}],
             curve: None,
             thr: None,
             live: None,
@@ -4150,11 +4401,11 @@ mod tests {
         c.rect = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(240.0, c.height()));
         let h0 = sec_h(&c.secs[0]);
         let mid0 = Pos2::new(200.0, c.rect.min.y + 6.0 + h0 * 0.5);
-        assert_eq!(sec_hit(&c, mid0), Some(0), "the first mapping's band");
+        assert_eq!(sec_hit(&c, mid0), Some((0, false)), "the first mapping's band");
         // Past the divider (6.0) lies the second section's band.
         let mid1 =
             Pos2::new(200.0, c.rect.min.y + 6.0 + h0 + 6.0 + sec_h(&c.secs[1]) * 0.5);
-        assert_eq!(sec_hit(&c, mid1), Some(1), "the layer activation under the click");
+        assert_eq!(sec_hit(&c, mid1), Some((1, false)), "the layer activation under the click");
         assert_eq!(sec_hit(&c, Pos2::new(10.0, 10.0)), None, "outside the plate hits nothing");
     }
 
@@ -5867,7 +6118,7 @@ mod tests {
             in1: 1.0,
             path: vec![0],
             live_from_node: false,
-        };
+        card_cid: None};
         assert!(!pin_fired(&sig, dev, "left_trigger", Some(0.6), Some(&thumb)), "the gate is on the shaped output");
         assert!(pin_fired(&sig, dev, "left_trigger", Some(0.2), Some(&thumb)), "0.25 clears a 0.2 gate");
 

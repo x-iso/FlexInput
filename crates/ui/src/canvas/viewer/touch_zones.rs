@@ -1336,14 +1336,23 @@ pub(crate) fn mapping_card_curve_section(
             .filter(|(p, f)| *f >= 4 && crate::widgets::nav_pass_matches(ui.ctx(), *p))
             .map(|(_, f)| f)
     };
+    let open_id = egui::Id::new(("card_curve_open", node_id.0, scope.to_string(), idx));
+    // A chip's curve click: the ring aims at THIS card's curve section, so open
+    // it (a collapsed section has nothing to ring) and publish its rect.
+    let card_cid = working
+        .get(flexinput_core::layers::CARD_ID)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let jump_want = crate::app::jump_glow_wants_curve(ui.ctx(), node_id.0, scope, &card_cid);
     let out = egui::Frame::default()
         .fill(C_BODY_BG)
         .stroke(egui::Stroke::new(1.0_f32, C_BORDER))
         .corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 })
         .inner_margin(egui::Margin { left: 0, right: 0, top: 1, bottom: 2 })
         .show(ui, |ui| {
-    let open_id = egui::Id::new(("card_curve_open", node_id.0, scope.to_string(), idx));
     let mut open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    open |= jump_want;
     if let Some(uid) = nav_uid {
         let focus = ui.ctx()
             .data(|d| d.get_temp::<u64>(egui::Id::new(("gp_nav_tz_curve_focus", uid))))
@@ -1469,6 +1478,18 @@ pub(crate) fn mapping_card_curve_section(
         let vp = ui.ctx().viewport_id();
         ui.ctx().data_mut(|d| d.insert_temp(
             egui::Id::new(("gp_nav_card_section_rect", vp, node_id.0, scope.to_string())),
+            (pass, to_global * out.response.rect)));
+    }
+    // The chip jump's curve ring: publish this section's global rect on the
+    // card-rect channel under the `~curve` key, and scroll the card list so
+    // the ringed curve shows. Same coords and scale as the card's own publish.
+    if jump_want && !card_cid.is_empty() {
+        let to_global = ui.ctx().layer_transform_to_global(ui.layer_id())
+            .unwrap_or(egui::emath::TSTransform::IDENTITY);
+        let vp = ui.ctx().viewport_id();
+        let key = crate::mapping_overlay::jump_rect_cid(&card_cid, true);
+        ui.ctx().data_mut(|d| d.insert_temp(
+            egui::Id::new(("fxi_jump_card_rect", vp, node_id.0, scope.to_string(), key)),
             (pass, to_global * out.response.rect)));
     }
     out.inner

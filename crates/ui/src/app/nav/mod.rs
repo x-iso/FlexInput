@@ -28,7 +28,8 @@ pub(crate) use remap::draw_remap_card_glow;
 // painted by the Easy body and the canvas once they've rendered.
 pub(crate) use remap::{
     draw_canvas_jump_glow, draw_easy_jump_glow, draw_io_panel_jump_glow, jump_glow_active,
-    jump_glow_body_rect, jump_glow_wants, io_jump_host, request_jump_glow, JumpGlow,
+    jump_glow_body_rect, jump_glow_wants, jump_glow_wants_curve, io_jump_host,
+    request_jump_glow, JumpGlow,
 };
 // What the Easy body paints and keeps in view once it has rendered.
 pub(crate) use remap::{draw_requested_card_glow, nav_card_focus_rect};

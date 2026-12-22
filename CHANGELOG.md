@@ -338,7 +338,18 @@ every pin the
   lands on the module - selected, zoomed to fit, and ringed (its card, fading
   over 5 s, the node as fallback). The card's node chain is the address; the
   walk is one step per frame because every sub-patch editor opens the frame
-  after it is asked for, the same as a double-click opens it.
+  after it is asked for, the same as a double-click opens it. The **gyro
+  widget** points too: every row, header glyph, lean line and curve thumb
+  carries the address of the module that implements what it names - the JSM
+  for its space and RWS, the pad a pass-through rides, the activator a layer
+  row switches - and a click jumps there. The plate joins the overlay's
+  interactive regions, so a click over the widget reaches it instead of
+  falling through into the game. A click on a **response curve**
+  opens that curve: a card's entry curve expands and rings the card's
+  response-curve section (the section publishes its own rect on the card-rect
+  channel), and a wire curve's thumb lands on the module whose graph it is -
+  the graph element when a curve's rows are pinned on the Easy layout one by
+  one, never its labels or grid row.
 
 ### Fixed
 
