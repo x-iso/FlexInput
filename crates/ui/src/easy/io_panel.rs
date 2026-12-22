@@ -217,6 +217,10 @@ pub fn show(
         d.insert_temp(crate::gamepad_nav::left_targets_id(), (pass, nav_targets));
         d.insert_temp(crate::gamepad_nav::left_host_id(), layer);
     });
+    // A chip jump's bridge ring: the digital-triggers row on a device card,
+    // fading over 5 s (the row publishes its rect, and scrolled the list to
+    // itself). Clipped to the input list, as the nav glow is.
+    crate::app::draw_io_panel_jump_glow(ui.ctx(), layer, top_rect);
 }
 
 /// Paint top + bottom gradient strips over the ScrollArea's
@@ -751,15 +755,32 @@ fn input_card(
                 }
                 // Digital-triggers checkbox (only when the pad has analog
                 // triggers — otherwise it's forced-on & disabled).
+                let drect = egui::Rect::from_min_size(
+                    egui::pos2(inner.left(), y + 2.0),
+                    egui::vec2(inner.width(), row_h));
                 if d.kind.has_analog_triggers() {
                     nav_targets.push(LeftNavTarget {
                         clip: viewport_clip,
-                        rect: egui::Rect::from_min_size(
-                            egui::pos2(inner.left(), y + 2.0),
-                            egui::vec2(inner.width(), row_h)),
+                        rect: drect,
                         action: LeftNavAction::ToggleParam {
                             node: node_id, key: "digital_triggers".into() },
                     });
+                }
+                // The chip jump's bridge ring: a digital-triggers chip names
+                // this source-level setting, so publish the row's rect for the
+                // panel's ring and scroll the list until the row shows.
+                if crate::app::jump_glow_wants(ui.ctx(), node_id.0, "digital_triggers", "") {
+                    let pass = ui.ctx().cumulative_pass_nr();
+                    let vp = ui.ctx().viewport_id();
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(
+                            egui::Id::new((
+                                "fxi_jump_card_rect", vp, node_id.0, "digital_triggers", "",
+                            )),
+                            (pass, drect),
+                        )
+                    });
+                    ui.scroll_to_rect(drect, None);
                 }
                 // Capacitive mute sits one row below the trigger toggle,
                 // which renders (forced/disabled or not) on every pad.

@@ -912,12 +912,11 @@ pub(crate) fn remapper_mapping_card_pixel(
                     (pass, to_global * card_rect),
                 )
             });
-            // TEMP diagnostics: only the card a live jump ring is aimed at.
+            // The ringed card, if this is it: scroll the list to it, the way
+            // the nav-selected card is scrolled (the request lands in the
+            // widget's own scroll, no pointer gate on the consumer).
             if crate::app::jump_glow_wants(ui.ctx(), node_id.0, nav_scope, cid) {
-                eprintln!(
-                    "[pub] vp={:?} node={} scope={} cid={} pass={} rect={:?}",
-                    vp, node_id.0, nav_scope, cid, pass, to_global * card_rect
-                );
+                nav_scroll_into_view(ui, node_id.0, card_rect, s);
             }
         }
     }

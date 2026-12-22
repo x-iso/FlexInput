@@ -1761,6 +1761,18 @@ fn render_subpatch_body(
                 scroll_y = (scroll_y + d).clamp(0.0, scroll_overflow);
             }
         }
+        // The chip jump's ring: reveal it, pointer-owns and all. The nav-gated
+        // path above never follows the mouse, and the chip is clicked by hand.
+        let jump = ui.ctx().data(|d|
+            d.get_temp::<(u64, egui::Rect)>(egui::Id::new(("fxi_jump_focus", outer_id.0))))
+            .filter(|(p, _)| cur_pass.saturating_sub(*p) <= 1);
+        if let Some((_, r)) = jump {
+            let d = crate::widgets::nav_reveal_delta(
+                r.top() * scale, r.bottom() * scale, scroll_y, scroll_y + panel_h, margin);
+            if d.abs() > 0.5 {
+                scroll_y = (scroll_y + d).clamp(0.0, scroll_overflow);
+            }
+        }
         // Keep the RS cursor in view too (when visible).
         if let Some(cpos) = nav_cursor {
             let cy = cpos.y - panel_rect.top();
@@ -1993,6 +2005,15 @@ fn render_subpatch_body(
     // Mapping-preview chip jump: ring the landed mapping on this Easy body -
     // the card the chip named, the layout item as fallback - fading over 5 s.
     crate::app::draw_easy_jump_glow(ui.ctx(), outer_id, canvas, xform, area_layer, panel_rect);
+    // The ring's rect, body-local, for this panel's auto-scroll above (it
+    // reads next pass; the ring's own repaints keep the reveal closing in).
+    {
+        let key = egui::Id::new(("fxi_jump_focus", outer_id.0));
+        match crate::app::jump_glow_body_rect(ui.ctx(), outer_id, canvas, xform) {
+            Some(r) => ui.ctx().data_mut(|d| d.insert_temp(key, (cur_pass, r))),
+            None => ui.ctx().data_mut(|d| d.remove::<(u64, egui::Rect)>(key)),
+        }
+    }
     if let Some(item) = selected_rect {
         // On a module pinned whole, the field's label goes over the stop it's on.
         crate::app::draw_requested_field_hud(ui.ctx(), outer_id, stop_rect.unwrap_or(item), area_layer, panel_rect);

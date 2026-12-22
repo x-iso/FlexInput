@@ -75,11 +75,36 @@ pub(crate) use nav::{
     draw_requested_card_glow, draw_requested_field_hud, nav_card_focus_rect, nav_field_focus_rect,
 };
 pub(crate) use nav::{
-    draw_canvas_jump_glow, draw_easy_jump_glow, jump_glow_active, jump_glow_wants,
-    request_jump_glow, JumpGlow,
+    draw_canvas_jump_glow, draw_easy_jump_glow, draw_io_panel_jump_glow, jump_glow_active,
+    jump_glow_body_rect, jump_glow_wants, io_jump_host, request_jump_glow, JumpGlow,
 };
 pub(crate) use subpatch::*;
 pub(crate) use threads::*;
+
+/// A chip click's walk to the editor where the mapping lives: one step per
+/// frame, each sub-patch editor opening the frame after it is asked for.
+#[derive(Clone)]
+pub(crate) struct JumpNav {
+    /// The tab the walk belongs to (made active on the first step).
+    pub tab: usize,
+    /// The chain of node ids - the tab's canvas down to the module.
+    pub path: Vec<usize>,
+    /// How far down the chain the walk has reached.
+    pub stage: usize,
+    /// The card list the glow rings in (its scope).
+    pub scope: &'static str,
+    /// The card the glow rings (its id).
+    pub cid: Option<String>,
+    /// The destination pin of a digital-triggers bridge section - a source-
+    /// level setting no card list spells, which in Easy mode lands on the
+    /// device's row in the I/O panel. `None` for every other section.
+    pub dest: Option<String>,
+    /// Whether the walk borrowed Advanced mode from an Easy layout, to hand
+    /// it back when it lands in a window of its own.
+    pub from_easy: bool,
+    /// When the walk began - its stall deadline.
+    pub began: std::time::Instant,
+}
 
 /// Build a `ShortcutSpec` from a target's saved combo/mode/gap, or `None` if
 /// the combo is unassigned/empty.
@@ -831,12 +856,8 @@ pub struct FlexInputApp {
     /// preview is hidden, so a bare Escape is not a system-wide grab.
     mappings_esc_shortcut: Arc<RwLock<PinShortcut>>,
     /// A chip click in the mappings preview, walking to the editor where the
-    /// mapping lives: the tab, the chain of node ids from that tab's canvas
-    /// down to the module, the walk's current stage, the card list (the glow
-    /// scope), the card id (the glow target), whether the walk borrowed
-    /// Advanced mode from an Easy layout (to hand it back on landing), and
-    /// when the walk began (its stall deadline). See `step_jump`.
-    pub(crate) jump_nav: Option<(usize, Vec<usize>, usize, &'static str, Option<String>, bool, std::time::Instant)>,
+    /// mapping lives. See `step_jump`.
+    pub(crate) jump_nav: Option<JumpNav>,
     /// Raised by the gamepad-shortcut watcher: the previous / next patch tab.
     tab_prev_requested: Arc<AtomicBool>,
     tab_next_requested: Arc<AtomicBool>,
@@ -3095,16 +3116,20 @@ impl eframe::App for FlexInputApp {
         // frame (each step's sub-patch editor appears the frame after it is
         // asked for).
         if let Some(req) = ctx.data_mut(|d| {
-            d.remove_temp::<(usize, Vec<usize>, &'static str, Option<String>)>(
+            d.remove_temp::<(usize, Vec<usize>, &'static str, Option<String>, Option<String>)>(
                 crate::mapping_overlay::jump_id(),
             )
         }) {
-            // TEMP diagnostics.
-            eprintln!(
-                "[jump] pickup tab={} path={:?} scope={} cid={:?}",
-                req.0, req.1, req.2, req.3
-            );
-            self.jump_nav = Some((req.0, req.1, 0, req.2, req.3, false, std::time::Instant::now()));
+            self.jump_nav = Some(JumpNav {
+                tab: req.0,
+                path: req.1,
+                stage: 0,
+                scope: req.2,
+                cid: req.3,
+                dest: req.4,
+                from_easy: false,
+                began: std::time::Instant::now(),
+            });
         }
         self.step_jump(ctx);
         {

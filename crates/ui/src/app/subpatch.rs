@@ -1045,7 +1045,9 @@ impl FlexInputApp {
     /// module: selected, zoomed to, and ringed.
     pub(crate) fn step_jump(&mut self, ctx: &egui::Context) {
         use egui_snarl::{ui::set_selected_nodes, NodeId};
-        let Some((tab, path, stage, scope, cid, mut from_easy, began)) = self.jump_nav.clone() else { return };
+        let Some(nav) = self.jump_nav.clone() else { return };
+        let (tab, path, stage, scope, cid, mut from_easy, began) =
+            (nav.tab, nav.path, nav.stage, nav.scope, nav.cid, nav.from_easy, nav.began);
         let Some(&last) = path.last() else { self.jump_nav = None; return };
         if tab >= self.tabs.len() {
             self.jump_nav = None;
@@ -1060,29 +1062,62 @@ impl FlexInputApp {
                 &self.tabs[tab].canvas,
                 &self.tabs[tab].easy_state,
             );
-            let hit = shown.and_then(|oid| {
-                (path[0] == oid.0 && path.len() == 2).then(|| {
-                    self.tabs[tab].canvas.snarl.get_node(oid).and_then(|n| n.subpatch.as_ref()).and_then(
-                        |sp| {
-                            sp.items.iter().position(|it| {
-                                matches!(it, crate::canvas::node::LayoutItem::Module(m)
-                                    if m.inner_node_id == last && m.source_path.is_empty())
-                            })
-                        },
-                    )
-                })
+            // The shown preset's layout pins a module of its own: the chain
+            // [preset, inner], an empty `source_path` (see `ExposedModule`).
+            let direct: Option<(egui_snarl::NodeId, usize)> = shown.and_then(|oid| {
+                if path[0] != oid.0 || path.len() != 2 {
+                    return None;
+                }
+                let item = self.tabs[tab].canvas.snarl.get_node(oid)
+                    .and_then(|n| n.subpatch.as_ref())
+                    .and_then(|sp| {
+                        sp.items.iter().position(|it| {
+                            matches!(it, crate::canvas::node::LayoutItem::Module(m)
+                                if m.inner_node_id == last && m.source_path.is_empty())
+                        })
+                    })?;
+                Some((oid, item))
             });
-            if let Some(Some(item)) = hit {
-                // TEMP diagnostics.
-                eprintln!("[jump] easy-land node={} item={item} inner={last} cid={cid:?}", path[0]);
+            if let Some((oid, item)) = direct {
+                // Land ON the layout: the widget carrying the card becomes the
+                // selected item, so the panel reveals it and the ring lands on
+                // the widget a click would have selected (the Layout landing
+                // selects its pinned element the same way).
+                if let Some(n) = self.tabs[tab].canvas.snarl.get_node_mut(oid) {
+                    if let Some(sp) = n.subpatch.as_mut() {
+                        sp.selected_item = Some(item);
+                    }
+                }
                 crate::app::request_jump_glow(
                     ctx,
                     crate::app::JumpGlow {
-                        host: egui::Id::new(("easy", path[0])).value(),
+                        host: egui::Id::new(("easy", oid.0)).value(),
                         inner: last,
                         scope,
                         cid,
                         item,
+                        start: std::time::Instant::now(),
+                    },
+                );
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.jump_nav = None;
+                ctx.request_repaint();
+                return;
+            }
+            // The digital-triggers bridge names no card at all: it is the
+            // source's own setting (the chain is just the gamepad's node), and
+            // the Easy mode shows it on that device's card in the I/O panel.
+            // Land on the row - no canvas, no mode switch.
+            if path.len() == 1 && nav.dest.is_some() {
+                crate::app::request_jump_glow(
+                    ctx,
+                    crate::app::JumpGlow {
+                        host: crate::app::io_jump_host(),
+                        inner: last,
+                        scope: "digital_triggers",
+                        cid: Some(String::new()),
+                        item: usize::MAX,
                         start: std::time::Instant::now(),
                     },
                 );
@@ -1111,8 +1146,6 @@ impl FlexInputApp {
                     if m.source_path == owner && m.inner_node_id == last)
             });
             if let Some(idx) = found {
-                // TEMP diagnostics.
-                eprintln!("[jump] layout-land node={last} item={idx}");
                 if from_easy {
                     self.settings.ui_mode = crate::settings::UiMode::Easy;
                 }
@@ -1147,8 +1180,6 @@ impl FlexInputApp {
         };
         if !ready {
             if began.elapsed().as_secs_f32() > 2.5 {
-                // TEMP diagnostics.
-                eprintln!("[jump] give up stage={stage} (stalled 2.5 s)");
                 if from_easy {
                     self.settings.ui_mode = crate::settings::UiMode::Easy;
                 }
@@ -1183,10 +1214,17 @@ impl FlexInputApp {
         };
         if stage + 1 < path.len() {
             // The next border down: ask this canvas to open it.
-            // TEMP diagnostics.
-            eprintln!("[jump] descend stage={stage} open node={}", path[stage]);
             canvas.pending_edit_subpatch = Some(NodeId(path[stage]));
-            self.jump_nav = Some((tab, path, stage + 1, scope, cid, from_easy, began));
+            self.jump_nav = Some(crate::app::JumpNav {
+                tab,
+                path,
+                stage: stage + 1,
+                scope,
+                cid,
+                dest: nav.dest.clone(),
+                from_easy,
+                began,
+            });
             ctx.request_repaint();
             return;
         }
@@ -1209,7 +1247,7 @@ impl FlexInputApp {
                 host: salt,
                 inner: last,
                 scope,
-                cid: cid.clone(),
+                cid,
                 item: usize::MAX,
                 start: std::time::Instant::now(),
             },
@@ -1219,11 +1257,6 @@ impl FlexInputApp {
         } else {
             egui::ViewportId::from_hash_of(("subpatch_editor", tab, path[stage - 1]))
         };
-        // TEMP diagnostics.
-        eprintln!(
-            "[jump] land stage={stage} host={salt:x} inner={last} scope={scope} cid={cid:?} vp={vp:?} root={root:?}",
-            root = egui::ViewportId::ROOT.0
-        );
         ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Focus);
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

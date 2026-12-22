@@ -318,19 +318,27 @@ every pin the
   eight sectors, a diagonal lighting both of its directions), not on any
   deflection of the stick.
 - **The chips take you to the mapping.** A chip is clickable: it closes the
-  preview and opens the editor where the mapping is actually set. In **Easy
-  mode**, a mapping whose module is pinned on the shown preset's layout is
-  ringed ON the Easy body - that exact card row, fading away within 5 seconds
-  (the card bodies publish every card's rect keyed by its id, so the ring
-  lands on the mapping and follows its scroll), the widget's own frame as
-  fallback - and nothing opens. A mapping the Easy layout does not show
-  switches to the canvas. On the canvas: a module pinned on the screen
-  **Layout** opens the Layout with that element selected; anything else opens
-  the tab's canvas, walking down through sub-patch editors one border at a
-  time, and lands on the module - selected, zoomed to fit, and ringed (its
-  card, fading over 5 s, the node as fallback). The card's node chain is the
-  address; the walk is one step per frame because every sub-patch editor opens
-  the frame after it is asked for, the same as a double-click opens it.
+  preview and opens the editor where the mapping is actually set - and the
+  section under the click is the mapping it names, so a trigger chip that
+  stacks its mappings (RT's mouse click above RT's layer hold) jumps from the
+  row the pointer touched, not the top one. In **Easy mode**, a mapping whose
+  module is pinned on the shown preset's layout is ringed ON the Easy body -
+  that exact card row, fading away within 5 seconds (the card bodies publish
+  every card's rect keyed by its id, so the ring lands on the mapping and
+  follows its scroll), the widget's own frame as fallback - the card's list
+  scrolled to it and the layout scrolled to reveal the widget, the widget
+  selected - and nothing opens. The **Digital triggers → analog** bridge, a
+  source-level setting no card list spells, lands on that pad's row on the
+  device's card in the Easy **I/O panel** - rung and scrolled to, the mode
+  untouched. A mapping the Easy layout does not show walks
+  the canvas from it: every sub-patch editor on the way opens in a window of
+  its own and the Easy layout stays (only a mapping wired on the tab canvas
+  itself switches the view to Advanced). On the canvas: a module pinned on the
+  screen **Layout** opens the Layout with that element selected; anything else
+  lands on the module - selected, zoomed to fit, and ringed (its card, fading
+  over 5 s, the node as fallback). The card's node chain is the address; the
+  walk is one step per frame because every sub-patch editor opens the frame
+  after it is asked for, the same as a double-click opens it.
 
 ### Fixed
 

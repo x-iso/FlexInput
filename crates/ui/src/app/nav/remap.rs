@@ -2422,6 +2422,13 @@ pub(crate) fn jump_glow_id() -> egui::Id {
     egui::Id::new("fxi_jump_glow")
 }
 
+/// The host a jump ring aimed at the Easy I/O panel's device card rings on:
+/// the digital-triggers bridge is a source-level setting, and that row is
+/// where the Easy mode shows it.
+pub(crate) fn io_jump_host() -> u64 {
+    egui::Id::new("fxi_jump_io").value()
+}
+
 /// `remove_temp` wants a `Default`; a fresh glow is the harmless one (the
 /// consumers gate on the age, which is zero for an instant-old start).
 impl Default for JumpGlow {
@@ -2451,8 +2458,8 @@ pub(crate) fn jump_glow_active(ctx: &egui::Context) -> bool {
         .is_some_and(|g| g.start.elapsed().as_secs_f32() <= 5.0)
 }
 
-/// TEMP diagnostics: true when a live glow is aimed at this exact card, so the
-/// publisher can log only the interesting rows.
+/// True when a live glow is aimed at this exact card: the card list scrolls
+/// to the ringed card the way it scrolls to the nav-selected one.
 pub(crate) fn jump_glow_wants(ctx: &egui::Context, inner: usize, scope: &str, cid: &str) -> bool {
     ctx.data(|d| d.get_temp::<JumpGlow>(jump_glow_id())).is_some_and(|g| {
         g.start.elapsed().as_secs_f32() <= 5.0
@@ -2517,6 +2524,51 @@ fn paint_jump_ring(ctx: &egui::Context, host: egui::LayerId, view: egui::Rect, r
     );
 }
 
+/// The live ring's global rect aimed at this Easy body: the card the chip
+/// named, the layout item's own frame as fallback.
+fn easy_jump_rect(
+    ctx: &egui::Context,
+    g: &JumpGlow,
+    outer: egui_snarl::NodeId,
+    canvas: &crate::canvas::Canvas,
+    xform: egui::emath::TSTransform,
+) -> Option<egui::Rect> {
+    let item = canvas
+        .snarl
+        .get_node(outer)
+        .and_then(|n| n.subpatch.as_ref())
+        .and_then(|sp| sp.items.get(g.item))
+        .map(|it| {
+            let (lp, ls) = it.bbox();
+            xform * egui::Rect::from_min_size(
+                egui::pos2(lp[0], lp[1]),
+                egui::vec2(ls[0].max(1.0), ls[1].max(1.0)),
+            )
+        });
+    g.cid
+        .as_deref()
+        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
+        .or(item)
+}
+
+/// The Easy body's jump ring, in BODY-LOCAL space, for the panel's auto-scroll:
+/// a chip click is the mouse, and the panel's nav-gated scroll never follows
+/// the mouse - the landed card has to be revealed by its own path.
+pub(crate) fn jump_glow_body_rect(
+    ctx: &egui::Context,
+    outer: egui_snarl::NodeId,
+    canvas: &crate::canvas::Canvas,
+    xform: egui::emath::TSTransform,
+) -> Option<egui::Rect> {
+    let g = ctx.data(|d| d.get_temp::<JumpGlow>(jump_glow_id()))?;
+    if g.host != egui::Id::new(("easy", outer.0)).value()
+        || g.start.elapsed().as_secs_f32() > 5.0
+    {
+        return None;
+    }
+    easy_jump_rect(ctx, &g, outer, canvas, xform).map(|r| xform.inverse() * r)
+}
+
 /// The Easy body's jump ring: the card the chip named, falling back to the
 /// layout item's own rect when no card rect was published this pass (a body
 /// that renders no card rows). Call after the body rendered, as
@@ -2530,40 +2582,32 @@ pub(crate) fn draw_easy_jump_glow(
     view: egui::Rect,
 ) {
     let Some((g, a)) = jump_glow_age(ctx) else { return };
-    let gate = g.host == egui::Id::new(("easy", outer.0)).value();
-    let item = gate.then(|| {
-        canvas
-            .snarl
-            .get_node(outer)
-            .and_then(|n| n.subpatch.as_ref())
-            .and_then(|sp| sp.items.get(g.item))
-            .map(|it| {
-                let (lp, ls) = it.bbox();
-                xform * egui::Rect::from_min_size(
-                    egui::pos2(lp[0], lp[1]),
-                    egui::vec2(ls[0].max(1.0), ls[1].max(1.0)),
-                )
-            })
-    });
-    let rect = gate.then(|| {
-        g.cid
-            .as_deref()
-            .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
-            .or_else(|| item.flatten())
-    });
-    if let Some(rect) = rect {
-        // TEMP diagnostics: one line per ~20 ring frames.
-        static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 20 == 0 {
-            eprintln!(
-                "[glow] easy host={:x} rect={:?} a={a:.2}",
-                egui::Id::new(("easy", outer.0)).value(),
-                rect.map(|r| (r.min, r.max))
-            );
-        }
-        if let Some(r) = rect {
-            paint_jump_ring(ctx, host, view, r, a);
-        }
+    if g.host != egui::Id::new(("easy", outer.0)).value() {
+        return;
+    }
+    if let Some(r) = easy_jump_rect(ctx, &g, outer, canvas, xform) {
+        paint_jump_ring(ctx, host, view, r, a);
+    }
+}
+
+/// The I/O panel's jump ring: the digital-triggers row on the device's card,
+/// its rect published by the card itself (the row's global rect, keyed in the
+/// card-rect channel). Call after the panel rendered, clipped to its list.
+pub(crate) fn draw_io_panel_jump_glow(
+    ctx: &egui::Context,
+    host: egui::LayerId,
+    view: egui::Rect,
+) {
+    let Some((g, a)) = jump_glow_age(ctx) else { return };
+    if g.host != io_jump_host() {
+        return;
+    }
+    let rect = g
+        .cid
+        .as_deref()
+        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid));
+    if let Some(r) = rect {
+        paint_jump_ring(ctx, host, view, r, a);
     }
 }
 
@@ -2579,24 +2623,15 @@ pub(crate) fn draw_canvas_jump_glow(
     node_rect: impl FnOnce(usize) -> Option<egui::Rect>,
 ) {
     let Some((g, a)) = jump_glow_age(ctx) else { return };
-    let rect = (g.host == salt).then(|| {
-        g.cid
-            .as_deref()
-            .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
-            .or_else(|| node_rect(g.inner))
-    });
-    if let Some(rect) = rect {
-        // TEMP diagnostics: one line per ~20 ring frames.
-        static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 20 == 0 {
-            eprintln!(
-                "[glow] canvas salt={salt:x} rect={:?} a={a:.2} vp={:?}",
-                rect.map(|r| (r.min, r.max)),
-                ctx.viewport_id()
-            );
-        }
-        if let Some(r) = rect {
-            paint_jump_ring(ctx, host, view, r, a);
-        }
+    if g.host != salt {
+        return;
+    }
+    let rect = g
+        .cid
+        .as_deref()
+        .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
+        .or_else(|| node_rect(g.inner));
+    if let Some(r) = rect {
+        paint_jump_ring(ctx, host, view, r, a);
     }
 }

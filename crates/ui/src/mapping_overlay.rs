@@ -1844,6 +1844,29 @@ struct Sec {
     fired: bool,
 }
 
+/// The section whose band the point falls in - the click's jump target, so a
+/// trigger chip with several mappings (RT's mouse click and RT's layer
+/// activation) jumps to the one under the pointer, not always the first.
+fn sec_hit(c: &Chip, at: Pos2) -> Option<usize> {
+    if !c.rect.is_positive() || !c.rect.contains(at) {
+        return None;
+    }
+    let mut y = c.rect.min.y + 6.0;
+    let n = c.secs.len();
+    for (i, sec) in c.secs.iter().enumerate() {
+        if i > 0 {
+            y += 6.0;
+        }
+        // The last band runs to the plate's edge, so a click in the bottom
+        // padding still lands on the last mapping.
+        if i + 1 == n || at.y < y + sec_h(sec) {
+            return Some(i);
+        }
+        y += sec_h(sec);
+    }
+    None
+}
+
 /// One input, and every mapping wired off it.
 #[derive(Clone)]
 struct Chip {
@@ -3994,11 +4017,13 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 // the main window to open the editor where the mapping lives -
                 // the screen Layout where the module is pinned there, the
                 // canvas (sub-patch editors included) otherwise.
-                let mut jump: Option<(Vec<usize>, &'static str, Option<String>)> = None;
+                let mut jump: Option<(Vec<usize>, &'static str, Option<String>, Option<String>)> = None;
                 for c in chips.iter() {
                     if c.rect.is_positive() {
                         let resp = ui.interact(c.rect, str_id("fxi_mappings_chip", &c.pin), Sense::click());
                         let clicked = resp.clicked();
+                        // Read before resp moves into the hover builders.
+                        let at = resp.interact_pointer_pos();
                         if resp.hovered() {
                             resp.on_hover_cursor(CursorIcon::PointingHand)
                                 .on_hover_text("Open this mapping in the editor");
@@ -4006,20 +4031,36 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                             drop(resp);
                         }
                         if clicked {
-                            if let Some(s) = c.secs.first() {
+                            // The section under the click, not always the first:
+                            // a trigger chip stacks its mappings, and each
+                            // section carries the address of ITS card.
+                            let at = at.unwrap_or(c.rect.center());
+                            let sec = sec_hit(c, at)
+                                .and_then(|i| c.secs.get(i))
+                                .or_else(|| c.secs.first());
+                            if let Some(s) = sec {
                                 // Only real card lists publish card rects;
                                 // other shapers ring the module/item.
                                 let scope = match s.list {
                                     "mappings" | "zone_maps" | "lean_left" | "lean_right" => s.list,
                                     _ => "",
                                 };
-                                jump = Some((s.path.clone(), scope, s.cid.clone()));
+                                // The digital-triggers bridge names no card -
+                                // it is a source-level setting - so it carries
+                                // the analog pin it drives, and the Easy layout
+                                // rings the card that runs that pin.
+                                let dest = (s.list == "digital_triggers")
+                                    .then(|| {
+                                        s.lines.iter().find(|l| l.pin).map(|l| l.text.clone())
+                                    })
+                                    .flatten();
+                                jump = Some((s.path.clone(), scope, s.cid.clone(), dest));
                             }
                         }
                     }
                 }
-                if let Some((path, scope, cid)) = jump {
-                    ctx.data_mut(|d| d.insert_temp(jump_id(), (tab_idx, path, scope, cid)));
+                if let Some((path, scope, cid, dest)) = jump {
+                    ctx.data_mut(|d| d.insert_temp(jump_id(), (tab_idx, path, scope, cid, dest)));
                     set_overlay_visible(ctx, false);
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
@@ -4078,6 +4119,43 @@ mod tests {
             rank: 0,
             hidden: false,
         }
+    }
+
+    /// A trigger chip stacks its mappings: RT's mouse click above RT's layer
+    /// activation. The click jumps from the section under the pointer - the
+    /// row touched - not always the top one.
+    #[test]
+    fn a_chip_click_lands_on_the_section_under_the_pointer() {
+        let mut c = chip("right_trigger", 1, false);
+        c.secs[0].cid = Some("mouse_click".to_string());
+        c.secs.push(Sec {
+            pins: vec!["right_trigger".to_string()],
+            ins: vec!["right_trigger_digital".to_string()],
+            digital: true,
+            lines: vec![OutLine {
+                text: "layer:aim".to_string(),
+                color: None,
+                pin: false,
+                dev: None,
+                icon: None,
+            }],
+            curve: None,
+            thr: None,
+            live: None,
+            path: vec![3],
+            list: "mappings",
+            cid: Some("layer_hold".to_string()),
+            fired: false,
+        });
+        c.rect = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(240.0, c.height()));
+        let h0 = sec_h(&c.secs[0]);
+        let mid0 = Pos2::new(200.0, c.rect.min.y + 6.0 + h0 * 0.5);
+        assert_eq!(sec_hit(&c, mid0), Some(0), "the first mapping's band");
+        // Past the divider (6.0) lies the second section's band.
+        let mid1 =
+            Pos2::new(200.0, c.rect.min.y + 6.0 + h0 + 6.0 + sec_h(&c.secs[1]) * 0.5);
+        assert_eq!(sec_hit(&c, mid1), Some(1), "the layer activation under the click");
+        assert_eq!(sec_hit(&c, Pos2::new(10.0, 10.0)), None, "outside the plate hits nothing");
     }
 
     #[test]
