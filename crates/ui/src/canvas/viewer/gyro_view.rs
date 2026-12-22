@@ -391,11 +391,17 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
         set_cam(ui.ctx(), node, CAM_DEFAULT);
         // And the output back onto the pad: whatever Edge turn ran up starts over.
         ui.ctx().data_mut(|d| d.remove::<EdgeTrace>(key));
+        // The pad's neutral too: the module body turns this flag into the
+        // `view_reset` stamp, and the engine makes the pose as it stands the
+        // preview's neutral - the model re-orienting to how the pad is held,
+        // as the module's Reset input does.
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("gyro_view_reset", node.0)), true));
         moved = true;
     }
     resp.on_hover_text(
         "How this module sees the pad, and where that puts the 2D output.\n\
-         Drag to look round the pad; double-click puts the view back.\n\
+         Drag to look round the pad; double-click puts the view back and\n\
+         takes the pad's pose as it stands for the neutral, as a Reset does.\n\
          \n\
          The white pointer runs from the pad to the point on the sphere the output lands on.\n\
          The heading ring is the horizontal, in degrees: the arc along it from forward is\n\

@@ -353,6 +353,14 @@ every pin the
 
 ### Fixed
 
+- **A Reset re-centred the pad on the 3DOF preview.** Orient and World draw the
+  pad as gravity holds it, and the fusion measures from the pose the device had
+  when it connected: a pad connected lying on the table and picked up kept
+  wearing that table pose, and neither the module's Reset input, Panic, a Set
+  Neutral Forward, Auto re-center nor the view's own reset moved it. A Reset now
+  takes the pose as it stands for the preview's neutral - the model sits upright
+  in the hand at once and turns from there - and the visualiser's double-click
+  asks for the same.
 - **The overlay toolbars' Inspector strip overflowed its panel.** The strip
   measures how wide its sections want, and the panel clamped the answer at
   seven-tenths of the screen; a selection with settings past that drew text

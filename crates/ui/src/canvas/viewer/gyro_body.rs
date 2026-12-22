@@ -293,6 +293,16 @@ pub(crate) fn show_gyro_3dof_body(
         let draw_preview = |ui: &mut egui::Ui, snarl: &mut Snarl<NodeData>, size: egui::Vec2| {
             let (vr, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             super::gyro_view::draw_gyro_view(ui, node_id, vr, &view);
+            // A double-click on the view asks for the module's own Reset of
+            // the preview's neutral: the stamp bumps, the engine takes the
+            // pose as it stands for the neutral (a layout pin's copy, drawn
+            // on its own, has no snarl here - the view camera still resets).
+            if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new(("gyro_view_reset", node_id.0)))).unwrap_or(false) {
+                if let Some(n) = snarl.get_node_mut(node_id) {
+                    let cur = n.params.get("view_reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    n.params.insert("view_reset".into(), serde_json::json!(cur + 1.0));
+                }
+            }
             // Pinnable on its own: a layout or an overlay can carry the picture of what the
             // module is doing.
             register_exposable_element(ui, node_id, "preview", vr);
