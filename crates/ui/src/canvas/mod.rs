@@ -1688,6 +1688,9 @@ pub enum PendingViewAction {
     Center,
     /// Pan + zoom so every node fits in the viewport with margin.
     ZoomToFit,
+    /// Pan so one node lands on the viewport center, keeping zoom (the
+    /// mappings preview jumping to the module a mapping is made on).
+    CenterNode(egui_snarl::NodeId),
 }
 
 pub struct Canvas {
@@ -2602,6 +2605,18 @@ impl Canvas {
                             scaling: t.scaling,
                         });
                     }
+                    PendingViewAction::CenterNode(id) => {
+                        // The one node the caller pointed at: zoom to fit it,
+                        // the way ZoomToFit frames the whole graph.
+                        if let Some((_, info)) =
+                            self.snarl.nodes_ids_data().find(|(nid, _)| *nid == id)
+                        {
+                            let ns_id = snarl_id.with(("snarl-node", id));
+                            let ns = NodeState::load(ui.ctx(), ns_id, &style.spacing);
+                            let r = ns.node_rect(info.pos, if info.open { 1.0 } else { 0.0 });
+                            state.look_at(r.expand(120.0), snarl_rect, MIN_SCALE, MAX_SCALE);
+                        }
+                    }
                     PendingViewAction::ZoomToFit => {
                         bb = bb.expand(100.0);
                         state.look_at(bb, snarl_rect, MIN_SCALE, MAX_SCALE);
@@ -2620,6 +2635,38 @@ impl Canvas {
         // user sees where they landed (especially handy when they spawn
         // off-screen after a pan, before we centred them).
         draw_spawn_glow(ui, snarl_id, snarl_rect, &self.snarl, &mut self.spawn_glow);
+
+        // Mapping-preview chip jump: ring the landed module - its card when
+        // the body published the rect this pass, the node's own frame
+        // otherwise - fading over 5 s. The host gate is this canvas's salt.
+        {
+            let ctxc = ui.ctx().clone();
+            let style = ui.ctx().style();
+            crate::app::draw_canvas_jump_glow(
+                &ctxc,
+                self.view_salt,
+                egui::LayerId::new(egui::Order::Foreground, snarl_id.with("jump_glow")),
+                snarl_rect,
+                |inner| {
+                    let id = egui_snarl::NodeId(inner);
+                    let (_, info) = self.snarl.nodes_ids_data().find(|(nid, _)| *nid == id)?;
+                    let ns = egui_snarl::ui::NodeState::load(
+                        &ctxc,
+                        snarl_id.with(("snarl-node", id)),
+                        &style.spacing,
+                    );
+                    let st = egui_snarl::ui::SnarlState::load(
+                        &ctxc,
+                        snarl_id,
+                        &self.snarl,
+                        snarl_rect,
+                        0.2,
+                        2.0,
+                    );
+                    Some(st.to_global() * ns.node_rect(info.pos, if info.open { 1.0 } else { 0.0 }))
+                },
+            );
+        }
 
         // ── Zoom-control overlay (lower-right corner) ────────────────────────
         if draw_zoom_controls(ui, snarl_id, snarl_rect, &self.snarl) {
@@ -2690,7 +2737,12 @@ impl Canvas {
             self.rename_state = Some((node_id, current, pos));
         }
 
-        self.pending_edit_subpatch  = viewer.edit_subpatch_request;
+        // A viewer double-click asks to open a sub-patch; keep a request
+        // raised from OUTSIDE this canvas (the mappings preview's chip-jump
+        // walk, easy-mode preset editing) when the viewer has none - show()
+        // runs every frame, and a plain assignment would stomp a request set
+        // earlier in the frame before `show_subpatch_editors` gets to take it.
+        self.pending_edit_subpatch = viewer.edit_subpatch_request.or(self.pending_edit_subpatch.take());
         self.pending_save_subpatch  = viewer.save_subpatch_request;
         self.pending_layer_request = viewer.layer_request.take();
         self.pending_expose_module  = viewer.expose_module_request;

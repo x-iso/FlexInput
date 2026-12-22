@@ -1580,7 +1580,7 @@ fn show_pending_modal(
 }
 
 /// The sub-patch Easy mode shows: the tab row's pick, else the primary.
-fn find_subpatch(canvas: &Canvas, easy_state: &EasyState) -> Option<NodeId> {
+pub(crate) fn find_subpatch(canvas: &Canvas, easy_state: &EasyState) -> Option<NodeId> {
     super::subpatches::shown(&canvas.snarl, easy_state.shown)
 }
 
@@ -1990,6 +1990,9 @@ fn render_subpatch_body(
     // frame and hung over the preset bar and the I/O panel once their card or
     // field had scrolled out of the panel.
     crate::app::draw_requested_card_glow(ui.ctx(), outer_id, area_layer, panel_rect);
+    // Mapping-preview chip jump: ring the landed mapping on this Easy body -
+    // the card the chip named, the layout item as fallback - fading over 5 s.
+    crate::app::draw_easy_jump_glow(ui.ctx(), outer_id, canvas, xform, area_layer, panel_rect);
     if let Some(item) = selected_rect {
         // On a module pinned whole, the field's label goes over the stop it's on.
         crate::app::draw_requested_field_hud(ui.ctx(), outer_id, stop_rect.unwrap_or(item), area_layer, panel_rect);

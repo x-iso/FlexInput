@@ -218,6 +218,7 @@ impl FlexInputApp {
             || crate::overlay::overlay_edit(ctx)
             || crate::canvas::viewer::overlay_pick_active(ctx)
             || crate::menu_overlay::menu_edit_target(ctx).is_some()
+            || jump_glow_active(ctx)
             || ctx.input(|i| !i.raw.hovered_files.is_empty() || !i.raw.dropped_files.is_empty())
     }
 

@@ -1030,3 +1030,217 @@ pub(crate) fn sync_inner_canvas_ports(
         }
     }
 }
+
+// ── Chip-jump: from the mappings preview to the editor ─────────────────────
+
+impl FlexInputApp {
+    /// Walk one chip-jump request from the mappings preview. In Easy mode a
+    /// mapping exposed on the shown preset's layout is ringed on the Easy
+    /// body (the card itself, fading over 5 s) and nothing opens; a mapping
+    /// the Easy layout does not show switches to the canvas. On the canvas
+    /// side: a module pinned on the screen Layout opens the Layout with that
+    /// element selected; anything else opens the tab's canvas and, when the
+    /// mapping sits inside sub-patches, a chain of sub-patch editors - one
+    /// step per frame, each asked for as the previous opens - landing on the
+    /// module: selected, zoomed to, and ringed.
+    pub(crate) fn step_jump(&mut self, ctx: &egui::Context) {
+        use egui_snarl::{ui::set_selected_nodes, NodeId};
+        let Some((tab, path, stage, scope, cid, mut from_easy, began)) = self.jump_nav.clone() else { return };
+        let Some(&last) = path.last() else { self.jump_nav = None; return };
+        if tab >= self.tabs.len() {
+            self.jump_nav = None;
+            return;
+        }
+        self.active_tab = tab;
+        // Easy mode, and the mapping's module is pinned on the shown
+        // preset's layout: ring it on the Easy body and stop - the preview
+        // is a pointer to the layout, not a door to the canvas.
+        if self.settings.ui_mode == crate::settings::UiMode::Easy {
+            let shown = crate::easy::center_panel::find_subpatch(
+                &self.tabs[tab].canvas,
+                &self.tabs[tab].easy_state,
+            );
+            let hit = shown.and_then(|oid| {
+                (path[0] == oid.0 && path.len() == 2).then(|| {
+                    self.tabs[tab].canvas.snarl.get_node(oid).and_then(|n| n.subpatch.as_ref()).and_then(
+                        |sp| {
+                            sp.items.iter().position(|it| {
+                                matches!(it, crate::canvas::node::LayoutItem::Module(m)
+                                    if m.inner_node_id == last && m.source_path.is_empty())
+                            })
+                        },
+                    )
+                })
+            });
+            if let Some(Some(item)) = hit {
+                // TEMP diagnostics.
+                eprintln!("[jump] easy-land node={} item={item} inner={last} cid={cid:?}", path[0]);
+                crate::app::request_jump_glow(
+                    ctx,
+                    crate::app::JumpGlow {
+                        host: egui::Id::new(("easy", path[0])).value(),
+                        inner: last,
+                        scope,
+                        cid,
+                        item,
+                        start: std::time::Instant::now(),
+                    },
+                );
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.jump_nav = None;
+                ctx.request_repaint();
+                return;
+            }
+            // Not on the Easy layout: the walk below drives the tab canvas,
+            // which only draws in Advanced mode, so borrow Advanced for the
+            // walk. A landing in a sub-patch editor opens in a window of its
+            // own, so the Easy layout comes right back (only a landing on the
+            // tab canvas needs Advanced to stay).
+            self.settings.ui_mode = crate::settings::UiMode::Advanced;
+            from_easy = true;
+        }
+        // Pinned on the Layout? An overlay pin's `source_path` names the
+        // chain of owning sub-patches above the module (empty = on the tab
+        // canvas) and `inner_node_id` the module itself; one level is all the
+        // schema resolves today (see `ExposedModule::source_path`).
+        let owner = &path[..path.len() - 1];
+        if owner.len() <= 1 {
+            let found = self.tabs[tab].overlay.items.iter().position(|it| {
+                matches!(it, crate::canvas::node::LayoutItem::Module(m)
+                    if m.source_path == owner && m.inner_node_id == last)
+            });
+            if let Some(idx) = found {
+                // TEMP diagnostics.
+                eprintln!("[jump] layout-land node={last} item={idx}");
+                if from_easy {
+                    self.settings.ui_mode = crate::settings::UiMode::Easy;
+                }
+                let t = &mut self.tabs[tab];
+                t.overlay.selected_item = Some(idx);
+                t.overlay.selected_items = vec![idx];
+                crate::overlay::set_overlay_visible(ctx, true);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.jump_nav = None;
+                ctx.request_repaint();
+                return;
+            }
+        }
+        // The canvas holding `path[stage]`: the tab's at stage 0; deeper, the
+        // editor of the owning sub-patch node (the path element before). That
+        // editor opens the frame after it is asked for - no canvas yet means
+        // not time; re-ask the parent every frame (the request may have been
+        // consumed by a close, a cancel, a frame that never drew) and give up
+        // after two and a half seconds, so a wedged walk never blocks the
+        // next click.
+        let ready = {
+            let canvas: Option<&mut crate::canvas::Canvas> = if stage == 0 {
+                Some(&mut self.tabs[tab].canvas)
+            } else {
+                self.sub_patch_editors
+                    .iter_mut()
+                    .find(|e| e.tab_idx == tab && e.node_id.0 == path[stage - 1])
+                    .map(|e| &mut e.canvas)
+            };
+            canvas.is_some()
+        };
+        if !ready {
+            if began.elapsed().as_secs_f32() > 2.5 {
+                // TEMP diagnostics.
+                eprintln!("[jump] give up stage={stage} (stalled 2.5 s)");
+                if from_easy {
+                    self.settings.ui_mode = crate::settings::UiMode::Easy;
+                }
+                self.jump_nav = None;
+                ctx.request_repaint();
+                return;
+            }
+            let parent: Option<&mut crate::canvas::Canvas> = match stage {
+                1 => Some(&mut self.tabs[tab].canvas),
+                s if s > 1 => self
+                    .sub_patch_editors
+                    .iter_mut()
+                    .find(|e| e.tab_idx == tab && e.node_id.0 == path[s - 2])
+                    .map(|e| &mut e.canvas),
+                _ => None,
+            };
+            if let Some(pc) = parent {
+                pc.pending_edit_subpatch = Some(NodeId(path[stage - 1]));
+            }
+            ctx.request_repaint();
+            return;
+        }
+        let canvas: &mut crate::canvas::Canvas = if stage == 0 {
+            &mut self.tabs[tab].canvas
+        } else {
+            &mut self
+                .sub_patch_editors
+                .iter_mut()
+                .find(|e| e.tab_idx == tab && e.node_id.0 == path[stage - 1])
+                .expect("just checked")
+                .canvas
+        };
+        if stage + 1 < path.len() {
+            // The next border down: ask this canvas to open it.
+            // TEMP diagnostics.
+            eprintln!("[jump] descend stage={stage} open node={}", path[stage]);
+            canvas.pending_edit_subpatch = Some(NodeId(path[stage]));
+            self.jump_nav = Some((tab, path, stage + 1, scope, cid, from_easy, began));
+            ctx.request_repaint();
+            return;
+        }
+        // The module's own canvas: select it, zoom to fit it, and ring it
+        // (its card when the body publishes that rect), fading over 5 s -
+        // and bring the canvas's window forward, so the jump lands under
+        // the eyes (the editors are windows of their own).
+        if stage > 0 && from_easy {
+            // The ring plays in the editor window: hand the Easy layout back.
+            self.settings.ui_mode = crate::settings::UiMode::Easy;
+        }
+        let salt = canvas.view_salt;
+        let snarl_id = egui::Id::new(("flexinput_canvas", salt));
+        set_selected_nodes(snarl_id, ctx, vec![NodeId(last)]);
+        canvas.pending_view_action =
+            Some(crate::canvas::PendingViewAction::CenterNode(NodeId(last)));
+        crate::app::request_jump_glow(
+            ctx,
+            crate::app::JumpGlow {
+                host: salt,
+                inner: last,
+                scope,
+                cid: cid.clone(),
+                item: usize::MAX,
+                start: std::time::Instant::now(),
+            },
+        );
+        let vp = if stage == 0 {
+            egui::ViewportId::ROOT
+        } else {
+            egui::ViewportId::from_hash_of(("subpatch_editor", tab, path[stage - 1]))
+        };
+        // TEMP diagnostics.
+        eprintln!(
+            "[jump] land stage={stage} host={salt:x} inner={last} scope={scope} cid={cid:?} vp={vp:?} root={root:?}",
+            root = egui::ViewportId::ROOT.0
+        );
+        ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd_to(vp, egui::ViewportCommand::Focus);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        // Focus the main window only when the jump lands in it. Landing in an
+        // editor window must leave the focus there: an unfocused window dims
+        // and freezes (its canvas stops drawing), which killed the ring on
+        // every jump after the first.
+        if stage == 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        self.jump_nav = None;
+        ctx.request_repaint();
+        // `request_repaint()` only wakes the viewport running this code (the
+        // main one); kick the landing window too, so its consumer draws the
+        // ring right away and keeps the fade running from there.
+        if vp != egui::ViewportId::ROOT {
+            ctx.request_repaint_of(vp);
+        }
+    }
+}

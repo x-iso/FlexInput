@@ -24,6 +24,12 @@ pub(crate) use midi_modal::{show_over_game, MidiModalOutcome};
 // Viewport-agnostic free fns the config overlay reuses (drawn on the overlay
 // viewport, not just the main window).
 pub(crate) use remap::draw_remap_card_glow;
+// Mapping-preview chip jumps: the fading ring, requested by `step_jump` and
+// painted by the Easy body and the canvas once they've rendered.
+pub(crate) use remap::{
+    draw_canvas_jump_glow, draw_easy_jump_glow, jump_glow_active, jump_glow_wants,
+    request_jump_glow, JumpGlow,
+};
 // What the Easy body paints and keeps in view once it has rendered.
 pub(crate) use remap::{draw_requested_card_glow, nav_card_focus_rect};
 #[cfg(test)]

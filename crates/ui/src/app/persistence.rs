@@ -57,6 +57,12 @@ impl FlexInputApp {
         (&mut self.tabs[idx], &self.last_signals, shortcut)
     }
 
+    /// The active tab's index, clamped to the tabs that exist - the same idx
+    /// [`Self::overlay_parts`] resolves, readable without the snarl borrow.
+    pub(crate) fn overlay_tab_idx(&self) -> usize {
+        self.active_tab.min(self.tabs.len().saturating_sub(1))
+    }
+
     /// The snapshot the processing thread is running RIGHT NOW - the active tab's
     /// graph as published last frame. Read-only by nature (an `ArcSwap` load), so
     /// anything that wants the live topology takes this instead of rebuilding the

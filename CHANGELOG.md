@@ -23,9 +23,14 @@ All notable changes to FlexInput are documented here. This project adheres to
   quaternion, the one its Orient-mode preview draws, read off the output it publishes
   - so drift correction, scale and reset behave as that module's already do, and a
   3DOF behind a Combiner, a Remapper, a Fork, or inside a sub-patch counts the way
-  the tick runs it. The pad's pose can also be **dragged** with the mouse: the model
-  is the overlay's one interactive region, the rest of the screen stays click-through
-  so the game keeps the mouse, and a double-click puts the pad back. The pad drawn is
+  the tick runs it. The pad's pose can also be **dragged** with the mouse: the
+  square hugs the model - presses near the plate's edge, over
+  the game, pass through - and the drag orbits the pad about the camera's own
+  axes: horizontal yaws it about the screen's vertical, so the camera revolves
+  round the pad and its BACK side swings into view as the hand moves (a roll
+  of the screen plane shows the same side, which answers to nothing), and
+  vertical tips it over the top and under, unbounded where a camera
+  orbit would die at ±90°; a double-click puts it back. The pad drawn is
   the one CONNECTED, not merely the first source left on the canvas, and a pad nothing
   names - an adapter, a generic SDL pad, whose USB ids say nothing - is drawn on the
   Steam Controller, because it is the one model with a part for every input such a
@@ -146,7 +151,11 @@ All notable changes to FlexInput are documented here. This project adheres to
   the trigger's buttons (chord members all ride, as any card's chord does)
   onto the destinations its steps hold (pad pins, keys, mouse buttons; a
   gyro action, a flick, a rumble, a command, a setting or a config tab as
-  their own short line). A JSM button whose control a pad names two ways -
+  their own short line). The RWS Aim header's **stick→gyro** switch is a
+  mapping the card lists never spell: the aim stick's rotation lands on the
+  pad's own gyro, so the stick's chip says so - its effect is the gyro's own
+  glyph, its Gyro Scale when it leaves 1 - the same stick the flick runs on,
+  by the engine's own answer. A JSM button whose control a pad names two ways -
   a Steam Controller's three-dot button, CAPTURE on its own reports and
   Misc 1 through SDL - lands on the pin THIS pad publishes, one chip, not
   two, and a trigger no bus pin carries (motion, lean, MIDI in) rides no
@@ -308,6 +317,20 @@ every pin the
   which the icon set already has - and lights on that direction's cone (JSM's
   eight sectors, a diagonal lighting both of its directions), not on any
   deflection of the stick.
+- **The chips take you to the mapping.** A chip is clickable: it closes the
+  preview and opens the editor where the mapping is actually set. In **Easy
+  mode**, a mapping whose module is pinned on the shown preset's layout is
+  ringed ON the Easy body - that exact card row, fading away within 5 seconds
+  (the card bodies publish every card's rect keyed by its id, so the ring
+  lands on the mapping and follows its scroll), the widget's own frame as
+  fallback - and nothing opens. A mapping the Easy layout does not show
+  switches to the canvas. On the canvas: a module pinned on the screen
+  **Layout** opens the Layout with that element selected; anything else opens
+  the tab's canvas, walking down through sub-patch editors one border at a
+  time, and lands on the module - selected, zoomed to fit, and ringed (its
+  card, fading over 5 s, the node as fallback). The card's node chain is the
+  address; the walk is one step per frame because every sub-patch editor opens
+  the frame after it is asked for, the same as a double-click opens it.
 
 ### Fixed
 

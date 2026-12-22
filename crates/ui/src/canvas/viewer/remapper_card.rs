@@ -893,6 +893,35 @@ pub(crate) fn remapper_mapping_card_pixel(
         nav_scroll_into_view(ui, node_id.0, card_rect, s);
     }
 
+    // Every card publishes its own global rect keyed by its card id, so a
+    // mappings-preview chip jump can ring THIS card on the layout/canvas
+    // (`draw_easy_jump_glow` / `draw_canvas_jump_glow`). The nav channel above
+    // publishes only the nav-selected card; this is the whole list.
+    {
+        let cid = mapping.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        if !cid.is_empty() {
+            let to_global = ui
+                .ctx()
+                .layer_transform_to_global(ui.layer_id())
+                .unwrap_or(egui::emath::TSTransform::IDENTITY);
+            let pass = ui.ctx().cumulative_pass_nr();
+            let vp = ui.ctx().viewport_id();
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::new(("fxi_jump_card_rect", vp, node_id.0, nav_scope, cid)),
+                    (pass, to_global * card_rect),
+                )
+            });
+            // TEMP diagnostics: only the card a live jump ring is aimed at.
+            if crate::app::jump_glow_wants(ui.ctx(), node_id.0, nav_scope, cid) {
+                eprintln!(
+                    "[pub] vp={:?} node={} scope={} cid={} pass={} rect={:?}",
+                    vp, node_id.0, nav_scope, cid, pass, to_global * card_rect
+                );
+            }
+        }
+    }
+
     // ── Output-conflict badge ──────────────────────────────────────────────
     // Another card drives one of this card's out pins; the engine's collector
     // merge keeps only one, so the loser silently does nothing. Ring the card

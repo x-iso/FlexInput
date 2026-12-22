@@ -790,13 +790,19 @@ impl SnarlWidget {
     }
 }
 
-/// Returns nodes selected in the UI for the `SnarlWidget` with same ID.
+/// Returns nodes selected in the UI for the SnarlWidget with the same ID.
 ///
 /// Only works if [`SnarlWidget::id`] was used.
 /// For other cases construct [`SnarlWidget`] and use [`SnarlWidget::get_selected_nodes`] or [`SnarlWidget::get_selected_nodes_at`].
 #[must_use]
 #[inline]
 pub fn get_selected_nodes(id: Id, ctx: &Context) -> Vec<NodeId> {
-    ctx.data(|d| d.get_temp::<SelectedNodes>(id).unwrap_or_default().0)
-        .into_vec()
+    ctx.data(|d| d.get_temp::<SelectedNodes>(id).unwrap_or_default().0).into_vec()
+}
+
+/// FLEXINPUT PATCH: select nodes programmatically (the mappings preview jumping
+/// to the module a mapping is made on). Writes the same per-widget temp the UI
+/// reads, so the next `show` pass of that snarl draws the selection.
+pub fn set_selected_nodes(id: Id, ctx: &Context, nodes: Vec<NodeId>) {
+    SelectedNodes(nodes.into()).save(ctx, id);
 }

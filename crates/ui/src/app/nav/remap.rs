@@ -2400,3 +2400,203 @@ impl FlexInputApp {
         ctx.request_repaint();
     }
 }
+
+// ── Mapping-preview chip jump: a fading ring on the landed mapping ──────────
+
+/// A mapping-preview chip jump's fading ring: the host canvas (a tab canvas
+/// keyed by its view salt, an Easy body keyed by ("easy", node)), the module
+/// whose body shows the card, the card list, the card id, the layout item
+/// index for a fallback ring, and when the jump landed. The ring fades away
+/// within 5 seconds.
+#[derive(Clone)]
+pub(crate) struct JumpGlow {
+    pub host: u64,
+    pub inner: usize,
+    pub scope: &'static str,
+    pub cid: Option<String>,
+    pub item: usize,
+    pub start: std::time::Instant,
+}
+
+pub(crate) fn jump_glow_id() -> egui::Id {
+    egui::Id::new("fxi_jump_glow")
+}
+
+/// `remove_temp` wants a `Default`; a fresh glow is the harmless one (the
+/// consumers gate on the age, which is zero for an instant-old start).
+impl Default for JumpGlow {
+    fn default() -> Self {
+        Self {
+            host: 0,
+            inner: 0,
+            scope: "",
+            cid: None,
+            item: usize::MAX,
+            start: std::time::Instant::now(),
+        }
+    }
+}
+
+pub(crate) fn request_jump_glow(ctx: &egui::Context, g: JumpGlow) {
+    ctx.data_mut(|d| d.insert_temp(jump_glow_id(), g));
+    ctx.request_repaint();
+}
+
+/// True while a jump ring is alive (its own 5 s clock, no side effects).
+/// The fade is an animation: the window hosting the ring - and the main
+/// window, which draws the immediate editor viewports inside its own pass -
+/// must not freeze while it plays, so this joins `windows_must_draw`.
+pub(crate) fn jump_glow_active(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<JumpGlow>(jump_glow_id()))
+        .is_some_and(|g| g.start.elapsed().as_secs_f32() <= 5.0)
+}
+
+/// TEMP diagnostics: true when a live glow is aimed at this exact card, so the
+/// publisher can log only the interesting rows.
+pub(crate) fn jump_glow_wants(ctx: &egui::Context, inner: usize, scope: &str, cid: &str) -> bool {
+    ctx.data(|d| d.get_temp::<JumpGlow>(jump_glow_id())).is_some_and(|g| {
+        g.start.elapsed().as_secs_f32() <= 5.0
+            && g.inner == inner
+            && g.scope == scope
+            && g.cid.as_deref() == Some(cid)
+    })
+}
+
+/// Age the live jump glow: `None` when absent (and cleared once spent).
+/// Keeps the repaints coming, so the fade animates.
+pub(crate) fn jump_glow_age(ctx: &egui::Context) -> Option<(JumpGlow, f32)> {
+    let g = ctx.data(|d| d.get_temp::<JumpGlow>(jump_glow_id()))?;
+    let age = g.start.elapsed().as_secs_f32();
+    if age > 5.0 {
+        ctx.data_mut(|d| d.remove_temp::<JumpGlow>(jump_glow_id()));
+        return None;
+    }
+    ctx.request_repaint();
+    // The editors are immediate viewports: they draw inside the parent's
+    // pass, so the child's own repaint request is not enough to keep the
+    // fade running - wake the parent too, or the ring stalls the moment
+    // the mouse leaves the window.
+    let parent = ctx.parent_viewport_id();
+    if parent != ctx.viewport_id() {
+        ctx.request_repaint_of(parent);
+    }
+    Some((g, 1.0 - age / 5.0))
+}
+
+/// The card's global rect as the body published it THIS pass (the remapper
+/// family's bodies publish every card's rect keyed by the card id), for a
+/// jump ring on that exact card.
+fn jump_card_rect(ctx: &egui::Context, inner: usize, scope: &str, cid: &str) -> Option<egui::Rect> {
+    let vp = ctx.viewport_id();
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| {
+        d.get_temp::<(u64, egui::Rect)>(egui::Id::new(("fxi_jump_card_rect", vp, inner, scope, cid)))
+    })
+    .filter(|(p, r)| pass.saturating_sub(*p) <= 2 && r.is_finite())
+    .map(|(_, r)| r)
+}
+
+/// Ring `rect` with the nav accent at strength `a` (the jump glow's fade).
+fn paint_jump_ring(ctx: &egui::Context, host: egui::LayerId, view: egui::Rect, rect: egui::Rect, a: f32) {
+    let accent = crate::widgets::NavHighlightStyle::of(ctx).accent;
+    let [r, g, b, _] = accent.to_array();
+    // The glow layer + cut (so the ring tucks under whatever stacks over the
+    // host), WITHOUT the gamepad-nav opacity fade: this ring is a mouse click's
+    // tour guide, and that fade drops to nothing while the pointer owns the
+    // layout - which is exactly how the chip was clicked. Its own 5 s fade rides
+    // `a` (bloom + stroke alpha below).
+    let layer = crate::widgets::nav_glow_layer(
+        ctx, egui::Order::Foreground, egui::Id::new("fxi_jump_glow_painter"), host);
+    let painter = ctx.layer_painter(layer).with_clip_rect(view);
+    crate::widgets::paint_nav_bloom(&painter, rect, accent, 5.0, 130.0 * a, 7.0, 6, 2.0, 1.0, 2.0);
+    painter.rect_stroke(
+        rect.expand(1.0),
+        5.0,
+        egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(r, g, b, (170.0 * a) as u8)),
+        egui::StrokeKind::Outside,
+    );
+}
+
+/// The Easy body's jump ring: the card the chip named, falling back to the
+/// layout item's own rect when no card rect was published this pass (a body
+/// that renders no card rows). Call after the body rendered, as
+/// [`draw_requested_card_glow`] is.
+pub(crate) fn draw_easy_jump_glow(
+    ctx: &egui::Context,
+    outer: egui_snarl::NodeId,
+    canvas: &crate::canvas::Canvas,
+    xform: egui::emath::TSTransform,
+    host: egui::LayerId,
+    view: egui::Rect,
+) {
+    let Some((g, a)) = jump_glow_age(ctx) else { return };
+    let gate = g.host == egui::Id::new(("easy", outer.0)).value();
+    let item = gate.then(|| {
+        canvas
+            .snarl
+            .get_node(outer)
+            .and_then(|n| n.subpatch.as_ref())
+            .and_then(|sp| sp.items.get(g.item))
+            .map(|it| {
+                let (lp, ls) = it.bbox();
+                xform * egui::Rect::from_min_size(
+                    egui::pos2(lp[0], lp[1]),
+                    egui::vec2(ls[0].max(1.0), ls[1].max(1.0)),
+                )
+            })
+    });
+    let rect = gate.then(|| {
+        g.cid
+            .as_deref()
+            .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
+            .or_else(|| item.flatten())
+    });
+    if let Some(rect) = rect {
+        // TEMP diagnostics: one line per ~20 ring frames.
+        static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 20 == 0 {
+            eprintln!(
+                "[glow] easy host={:x} rect={:?} a={a:.2}",
+                egui::Id::new(("easy", outer.0)).value(),
+                rect.map(|r| (r.min, r.max))
+            );
+        }
+        if let Some(r) = rect {
+            paint_jump_ring(ctx, host, view, r, a);
+        }
+    }
+}
+
+/// A canvas's jump ring: the card when the module's body published its rect
+/// this pass, the node's own frame as answered by `node_rect` (which returns
+/// `None` when the node lives on another canvas - ids are per-snarl). `salt`
+/// is the canvas's view salt - the host the jump was requested against.
+pub(crate) fn draw_canvas_jump_glow(
+    ctx: &egui::Context,
+    salt: u64,
+    host: egui::LayerId,
+    view: egui::Rect,
+    node_rect: impl FnOnce(usize) -> Option<egui::Rect>,
+) {
+    let Some((g, a)) = jump_glow_age(ctx) else { return };
+    let rect = (g.host == salt).then(|| {
+        g.cid
+            .as_deref()
+            .and_then(|cid| jump_card_rect(ctx, g.inner, g.scope, cid))
+            .or_else(|| node_rect(g.inner))
+    });
+    if let Some(rect) = rect {
+        // TEMP diagnostics: one line per ~20 ring frames.
+        static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 20 == 0 {
+            eprintln!(
+                "[glow] canvas salt={salt:x} rect={:?} a={a:.2} vp={:?}",
+                rect.map(|r| (r.min, r.max)),
+                ctx.viewport_id()
+            );
+        }
+        if let Some(r) = rect {
+            paint_jump_ring(ctx, host, view, r, a);
+        }
+    }
+}

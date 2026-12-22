@@ -38,7 +38,7 @@ pub use self::{
     background_pattern::{BackgroundPattern, Grid},
     grid::{GridLayout, GridStyle, RouteSet, WireRouting, wire_route},
     pin::{AnyPin, AnyPins, PinInfo, PinShape, PinWireInfo, SnarlPin},
-    state::{get_selected_nodes, NodeState, SnarlState},
+    state::{ get_selected_nodes, set_selected_nodes, NodeState, SnarlState },
     viewer::SnarlViewer,
     wire::{WireLayer, WireStyle},
 };

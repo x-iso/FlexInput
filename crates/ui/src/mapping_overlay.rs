@@ -1835,6 +1835,12 @@ struct Sec {
     /// way the card graph's own dot reads it); the chip's raw pin magnitude
     /// is the fallback.
     live: Option<f32>,
+    /// The chain of node ids - tab canvas down to the module - of the card
+    /// that made this section, its card list, and the card's own id. A chip
+    /// click jumps the editor to it and rings that card.
+    path: Vec<usize>,
+    list: &'static str,
+    cid: Option<String>,
     fired: bool,
 }
 
@@ -1960,9 +1966,44 @@ fn build_chips(
                     OutLine { text: "mouse_move".into(), color: None, pin: true, dev: None, icon: None },
                 );
             }
+            // stick→gyro: the stick's rotation lands on the gyro - the game's
+            // own aim, injected onto the Map bus at Gyro Scale. No chain: the
+            // effect rides the bus every pin shares, and the walk's mouse
+            // lines belong to the flick, not here.
+            if c.list == "stick_gyro" {
+                push_line(
+                    &mut lines,
+                    OutLine { text: "gyro".into(), color: None, pin: true, dev: None, icon: None },
+                );
+                if let Some((snarl, node)) = resolve_snarl(top, &c.path) {
+                    if let Some(n) = snarl.get_node(node) {
+                        if let Some(v) = n
+                            .params
+                            .get("gyro_scale")
+                            .and_then(|v| v.as_f64())
+                            .filter(|x| (*x - 1.0).abs() > 1e-3)
+                        {
+                            push_line(
+                                &mut lines,
+                                OutLine {
+                                    text: format!("gyro scale {}", num(v)),
+                                    color: None,
+                                    pin: false,
+                                    dev: None,
+                                    icon: None,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
             // The chain's effects (layer activations, key actions) and, for a
             // flick card, the Mouse line and the RWS's non-default settings.
-            let (chain, ccurves) = card_chain(top, &c.path, reg, c.spout, &r.pin, c.list);
+            let (chain, ccurves) = if c.list == "stick_gyro" {
+                (Vec::new(), Vec::new())
+            } else {
+                card_chain(top, &c.path, reg, c.spout, &r.pin, c.list)
+            };
             for line in chain {
                 push_line(&mut lines, line);
             }
@@ -2061,6 +2102,9 @@ fn build_chips(
                 curve,
                 thr: cthr,
                 live: None,
+                path: c.path.clone(),
+                list: c.list,
+                cid: c.cid.clone(),
                 fired,
             });
             }
@@ -2384,15 +2428,21 @@ struct At {
 fn paint_effect(p: &egui::Painter, ctx: &egui::Context, o: &OutLine, at: &At, out_skin: Skin, s: &Skins, lit: bool) {
     let col = o.color.unwrap_or(if lit { s.accent } else { s.text });
     if o.pin {
-        paint_chord_chip_tinted(
-            p,
-            ctx,
-            at.glyph_top,
-            at.glyph_h,
-            crate::canvas::remapper_icons::bus_glyph_pin(&o.text),
-            out_skin,
-            col,
-        );
+        if matches!(o.text.as_str(), "gyro" | "gyro_2d") {
+            // The gyro destination - stick→gyro, a gyro-bound mapping - rides
+            // the app's own gyro glyph, the one the widget header wears.
+            paint_svg(p, ctx, GYRO_SVG, at.glyph_top, at.glyph_h, col);
+        } else {
+            paint_chord_chip_tinted(
+                p,
+                ctx,
+                at.glyph_top,
+                at.glyph_h,
+                crate::canvas::remapper_icons::bus_glyph_pin(&o.text),
+                out_skin,
+                col,
+            );
+        }
     } else {
         let g = p.layout_no_wrap(truncate(&o.text, at.max_chars), FontId::proportional(OUT_FONT), col);
         // Left-aligned on the row; a Macro port's icon and a virtual device's
@@ -2669,6 +2719,17 @@ fn passthrough_id() -> Id {
 
 fn topo_id() -> Id {
     Id::from("fxi_mappings_topo")
+}
+
+/// A chip click's request, handed to the main window: the tab, and the chain
+/// of node ids from its canvas down to the module the mapping lives on.
+pub(crate) fn jump_id() -> Id {
+    Id::from("fxi_mappings_jump")
+}
+
+/// The chips' rects as the last paint pass left them, for the hit-test.
+fn chips_rects_id() -> Id {
+    Id::from("fxi_mappings_chip_rects")
 }
 
 /// The graph, layers and params a chip's sections are read from - and the
@@ -3210,6 +3271,7 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
         }
     }
 
+    let tab_idx = app.overlay_tab_idx();
     let (tab, signals, _shortcut) = app.overlay_parts();
     let snarl = &tab.canvas.snarl;
 
@@ -3427,17 +3489,34 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
         }
 
         // Interactive over the model only: the rest of the screen stays
-        // click-through, so the game keeps the mouse. The header's width
+        // click-through, so the game keeps the mouse - and the interactive
+        // square hugs the model, not the whole plate: presses near the
+        // plate's edge, over the game, pass through. The header's width
         // answers its caption, so the hit-test reads the rect the paint pass
         // recorded last frame (the bar is static UI; a frame's lag is
         // invisible) and falls back to the stock width until then.
+        let hit = Rect::from_center_size(
+            plate.center(),
+            Vec2::splat(plate.width().min(plate.height()) * 0.62),
+        );
+        // The chips are the third interactive region: a click jumps the editor
+        // to the mapping. Their rects move with the model, so the hit-test
+        // reads what the paint pass recorded last frame - one frame of lag on
+        // a preview that repaints continuously.
+        let chip_prev: Vec<[f32; 4]> = vctx.data(|d| d.get_temp(chips_rects_id())).unwrap_or_default();
+        let chip_rects: Vec<Rect> = chip_prev
+            .iter()
+            .map(|r| Rect::from_min_size(Pos2::new(r[0], r[1]), Vec2::new(r[2], r[3])))
+            .collect();
         #[cfg(target_os = "linux")]
         {
             let bar_prev: Option<[f32; 4]> = vctx.data(|d| d.get_temp(bar_id()));
             let bar_r = bar_prev
                 .map(|b| Rect::from_min_size(Pos2::new(b[0], b[1]), Vec2::new(b[2], b[3])))
                 .unwrap_or_else(|| header_bar(vctx.content_rect()));
-            overlay::set_input_rects(vctx, Some(vec![plate, bar_r]));
+            let mut rects = vec![hit, bar_r];
+            rects.extend(chip_rects.iter().copied());
+            overlay::set_input_rects(vctx, Some(rects));
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -3449,8 +3528,9 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 // ate the game's mouse is worse than one you cannot turn.
                 None => false,
                 Some(c) => {
-                    plate.expand(4.0).contains(c)
+                    hit.expand(4.0).contains(c)
                         || bar_prev.is_some_and(|b| b.expand(3.0).contains(c))
+                        || chip_rects.iter().any(|r| r.expand(2.0).contains(c))
                 }
             };
             let applied: Option<bool> = vctx.data(|d| d.get_temp(passthrough_id()));
@@ -3527,10 +3607,15 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     ctx.request_repaint();
                 }
 
-                // The drag orbits the pad: yaw about the view axis, pitch about
-                // the camera's. Double-click puts it back.
+                // The drag orbits the pad about the camera's axes: horizontal
+                // yaws it about the screen's vertical - the camera revolves
+                // round the pad, pulling its BACK side into view as the hand
+                // moves, not a roll of the screen plane - and vertical tips it
+                // about the camera's right, over the top and under, unbounded
+                // where a camera orbit would die at ±90°. Double-click puts
+                // it back.
                 let resp = ui.interact(
-                    plate,
+                    hit,
                     str_id("fxi_mappings_drag", &dev2),
                     Sense::click_and_drag(),
                 );
@@ -3539,8 +3624,8 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     .unwrap_or([0.0, 0.0]);
                 if resp.dragged() {
                     let dd = resp.drag_delta();
-                    orb[0] -= dd.x * 0.01;
-                    orb[1] = (orb[1] + dd.y * 0.01).clamp(-1.4, 1.4);
+                    orb[0] += dd.x * 0.01;
+                    orb[1] += dd.y * 0.01;
                 }
                 if resp.double_clicked() {
                     orb = [0.0, 0.0];
@@ -3558,12 +3643,18 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 let accent = c3d_body_accent(snarl, node);
                 let (bg, outline, outline_w, accent) = controller3d_style(None, accent);
                 let (scheme, alpha, pitch) = controller3d_scheme(snarl, node, &resolved);
-                let cam_pitch = pitch + orb[1];
+                // The camera stays where the viewer's param puts it; the drag
+                // is the model's, about the camera's axes (see above). The
+                // camera's up is the model's Y axis and its right the X,
+                // whatever the gyro pose, so the yaw reveals the back side.
+                let cam_pitch = pitch;
+                let spin =
+                    Quat::from_rotation_y(orb[0]) * Quat::from_rotation_x(-orb[1]);
                 let orient = match pose {
-                    // The gyro's pose - already in view basis - spun by the
-                    // drag about the view axis.
-                    Some(q) => Quat::from_rotation_z(orb[0]) * q,
-                    None => Quat::from_rotation_z(orb[0]) * Quat::from_rotation_x(pitch),
+                    // The gyro's pose - already in view basis - orbited by
+                    // the drag.
+                    Some(q) => spin * q,
+                    None => spin * Quat::from_rotation_x(pitch),
                 };
 
                 let tailoff = snarl
@@ -3667,6 +3758,12 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                 }
                 let (lft, rgt) = columns(screen);
                 layout_chips(&mut chips, lft, rgt, plate.center().x, &dev2, vctx);
+                let rects: Vec<[f32; 4]> = chips
+                    .iter()
+                    .filter(|c| c.rect.is_positive())
+                    .map(|c| [c.rect.min.x, c.rect.min.y, c.rect.width(), c.rect.height()])
+                    .collect();
+                vctx.data_mut(|d| d.insert_temp(chips_rects_id(), rects));
                 for c in &chips {
                     paint_line(&p, c, &s);
                 }
@@ -3893,6 +3990,40 @@ pub fn show(app: &mut FlexInputApp, ctx: &egui::Context) {
                     let live = pin_mag(signals, &dev2, &c.pin);
                     paint_chip(vctx, &p, c, ChipSkins { pad: skin, out: out_skin, tint: ctx }, &s, live, snarl);
                 }
+                // The chips are clickable: a click closes the preview and asks
+                // the main window to open the editor where the mapping lives -
+                // the screen Layout where the module is pinned there, the
+                // canvas (sub-patch editors included) otherwise.
+                let mut jump: Option<(Vec<usize>, &'static str, Option<String>)> = None;
+                for c in chips.iter() {
+                    if c.rect.is_positive() {
+                        let resp = ui.interact(c.rect, str_id("fxi_mappings_chip", &c.pin), Sense::click());
+                        let clicked = resp.clicked();
+                        if resp.hovered() {
+                            resp.on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Open this mapping in the editor");
+                        } else {
+                            drop(resp);
+                        }
+                        if clicked {
+                            if let Some(s) = c.secs.first() {
+                                // Only real card lists publish card rects;
+                                // other shapers ring the module/item.
+                                let scope = match s.list {
+                                    "mappings" | "zone_maps" | "lean_left" | "lean_right" => s.list,
+                                    _ => "",
+                                };
+                                jump = Some((s.path.clone(), scope, s.cid.clone()));
+                            }
+                        }
+                    }
+                }
+                if let Some((path, scope, cid)) = jump {
+                    ctx.data_mut(|d| d.insert_temp(jump_id(), (tab_idx, path, scope, cid)));
+                    set_overlay_visible(ctx, false);
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+                }
 
                 p.galley(Pos2::new(bar.min.x + 236.0, bar.center().y) - g.size() * 0.5 * Vec2::Y, g, s.text);
             });
@@ -3936,6 +4067,9 @@ mod tests {
                 curve: None,
                 thr: None,
                 live: None,
+                path: vec![0],
+                list: "mappings",
+                cid: None,
                 fired,
             }],
             anchor: None,
@@ -4330,6 +4464,55 @@ mod tests {
         assert!(!texts.iter().any(|t| t.contains("pass-through")), "chips stay silent about sinks: {texts:?}");
         let th = sec.curve.as_ref().expect("the stick's own curve previews");
         assert_eq!(th.pts.len(), 3);
+    }
+
+    /// A "stick→gyro" card names the gyro as its destination - the shared
+    /// gyro glyph, in the chip header's effect slot - and its own Gyro Scale
+    /// when it leaves the default. The chain is silent: the effect rides the
+    /// Map bus, the ride every pin shares.
+    #[test]
+    fn a_stick_gyro_card_names_the_gyro_it_drives() {
+        use crate::mapping_routes::{Card, Route};
+        let mut s = Snarl::<NodeData>::new();
+        let mut rws = node(
+            "processing.rws",
+            true,
+            true,
+            serde_json::json!({ "stick_gyro": true, "gyro_scale": 2.0 }),
+        );
+        rws.inputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("i{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        rws.outputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("o{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        let rws = s.insert_node(at(), rws);
+        let map = PadMap {
+            dev: "d".into(),
+            pins: vec!["right_stick".into()],
+            sinks: vec![],
+            cards: vec![Card {
+                node: rws.0,
+                path: vec![rws.0],
+                list: "stick_gyro",
+                index: 0,
+                cid: None,
+                ins: vec!["right_stick".into()],
+                src: vec![],
+                outs: vec![],
+                layer: None,
+                spout: None,
+            }],
+            routes: vec![Route { pin: "right_stick".into(), default: None, cards: vec![0] }],
+        };
+        let chips = build_chips(&map, &HashMap::new(), &HashMap::new(), &s);
+        assert_eq!(chips.len(), 1);
+        let sec = &chips[0].secs[0];
+        assert_eq!(sec.lines[0].text, "gyro", "the gyro is the destination");
+        assert!(sec.lines[0].pin, "drawn as the gyro glyph, not text");
+        let texts: Vec<&str> = sec.lines.iter().map(|o| o.text.as_str()).collect();
+        assert!(texts.iter().any(|t| t.contains("gyro scale 2")), "the gain in use: {texts:?}");
+        assert_eq!(sec.path, vec![rws.0], "the chip click knows where the card lives");
     }
 
     /// RWS Aim without a flick card is still a destination: a chain that runs

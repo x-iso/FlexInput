@@ -323,9 +323,11 @@ struct ShapeCtx<'a> {
 
 /// Per-pin shapers the card lists never mention: an AutoMap Response Curve
 /// with `am_curve_pin` re-shapes one named pin of the bus, and an RWS with
-/// `flick_stick` turns one named stick into the mouse. Both ARE mappings of
-/// that pin, and the only record is the module's own param, so the chip has
-/// to come from the module - walking its outputs to the sinks behind it.
+/// `flick_stick` turns one named stick into the mouse - its "stick→gyro"
+/// header switch turns the same stick into the pad's gyro, injected onto the
+/// Map bus's gyro axes. These ARE mappings of that pin, and the only record
+/// is the module's own param, so the chip has to come from the module -
+/// walking its outputs to the sinks behind it.
 fn shapers_into<'a>(
     nodes: &'a [NodeSnap],
     parent_ns: usize,
@@ -341,20 +343,29 @@ fn shapers_into<'a>(
         } else {
             flexinput_engine::namespaced_uid(parent_ns, n.node_uid)
         };
-        let shaper = match n.module_id.as_str() {
+        let shapers: Vec<(&'static str, String)> = match n.module_id.as_str() {
             "module.automap_response_curve" => n
                 .params
                 .get("am_curve_pin")
                 .and_then(|v| v.as_str())
-                .map(|p| ("am_curve_pin", p.to_string())),
-            "processing.rws" => n
-                .params
-                .get("flick_stick")
-                .and_then(|v| v.as_str())
-                .map(|p| ("flick_stick", p.to_string())),
-            _ => None,
+                .map(|p| vec![("am_curve_pin", p.to_string())])
+                .unwrap_or_default(),
+            "processing.rws" => {
+                let mut v: Vec<(&'static str, String)> = Vec::new();
+                if let Some(p) = n.params.get("flick_stick").and_then(|v| v.as_str()) {
+                    v.push(("flick_stick", p.to_string()));
+                }
+                // stick→gyro: the aim stick's rotation rides the gyro axes -
+                // the same stick the flick runs on (the engine's own answer,
+                // default the right stick).
+                if n.params.get("stick_gyro").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    v.push(("stick_gyro", flexinput_engine::eval::rws_flick_stick(&n.params).to_string()));
+                }
+                v
+            }
+            _ => Vec::new(),
         };
-        if let Some((list, pin)) = shaper {
+        for (list, pin) in shapers {
             if ctx.pins.iter().any(|p| p == &pin)
                 && n
                     .input_sources
@@ -1536,6 +1547,98 @@ mod tests {
             stick.cards.iter().any(|i| map.cards[*i].list == "flick_stick"),
             "the flick stick is the mapping: {:?}",
             map.cards
+        );
+    }
+
+    /// The RWS Aim "stick→gyro" switch turns the aim stick's rotation into the
+    /// pad's gyro: the stick is remapped onto the gyro, and only the module's
+    /// own param says so. The stick is the flick's own (`flick_stick`, default
+    /// the right stick); a switch off is no mapping at all.
+    #[test]
+    fn the_stick_gyro_of_an_rws_is_a_mapping() {
+        let at = egui::Pos2::ZERO;
+        let mut s: Snarl<NodeData> = Snarl::new();
+        let source = s.insert_node(
+            at,
+            node(
+                "device.source",
+                serde_json::json!({ "device_id": DEV, "output_pin_ids": ["right_stick", "left_stick"] }),
+                false,
+                true,
+            ),
+        );
+        let mut rws = node(
+            "processing.rws",
+            serde_json::json!({ "stick_gyro": true, "gyro_scale": 2.0 }),
+            false,
+            false,
+        );
+        rws.inputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("i{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        rws.outputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("o{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        let rws = s.insert_node(at, rws);
+        s.connect(OutPinId { node: source, output: 0 }, InPinId { node: rws, input: 0 });
+        let sink = s.insert_node(
+            at,
+            node(
+                "device.sink",
+                serde_json::json!({ "device_id": "xiso", "input_pin_ids": ["right_stick", "gyro_2d"] }),
+                true,
+                false,
+            ),
+        );
+        s.connect(OutPinId { node: rws, output: 0 }, InPinId { node: sink, input: 0 });
+        let (g, _) = build_processing_graph(&s, Default::default());
+        let map = pad_map(&g, &g, &[], DEV).expect("the pad is in the graph");
+        let stick = map.route("right_stick").expect("the aim stick is remapped");
+        assert!(
+            stick.cards.iter().any(|i| map.cards[*i].list == "stick_gyro"),
+            "stick→gyro is the mapping: {:?}",
+            map.cards
+        );
+        assert!(
+            map.route("left_stick").map_or(true, |r| r.cards.is_empty()),
+            "the other stick rides the bus: {:?}",
+            map.cards
+        );
+        // The switch off: the module is a passthrough, no mapping.
+        let mut s2: Snarl<NodeData> = Snarl::new();
+        let source2 = s2.insert_node(
+            at,
+            node(
+                "device.source",
+                serde_json::json!({ "device_id": DEV, "output_pin_ids": ["right_stick"] }),
+                false,
+                true,
+            ),
+        );
+        let mut rws2 = node("processing.rws", serde_json::json!({}), false, false);
+        rws2.inputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("i{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        rws2.outputs = (0..4)
+            .map(|i| flexinput_core::PinDescriptor::new(format!("o{i}"), flexinput_core::SignalType::AutoMap))
+            .collect();
+        let rws2 = s2.insert_node(at, rws2);
+        s2.connect(OutPinId { node: source2, output: 0 }, InPinId { node: rws2, input: 0 });
+        s2.insert_node(
+            at,
+            node(
+                "device.sink",
+                serde_json::json!({ "device_id": "xiso", "input_pin_ids": ["right_stick"] }),
+                true,
+                false,
+            ),
+        );
+        let (g2, _) = build_processing_graph(&s2, Default::default());
+        let map2 = pad_map(&g2, &g2, &[], DEV).expect("the pad is in the graph");
+        assert!(
+            map2.route("right_stick").map_or(true, |r| r.cards.is_empty()),
+            "nothing remapped: {:?}",
+            map2.cards
         );
     }
 }
