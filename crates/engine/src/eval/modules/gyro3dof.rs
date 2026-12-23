@@ -82,13 +82,6 @@ pub(crate) fn jason_turn(yaw: f32, roll: f32, down: glam::Vec3) -> f32 {
 /// has one.
 const JASON_AUX: usize = 61;
 
-/// Where in `aux_f32` the preview's neutral lives: the fused pose (`pad_q`)
-/// as the last Reset found it (x, y, z, w), then whether it was captured,
-/// then the last `view_reset` stamp seen. The fusion's frame is set when the
-/// pad connects; without this the pad the preview wears (Orient, World) stays
-/// measured from the pose the device connected in, and no Reset moves it.
-const VIEW_REF_AUX: usize = 66;
-
 /// How fast the accelerometer pulls Jason's down in with the pad still: a share of the gap
 /// a second (GamepadMotionHelpers' still speed).
 const JASON_PULL: f32 = 1.0;
@@ -529,8 +522,6 @@ pub(crate) fn compute_gyro_3dof(
     //   [16] gyro-still time accumulator for the yaw auto re-center
     //   [17..21] device orientation captured at the last Reset
     //   [21..30] Edge turn state (see `edge_turn`)
-    //   [66..72] the preview's neutral: fused pose at the last Reset, its
-    //            captured flag, and the last `view_reset` stamp seen
     while state.aux_f32.len() < 17 { state.aux_f32.push(0.0); }
 
     // ── Smoothed gravity: how is the pad being HELD? ──────────────────────
@@ -588,21 +579,6 @@ pub(crate) fn compute_gyro_3dof(
     // Every mode keeps it: Steering centres on it, and the preview rolls the
     // pad by it.
     while state.aux_f32.len() < FUSION_AUX + GRAVITY_FUSION_LEN { state.aux_f32.push(0.0); }
-    // The Reset edge, read once (the guard lives in aux[11]): it eases the
-    // Orientation output home, re-zeroes the device-pose reference, starts
-    // the aim over, and re-captures the preview's neutral below. A stamp
-    // bump on `view_reset` - a double-click of the visualiser's camera -
-    // counts the same, and `forced_reset` (Panic) as its own tick's edge.
-    let q_reset_now = get_b(inputs, 1, false);
-    let q_reset_edge = (q_reset_now && state.aux_f32[11] < 0.5) || forced_reset;
-    state.aux_f32[11] = if q_reset_now { 1.0 } else { 0.0 };
-    // Set Neutral Forward (a card sent it for this module's pad): the pose
-    // as it stands, its heading forward.
-    let neutral_now = params
-        .get("_automap_device_id")
-        .and_then(|v| v.as_str())
-        .and_then(|d| dev_sigs.get_pin(&d, &ORIENT_NEUTRAL_DEV_PIN))
-        .is_some_and(|s| s.as_bool());
     let gyro_dps = glam::Vec3::new(gx_phys, gy, gz) * (GYRO_REF_DPS / dev_gyro_mult);
     let (down_held, pad_q, _pad_q_before) = {
         let mut fusion = GravityFusion::load(&state.aux_f32[FUSION_AUX..]);
@@ -611,43 +587,12 @@ pub(crate) fn compute_gyro_3dof(
         fusion.store(&mut state.aux_f32[FUSION_AUX..]);
         (d.map(|d| hold.map_or(d, |q| q * d)), fusion.orientation(), before)
     };
-    // The preview's neutral. The fusion says how the pad is held, measured
-    // from the pose it was in when it connected - so a pad connected lying
-    // on the table and picked up shows that table pose forever, whatever
-    // Reset does. Capture the pose a Reset finds, and the pad the preview
-    // wears is the turn from there, IN THE PAD'S OWN FRAME (ref⁻¹ now, the
-    // way the device-pose re-zero below does it): the pose Reset made is
-    // neutral, and the hand's roll, pitch and yaw read as exactly those on
-    // the model. The world-frame turn conjugates a pure body turn into a
-    // mix of the other two whenever the reference is held at a tilt - the
-    // axes swapping. A camera reset in the visualiser (the `view_reset`
-    // stamp) asks for the same.
-    while state.aux_f32.len() < VIEW_REF_AUX + 6 { state.aux_f32.push(0.0); }
-    let view_stamp = pf("view_reset", 0.0);
-    let view_stamp_edge = view_stamp != state.aux_f32[VIEW_REF_AUX + 5];
-    state.aux_f32[VIEW_REF_AUX + 5] = view_stamp;
-    if q_reset_edge || view_stamp_edge || neutral_now {
-        state.aux_f32[VIEW_REF_AUX..VIEW_REF_AUX + 4]
-            .copy_from_slice(&[pad_q.x, pad_q.y, pad_q.z, pad_q.w]);
-        state.aux_f32[VIEW_REF_AUX + 4] = 1.0;
-    }
-    let view_ref = glam::Quat::from_xyzw(
-        state.aux_f32[VIEW_REF_AUX],
-        state.aux_f32[VIEW_REF_AUX + 1],
-        state.aux_f32[VIEW_REF_AUX + 2],
-        state.aux_f32[VIEW_REF_AUX + 3],
-    );
-    let view_pad = if state.aux_f32[VIEW_REF_AUX + 4] > 0.5 && view_ref.length_squared() > 0.5 {
-        (view_ref.inverse() * pad_q).normalize()
-    } else {
-        pad_q
-    };
     // Orient's pad, in the hold's frame: the orientation itself (the preview's pad).
-    let orient_now = (axis == "orient").then(|| nose_angles(view_pad, hold));
+    let orient_now = (axis == "orient").then(|| nose_angles(pad_q, hold));
     // World's preview pad is the pad as gravity holds it too, and its dot the
     // nose itself: the preview shows what the hand does at any tilt - a yaw at
     // the pole circles - while the 2D output stays World's own camera math.
-    let world_now = (axis == "world" && family != "steering").then(|| nose_angles(view_pad, hold));
+    let world_now = (axis == "world" && family != "steering").then(|| nose_angles(pad_q, hold));
     while state.aux_f32.len() < ORIENT_AUX + NOSE_AIM_LEN { state.aux_f32.push(0.0); }
     while state.aux_f32.len() < JASON_AUX + 4 { state.aux_f32.push(0.0); }
     // A pad with no accelerometer is taken as held flat.
@@ -704,21 +649,24 @@ pub(crate) fn compute_gyro_3dof(
             // own, so every tumble left the pointer further from where the pad
             // pointed until a Reset brought it back).
             let mut nose = NoseAim::load(&state.aux_f32[ORIENT_AUX..]);
-            // Stepped off the pose the preview WEARS (the reset-relative
-            // pad), not the absolute fusion pose: heading about that frame's
-            // vertical, elevation about the pad's own right - so the nose's
-            // travel, the dot, its trail and the mouse it drives stay one
-            // set of numbers whatever pose a Reset made neutral.
-            let (d_h, d_e, _) = nose.step(view_pad, gyro_dps, dt, None);
+            let (d_h, d_e, _) = nose.step(pad_q, gyro_dps, dt, None);
             // Auto re-centre: after three still seconds, the pose the pad is
             // in becomes the neutral reference - at once, and sending nothing:
             // the pointer is a mouse, and a re-centre that steers it is the
             // desync this mode is here to end (ease-in belongs to steering,
-            // never to a pointer). While the pad stays still there is nothing
-            // to integrate, so holding the aim at neutral every idle tick is
-            // what "the current orientation is neutral" means.
+            // never to a pointer). The heading - the axis gravity can't
+            // measure, and the one that keeps the fusion's world a
+            // connection-time memory - is retaken at the pose as it stands,
+            // and the aim starts on the nose there: heading 0, elevation the
+            // nose's height. While the pad stays still the retake settles in
+            // one tick and every idle tick after it asks for the same,
+            // moving nothing.
             if pb("orient_auto_recenter", false) && state.aux_f32[16] >= 3.0 {
-                nose.aim_at();
+                let mut fusion = GravityFusion::load(&state.aux_f32[FUSION_AUX..]);
+                fusion.reanchor_heading();
+                fusion.store(&mut state.aux_f32[FUSION_AUX..]);
+                let n = pad_q * glam::Vec3::X;
+                nose.aim_at((-n.z).clamp(-1.0, 1.0).asin().to_degrees());
             }
             nose.store(&mut state.aux_f32[ORIENT_AUX..]);
             // In the rates' units: ±1 = GYRO_REF_DPS, with the device's multiplier.
@@ -888,9 +836,12 @@ pub(crate) fn compute_gyro_3dof(
     // ── Quaternion orientation integration (3DOF pose estimate) ───────────
     //
     // Maintains a continuous orientation estimate by integrating angular
-    // velocity over time. Uses aux_f32[7..10] for quaternion x,y,z,w. The
-    // Reset edge (`q_reset_edge`) was read up with the fusion.
-    //
+    // velocity over time. Uses aux_f32[7..10] for quaternion x,y,z,w.
+    // Gravity-based drift correction can be added later if needed.
+    let q_reset_now = get_b(inputs, 1, false);
+    let q_reset_edge = (q_reset_now && state.aux_f32[11] < 0.5) || forced_reset;
+    state.aux_f32[11] = if q_reset_now { 1.0 } else { 0.0 };
+
     // Initialize quaternion to identity on first run or reset
     if state.aux_f32[7] == 0.0 && state.aux_f32[8] == 0.0 && state.aux_f32[9] == 0.0 {
         state.aux_f32[7] = 0.0; // qx
@@ -1096,13 +1047,6 @@ pub(crate) fn compute_gyro_3dof(
                 state.aux_f32[14] = w.y;
                 state.aux_f32[15] = w.z;
             }
-            // Orient's and World's preview pad rides the fusion, not this
-            // eased quaternion: the resting pose is its neutral too, so the
-            // model sits upright while the pad rests and motion from rest
-            // is measured from the pose at rest.
-            state.aux_f32[VIEW_REF_AUX..VIEW_REF_AUX + 4]
-                .copy_from_slice(&[pad_q.x, pad_q.y, pad_q.z, pad_q.w]);
-            state.aux_f32[VIEW_REF_AUX + 4] = 1.0;
         }
     } else {
         state.aux_f32[16] = 0.0;
@@ -1134,6 +1078,11 @@ pub(crate) fn compute_gyro_3dof(
     // captured gravity turns with it, or it would pull the tilt back to where
     // the old heading had it.
     while state.aux_f32.len() < 30 { state.aux_f32.push(0.0); }
+    let neutral_now = params
+        .get("_automap_device_id")
+        .and_then(|v| v.as_str())
+        .and_then(|d| dev_sigs.get_pin(&d, &ORIENT_NEUTRAL_DEV_PIN))
+        .is_some_and(|s| s.as_bool());
     if neutral_now {
         state.aux_f32[17..21].fill(0.0);
         let q_model = glam::Quat::from_xyzw(
@@ -1215,17 +1164,23 @@ pub(crate) fn compute_gyro_3dof(
     // Orient's aim is the pad's turn about gravity and its own pitch, added
     // up from the last neutral: the same numbers the pointer moves by, so the
     // dot, the trail and the mouse are one thing. A Reset, or Auto re-centre,
-    // makes the pose as it is the neutral reference at once and moves the
-    // pointer nowhere.
+    // retakes the heading at the pose as it stands - the world frame turns
+    // about gravity, tilt and roll untouched (gravity's the measurable axis)
+    // and the aim starts on the nose: heading 0, elevation the nose's own
+    // height - so the model, the dot and the pointer are all on the nose at
+    // the new neutral, and the pointer is moved nowhere.
     //
     // World's preview is the pad as gravity holds it, and the dot its nose:
     // the hand's whole gesture, at any tilt - a yaw at the pole circles the
     // pole. The 2D output is untouched, World's own camera maths; the dot
     // shows the pad the hand moves, not the two numbers the game adds up.
-    let orient_aim = orient_now.map(|_| {
+    let orient_aim = orient_now.map(|(_, el, _)| {
         let mut nose = NoseAim::load(&state.aux_f32[ORIENT_AUX..]);
         if q_reset_edge || neutral_now {
-            nose.aim_at();
+            let mut fusion = GravityFusion::load(&state.aux_f32[FUSION_AUX..]);
+            fusion.reanchor_heading();
+            fusion.store(&mut state.aux_f32[FUSION_AUX..]);
+            nose.aim_at(el);
             nose.store(&mut state.aux_f32[ORIENT_AUX..]);
         }
         let (h, e) = nose.aim();
@@ -1371,9 +1326,7 @@ pub const GYRO_AIM_OUT: usize = 7;
 /// the pad as the output has it: a quaternion, canonical (forward, left, up), in
 /// the hold's frame - its nose on the aim, rolled as gravity says. The preview
 /// draws the pad from it (the hold turned by it). Orient and World publish the
-/// pad as gravity holds it, the real controller, nose and all - and Reset makes
-/// the pose it finds that pad's neutral, so the model shows the pad as the hand
-/// holds it now, not as it lay when the device connected.
+/// pad as gravity holds it, the real controller, nose and all.
 pub const GYRO_VIEW_OUT: usize = 8;
 
 /// Where in `aux_f32` the aim is kept: x, y, base x, then the pose kind and
@@ -2071,7 +2024,7 @@ mod orientation_frame_tests {
 
 #[cfg(test)]
 mod aim_tests {
-    use super::{compute_gyro_3dof, pose_angles, wrap180, ORIENT_AUX, GYRO_AIM_OUT, GYRO_VIEW_OUT};
+    use super::{compute_gyro_3dof, pose_angles, wrap180, GYRO_AIM_OUT, GYRO_VIEW_OUT};
     use crate::NodeState;
     use flexinput_core::{BusMap, Signal};
     use glam::{Quat, Vec3};
@@ -2249,6 +2202,86 @@ mod aim_tests {
         (d + 180.0).rem_euclid(360.0) - 180.0
     }
 
+    // The one desync a Reset can cure, and the only axis gravity leaves
+    // open: heading. The fusion's world is captured when the device
+    // connects, so a pad connected on the table and picked up wears that
+    // connection pose forever, and a Reset that only zeroed the aim left
+    // the number of that pose standing between pointer and pad. A Reset
+    // now retakes the heading at the pose as it stands - the model sits
+    // facing forward, tilted as the hand holds it, tilt and roll being
+    // gravity's to keep - and the aim starts on the nose there: heading 0,
+    // elevation the nose's own height. Dot, trail and mouse land on the
+    // tip at the new neutral, the pointer moved nowhere.
+    #[test]
+    fn a_reset_retakes_the_heading_and_lands_on_the_nose() {
+        let mut pad = Pad::new(&[("axis", json!("orient"))]);
+        // The pad picked up: nose 45° up, then a 30° turn about its own
+        // normal, and settled: the nose stands off to the side, wearing the
+        // heading the fusion's world has carried since connection.
+        pad.turn(NOSE_UP, 45.0, 300.0);
+        pad.turn(YAW_RIGHT, 30.0, 200.0);
+        pad.hold_still(0.5);
+        let (hx, hy) = {
+            let v = pose_angles(pad.view());
+            (v.x, v.y)
+        };
+        assert!(hx > 15.0, "the connection heading stands between the pad and forward: {hx}");
+        // Reset: the heading is retaken at the pose as it stands.
+        pad.tick(Vec3::ZERO, true);
+        pad.hold_still(0.3);
+        let v = pose_angles(pad.view());
+        assert!(v.x.abs() < 2.0, "the heading retaken to forward: {v:?}");
+        assert!((v.y - hy).abs() < 1.5, "the tilt stays as gravity holds it: {v:?} vs {hy}");
+        // The aim starts on the nose: heading 0, elevation the nose's height.
+        let (h, e) = pad.aim();
+        assert!(
+            (h - v.x).abs() < 2.0 && (e - v.y).abs() < 2.0,
+            "the dot rides the nose at the new neutral: dot ({h}, {e}), nose ({}, {})",
+            v.x, v.y
+        );
+        // And from there the pointer reads the pad's turns from zero, the
+        // chart's own account: a 20° yaw at this elevation moves the pointer
+        // by its share about gravity (cos of the nose's height, which the
+        // pose's homing is easing from 38° to 45° under way), the elevation
+        // is the pad's own pitch and moves not at all, and the model's nose
+        // cones whole. The shares are the mode's design - the twist test
+        // pins the same.
+        let (h0, e0) = pad.aim();
+        pad.turn(YAW_RIGHT, 20.0, 200.0);
+        pad.hold_still(0.3);
+        let (h, e) = pad.aim();
+        assert!(
+            h - h0 > 12.0 && h - h0 < 20.0 * e0.to_radians().cos() + 1.0,
+            "the pointer takes the yaw's gravity share: {h} from {h0} at elevation {e0}"
+        );
+        assert!((e - e0).abs() < 1.0, "a yaw about the vertical pitches the pad nothing: {e} from {e0}");
+        let v = pose_angles(pad.view());
+        assert!(v.x > 15.0, "the model's nose cones whole: {v:?}");
+    }
+
+    // Auto re-centre retakes the heading the same way, at the pose the
+    // resting pad is in: the pointer lands on the nose, sending nothing of
+    // its own, and the tilt is left exactly as gravity holds it.
+    #[test]
+    fn auto_recenter_retakes_the_heading_onto_the_nose() {
+        let mut pad = Pad::new(&[("axis", json!("orient")), ("orient_auto_recenter", json!(true))]);
+        pad.turn(NOSE_UP, 40.0, 300.0);
+        pad.turn(YAW_RIGHT, 25.0, 200.0);
+        pad.hold_still(0.5);
+        let hy = pose_angles(pad.view()).y;
+        // Idle past the threshold: the retake settles in, the pad rests.
+        pad.hold_still(4.0);
+        let v = pose_angles(pad.view());
+        assert!(v.x.abs() < 2.0, "the heading retaken at the pose as it stands: {v:?}");
+        assert!((v.y - hy).abs() < 1.5, "the tilt gravity holds, untouched: {v:?} vs {hy}");
+        let (h, e) = pad.aim();
+        assert!(
+            (h - v.x).abs() < 2.0 && (e - v.y).abs() < 2.0,
+            "the pointer landed on the nose: dot ({h}, {e}), nose ({}, {})",
+            v.x, v.y
+        );
+    }
+
     // Just connected and lying flat, a pad's gyro reads a turn it isn't making
     // until its calibration settles. The pointer is the gyro's sum - the
     // mouse: the phantom turn moves the mouse (the gyro said so), and when
@@ -2422,51 +2455,6 @@ mod aim_tests {
         // And from there it adds up again.
         pad.turn(YAW_RIGHT, 20.0, 200.0);
         assert!(near(pad.aim(), (20.0, 0.0), 0.5), "{:?}", pad.aim());
-    }
-
-    // A pad connected lying on the table and picked up: the fusion measures
-    // from the table, and the preview's pad wears that pose forever, however
-    // many Resets. A Reset takes the pose as it stands for the neutral: the
-    // model sits upright at once, and a body turn reads as itself on it -
-    // roll, pitch and yaw exactly those, never a mix of the others (the
-    // world-frame turn conjugated a body turn into a mix whenever the
-    // reference was held at a tilt).
-    #[test]
-    fn a_reset_re_neutrals_the_preview_pad() {
-        let mut pad = Pad::new(&[("axis", json!("orient"))]);
-        // The pad picked up: nose 45° up from the table, and settled.
-        pad.turn(NOSE_UP, 45.0, 300.0);
-        pad.hold_still(0.5);
-        let off = pad.view().angle_between(pad.q).to_degrees();
-        assert!(off < 1.0, "the preview wears the pad's pose: {off}° off");
-        // Reset: that pose is the neutral now, and the pad on the preview
-        // sits where the hand holds it.
-        pad.tick(Vec3::ZERO, true);
-        pad.hold_still(0.2);
-        let v = pose_angles(pad.view());
-        assert!(v.x.abs() < 1.0 && v.y.abs() < 1.0 && v.z.abs() < 1.0, "the pad on the preview sits neutral: {v:?}");
-        // A body yaw reads whole: heading 20°, pitch and roll be.
-        pad.turn(YAW_RIGHT, 20.0, 200.0);
-        pad.hold_still(0.3);
-        let v = pose_angles(pad.view());
-        assert!((v.x.abs() - 20.0).abs() < 2.0, "the body yaw reads whole: {v:?}");
-        assert!(v.y.abs() < 2.0 && v.z.abs() < 2.0, "and nothing else moves: {v:?}");
-        // The pointer is the nose's travel, so the dot rides that nose:
-        // the same heading, no elevation. (Stepping the aim off the
-        // absolute fusion pose read only the yaw's share about the world's
-        // gravity at a tilted reset, and the dot drifted off the nose.)
-        let (h, e) = pad.aim();
-        assert!(
-            (h - v.x).abs() < 2.0 && (e - v.y).abs() < 2.0,
-            "the dot rides the model's nose: dot ({h}, {e}), nose ({}, {})",
-            v.x, v.y
-        );
-        // A body roll reads whole too, the yaw still on it.
-        pad.turn(ROLL_RIGHT, 30.0, 200.0);
-        pad.hold_still(0.3);
-        let v = pose_angles(pad.view());
-        assert!((v.z.abs() - 30.0).abs() < 2.0, "the body roll reads whole: {v:?}");
-        assert!((v.x.abs() - 20.0).abs() < 2.0 && v.y.abs() < 2.0, "the yaw stays, nothing else moves: {v:?}");
     }
 
     // Orient pays out every turn the pad makes, on any path: rolled, pitched
@@ -2736,11 +2724,12 @@ mod aim_tests {
 
     // Orient's Edge turn goes by the pointer, as the preview shows it: the
     // mouse's distance from the neutral a Reset made. Reset pointing 20°
-    // down: the nose level - 20° of pitch from the Reset, the pointer 20°
-    // off centre - is inside a 30° zone; 20° more (the pointer at 40°) is
-    // past it, and turns. Not by the Orientation output, which measures from
-    // the pad as it was at the Reset: the pointer is the preview's dot, the
-    // trail and the mouse - one sum, and the edge comes where it is.
+    // down: the pointer lands on the nose there - 20° off centre, inside a
+    // 30° zone; nose back to level, 0°; 20° up, 20°; and 40° up the pointer
+    // is 40° from neutral - past the zone - and turns. Not by the
+    // Orientation output, which measures from the pad as it was at the
+    // Reset: the pointer is the preview's dot, the trail and the mouse - one
+    // sum, and the edge comes where it is.
     #[test]
     fn orient_edge_turn_goes_by_the_pointer_as_shown() {
         let mut pad = Pad::new(&[
@@ -2757,6 +2746,10 @@ mod aim_tests {
         pad.turn(NOSE_UP, -20.0, 200.0);
         pad.tick(Vec3::ZERO, true);
         pad.hold_still(0.3);
+        assert!(y(&pad).abs() < 1e-4, "the pointer on the nose, 20° from neutral, is inside the zone: {}", y(&pad));
+        pad.turn(NOSE_UP, 20.0, 200.0);
+        pad.hold_still(0.3);
+        assert!(y(&pad).abs() < 1e-4, "nose level, pointer at neutral: {}", y(&pad));
         pad.turn(NOSE_UP, 20.0, 200.0);
         pad.hold_still(0.3);
         assert!(y(&pad).abs() < 1e-4, "the pointer 20° from neutral is inside the zone: {}", y(&pad));

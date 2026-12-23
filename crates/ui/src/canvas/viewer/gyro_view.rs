@@ -303,10 +303,14 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
     let h = heading_of(v.pose.unwrap_or(glam::Quat::IDENTITY), &v.proj);
     // Orient's Edge turn goes by the nose as the pad is drawn (the view), as the engine's does.
     let orient_view = v.view.filter(|_| v.proj.axis == "orient" && v.pose.is_some());
-    // Orient's dot rides the engine's aim chart (`GYRO_AIM_OUT`): heading and
-    // carried elevation, from the heading's zero - the pointer's own numbers,
-    // so the dot, its trail and the mouse it drives never part. Without a
-    // running engine, the nose of the drawn pad stands in.
+    // The engine's aim chart (`GYRO_AIM_OUT`): heading and carried elevation,
+    // from the heading's zero - the pointer's own numbers, the sums the mouse
+    // is driven by and Edge turn measures. The visible dot is not this chart:
+    // it rides the drawn pad's nose below, so what the eye sees on the sphere
+    // is where the pad points, at any crossing; the chart's own account of
+    // the same turns (heading about gravity, the pad's own pitch) is the
+    // pointer's path, which the shaped output streams across the screen, and
+    // the two part at the hemisphere crossings and over the top.
     let orient_aim = orient_view.and_then(|_| v.aim);
     // A computed pose turns by the 3D rot x, so Edge turn divides it back out of the pose and
     // its own turn is drawn turned by it; a device's own pose is physical, and so is the view.
@@ -318,11 +322,8 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
                 let d = match orient_aim {
                     Some(a) => glam::Vec2::new(a.x, a.y),
                     None => {
-                        let sign = |b: bool| if b { -1.0 } else { 1.0 };
-                        glam::Vec2::new(
-                            (-n.y).atan2(n.x).to_degrees() * sign(v.proj.inv[0]),
-                            n.z.clamp(-1.0, 1.0).asin().to_degrees() * sign(v.proj.inv[1]),
-                        )
+                        let (p, _) = orient_nose_dot(view, v.proj.inv);
+                        glam::Vec2::new(p.x, p.y)
                     }
                 };
                 (d, n)
@@ -336,20 +337,16 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
     // turn is the world turning past it (`Output::world`).
     let world = (egui::vec2(trace.offset.x, trace.offset.y) * scale, trace.shown);
     let (out, base_x) = match (v.proj.axis, v.view.filter(|_| v.pose.is_some()), v.aim.filter(|_| v.pose.is_some())) {
-        // Orient: the engine's aim chart - heading and carried elevation, from
-        // the heading's zero - the pointer's own numbers, so the dot, its
-        // trail and the mouse never part. The chart carries the elevation
-        // past straight up, upside down with the pad, and measures the heading
-        // in the pad's own right: over the top, the pad's right sends the dot
-        // right. Without a running engine, the nose of the drawn pad stands in.
+        // Orient: the dot rides the drawn pad's nose - azimuth about gravity
+        // and elevation, the pointing as the model wears it - so the dot, its
+        // trail and the pad are one, at the hemisphere crossings, over the
+        // top and rolled. The pointer itself is the engine's chart (heading
+        // about gravity, the pad's own pitch carried past 90): the shaped
+        // output streams by that, and the dot shows where the pad points
+        // rather than what the camera sums. Without a drawn pad, the chart
+        // stands in.
+        ("orient", Some(view), _) => orient_nose_dot(view, v.proj.inv),
         ("orient", _, Some(a)) => (egui::vec2(a.x, a.y), a.x),
-        ("orient", Some(view), _) => {
-            let n = view * glam::Vec3::X;
-            let sign = |b: bool| if b { -1.0 } else { 1.0 };
-            let x = (-n.y).atan2(n.x).to_degrees() * sign(v.proj.inv[0]);
-            let y = n.z.clamp(-1.0, 1.0).asin().to_degrees() * sign(v.proj.inv[1]);
-            (egui::vec2(x, y), x)
-        }
         (_, _, Some(a)) => (egui::vec2(a.x, a.y), a.z),
         _ => (egui::vec2(h.out_x, h.out_y), h.base_x),
     };
@@ -391,17 +388,11 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
         set_cam(ui.ctx(), node, CAM_DEFAULT);
         // And the output back onto the pad: whatever Edge turn ran up starts over.
         ui.ctx().data_mut(|d| d.remove::<EdgeTrace>(key));
-        // The pad's neutral too: the module body turns this flag into the
-        // `view_reset` stamp, and the engine makes the pose as it stands the
-        // preview's neutral - the model re-orienting to how the pad is held,
-        // as the module's Reset input does.
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("gyro_view_reset", node.0)), true));
         moved = true;
     }
     resp.on_hover_text(
         "How this module sees the pad, and where that puts the 2D output.\n\
-         Drag to look round the pad; double-click puts the view back and\n\
-         takes the pad's pose as it stands for the neutral, as a Reset does.\n\
+         Drag to look round the pad; double-click puts the view back.\n\
          \n\
          The white pointer runs from the pad to the point on the sphere the output lands on.\n\
          The heading ring is the horizontal, in degrees: the arc along it from forward is\n\
@@ -563,6 +554,19 @@ pub(crate) struct Heading {
     pub out_y: f32,
     /// The same without roll's share - the yellow dot the pointer pivots away from.
     pub base_x: f32,
+}
+
+/// Orient's dot rides the nose of the pad as it is drawn: the azimuth about
+/// gravity and the elevation of the drawn pose's nose - the pointing the
+/// model wears, folded at the hemisphere crossings and over the top, not
+/// the pointer's chart (heading about gravity and the pad's own pitch
+/// carried past 90), which is the sums the mouse is driven by.
+fn orient_nose_dot(view: glam::Quat, inv: [bool; 3]) -> (egui::Vec2, f32) {
+    let n = view * glam::Vec3::X;
+    let sign = |b: bool| if b { -1.0 } else { 1.0 };
+    let x = (-n.y).atan2(n.x).to_degrees() * sign(inv[0]);
+    let y = n.z.clamp(-1.0, 1.0).asin().to_degrees() * sign(inv[1]);
+    (egui::vec2(x, y), x)
 }
 
 pub(crate) fn heading_of(pose: glam::Quat, proj: &GyroProjection) -> Heading {
@@ -1169,9 +1173,27 @@ mod tests {
         assert!((held(hold, turned).angle_between(hold) - 0.4).abs() < 1e-3, "turning it turns the pad from the hold");
     }
 
+    // Orient's visible dot rides the drawn pad's nose, not the pointer's
+    // chart. Pitched 130° over the top: the integrator carries the pad's own
+    // pitch on up (130, upside down with the pad) while the nose comes back
+    // down the far side - 50° up, pointing behind. The dot is on the nose:
+    // 50° up, 180° round; and a world yaw right of 30° sends it whole with
+    // the nose, across the back and onto the other side.
     #[test]
-    fn each_mode_reads_the_rates_it_projects() {
-        assert!(proj("pitch_yaw", 0.0, [false; 3]).reads(Rate::Yaw));
+    fn the_orient_dot_rides_the_drawn_nose_over_the_top() {
+        let over = glam::Quat::from_rotation_y(-130f32.to_radians());
+        let (d, base) = orient_nose_dot(over, [false; 3]);
+        assert!((d.y - 50.0).abs() < 0.05, "the nose is back up at 50°: {d}");
+        assert!((d.x.abs() - 180.0).abs() < 0.05, "pointing behind: {d}");
+        assert!((base - d.x).abs() < 1e-6);
+        let turned = glam::Quat::from_rotation_z(-30f32.to_radians()) * over;
+        let (d2, _) = orient_nose_dot(turned, [false; 3]);
+        assert!((d2.y - 50.0).abs() < 0.05, "a yaw about gravity keeps the height: {d2}");
+        assert!((d2.x + 150.0).abs() < 0.05, "the nose swung right, the dot with it, over the back: {d2}");
+    }
+
+    #[test]
+    fn each_mode_reads_the_rates_it_projects() {        assert!(proj("pitch_yaw", 0.0, [false; 3]).reads(Rate::Yaw));
         assert!(!proj("pitch_yaw", 0.0, [false; 3]).reads(Rate::Roll), "no roll share, no roll");
         assert!(proj("pitch_yaw", 0.5, [false; 3]).reads(Rate::Roll));
         assert!(proj("pitch_roll", 0.0, [false; 3]).reads(Rate::Roll));

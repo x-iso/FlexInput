@@ -138,6 +138,24 @@ impl GravityFusion {
         (self.grav.length_squared() > 1e-12).then(|| self.grav.normalize())
     }
 
+    /// Take the pose as it stands for the neutral heading: turn the world
+    /// frame about gravity until the nose faces forward. Tilt and roll ride
+    /// the accelerometer's word on gravity and stay exactly as they are -
+    /// heading is the one thing gravity can never measure (a pad flat on
+    /// the table reads the same turned to the wall as to the window), and
+    /// the one thing a Reset can retake. Gravity is untouched: the turn is
+    /// about the vertical itself, and the orientation carries it to gravity
+    /// unchanged. A nose at straight up or straight down has no heading to
+    /// retake: it is left as it stands.
+    pub fn reanchor_heading(&mut self) {
+        let n = self.quat * Vec3::X;
+        if n.x * n.x + n.y * n.y < 1e-6 {
+            return;
+        }
+        let az = n.y.atan2(n.x);
+        self.quat = (Quat::from_rotation_z(-az) * self.quat).normalize();
+    }
+
     /// Kept in a node's `aux_f32` (the 3DOF module's state is a flat array).
     pub fn load(s: &[f32]) -> Self {
         let q = Quat::from_xyzw(s[7], s[8], s[9], s[10]);
@@ -196,9 +214,11 @@ pub(crate) const NOSE_AIM_LEN: usize = 3;
 /// as World takes it, and about the pad's own pitch not at all. The preview's
 /// pad is the pad as gravity holds it, and the dot rides the aim: the mouse,
 /// the dot and its trail are the same added-up numbers, so they cannot part -
-/// no cap, no debt, no singularity, and no reset: a Reset, or Auto re-centre,
-/// takes the pose as it stands for the neutral reference at once and moves the
-/// pointer nowhere (ease-in belongs to steering modes, never to a pointer).
+/// no cap, no debt, no singularity. A Reset, or Auto re-centre, retakes the
+/// heading at the pose as it stands (the world frame turns with
+/// [`GravityFusion::reanchor_heading`]) and starts the aim on the nose there:
+/// heading 0, elevation the nose's height, the pointer moved nowhere
+/// (ease-in belongs to steering modes, never to a pointer).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct NoseAim {
     /// The pad's turn about gravity, degrees right +, added up: World's own
@@ -241,11 +261,14 @@ impl NoseAim {
         (self.h, self.e)
     }
 
-    /// Start over at neutral: the pose as it is taken as the reference, the
-    /// aim with it. Moves nothing (the pointer is a mouse: what a Reset buys
-    /// is that the pad's turns from here read from zero).
-    pub fn aim_at(&mut self) {
-        *self = NoseAim { h: 0.0, e: 0.0, valid: true };
+    /// Start over at the neutral the Reset made: heading 0 (the world
+    /// frame turns with [`GravityFusion::reanchor_heading`], so the nose
+    /// faces forward from here) and the elevation at the nose's own height
+    /// `e`, so the aim sits on the nose at the new neutral and moves
+    /// nothing (the pointer is a mouse: what a Reset buys is that the
+    /// pad's turns from here read from there).
+    pub fn aim_at(&mut self, e: f32) {
+        *self = NoseAim { h: 0.0, e, valid: true };
     }
 
     /// One tick: the pad's orientation (held to gravity) is `q`, the gyro
@@ -255,7 +278,9 @@ impl NoseAim {
     /// the aim has just started (and moved nowhere).
     pub fn step(&mut self, q: Quat, gyro_dps: Vec3, dt: f32, hold: Option<Quat>) -> (f32, f32, bool) {
         if !self.valid {
-            self.aim_at();
+            // The first sample: start on the nose, not below it.
+            let n = q * Vec3::X;
+            self.aim_at((-n.z).clamp(-1.0, 1.0).asin().to_degrees());
             return (0.0, 0.0, true);
         }
         // Rates, each in its own one basis: the gyro reads in the pad's
@@ -394,7 +419,7 @@ mod tests {
         let mut q = Quat::IDENTITY;
         settle(&mut f, q, 0.5);
         let mut aim = NoseAim::default();
-        aim.aim_at(); // the flat pose, taken as neutral
+        aim.aim_at(0.0); // the flat pose, taken as neutral
         // The pad's turn about gravity, read off the gyro in the world's
         // frame: the heading is this exactly, at every tilt.
         let mut yaw = 0.0f32;
@@ -461,7 +486,7 @@ mod tests {
     #[test]
     fn the_aim_carries_over_the_top_without_a_jump() {
         let mut aim = NoseAim::default();
-        aim.aim_at();
+        aim.aim_at(0.0);
         // Flat, then straight up past 90 and on to 130, about the pad's right.
         let axis = Vec3::NEG_Y; // nose up, about the pad's own right
         let dt = 1.0 / 60.0;

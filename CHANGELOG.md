@@ -353,15 +353,35 @@ every pin the
 
 ### Fixed
 
-- **A Reset re-centred the pad on the 3DOF preview.** Orient and World draw the
-  pad as gravity holds it, and the fusion measures from the pose the device had
-  when it connected: a pad connected lying on the table and picked up kept
-  wearing that table pose, and neither the module's Reset input, Panic, a Set
-  Neutral Forward, Auto re-center nor the view's own reset moved it. A Reset now
-  takes the pose as it stands for the preview's neutral - the model sits upright
-  in the hand at once, the hand's roll, pitch and yaw read as exactly those, and
-  Orient's pointer (the dot, its trail and the mouse it drives) rides the nose
-  through the new neutral - and the visualiser's double-click asks for the same.
+- **A Reset retakes Orient's heading, and lands the pointer on the nose.**
+  The gravity fusion measures the pad's tilt against the frame captured when
+  the device connects - pitch and roll are gravity's, and gravity keeps them
+  honest - but heading is the axis gravity can never measure: a pad flat on
+  the table reads exactly the same turned to the wall as to the window. That
+  connection frame lived forever: a pad connected on the table and picked up
+  wore it, and a Reset that only zeroed the pointer's sum left the number of
+  that pose standing between the pointer, the preview's dot and the pad. A
+  Reset (and Panic, Set Neutral Forward, and Auto re-centre once the pad has
+  lain still three seconds) now retakes the heading at the pose as it
+  stands: the world frame turns about gravity until the nose faces forward,
+  the model sits upright in the hand at once, and the pointer's sum starts
+  on the nose there - heading 0, elevation the nose's own height - sending
+  nothing of its own (the pointer is a mouse: what a Reset buys is that the
+  pad's turns from here read from there). Tilt and roll are untouched, being
+  the accelerometer's to hold; a nose at straight up has no heading to
+  retake and is left as it stands.
+- **The 3DOF preview's Orient dot rides the pad's nose.** It rode the
+  pointer's chart - heading about gravity and the pad's own pitch carried
+  past 90, the sums the mouse is driven by - and at the hemisphere crossings
+  and over the top that chart visibly parts from where the pad points (the
+  integrator carries on while the nose comes back down the far side), which
+  read as a dot desyncing from a model that tracked correctly. The dot, its
+  trail and the guides now ride the drawn pad's nose - azimuth about
+  gravity and elevation, the pointing as the model wears it, folded at the
+  crossings - the same picture World shows. The pointer's chart stays what
+  it was: the sums the output streams by and Edge turn measures; dot and
+  pointer part at the crossings, which is what the shaped output does on
+  screen anyway.
 - **The overlay toolbars' Inspector strip overflowed its panel.** The strip
   measures how wide its sections want, and the panel clamped the answer at
   seven-tenths of the screen; a selection with settings past that drew text
