@@ -359,8 +359,9 @@ every pin the
   wearing that table pose, and neither the module's Reset input, Panic, a Set
   Neutral Forward, Auto re-center nor the view's own reset moved it. A Reset now
   takes the pose as it stands for the preview's neutral - the model sits upright
-  in the hand at once and turns from there - and the visualiser's double-click
-  asks for the same.
+  in the hand at once, the hand's roll, pitch and yaw read as exactly those, and
+  Orient's pointer (the dot, its trail and the mouse it drives) rides the nose
+  through the new neutral - and the visualiser's double-click asks for the same.
 - **The overlay toolbars' Inspector strip overflowed its panel.** The strip
   measures how wide its sections want, and the panel clamped the answer at
   seven-tenths of the screen; a selection with settings past that drew text
