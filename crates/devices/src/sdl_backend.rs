@@ -2013,7 +2013,7 @@ mod delivery_tests {
         let which = unsafe { SDL_AttachVirtualJoystick(&desc) };
         assert_ne!(which.0, 0, "virtual joystick attached");
         let id: JoystickId = which.0.into();
-        let mut pad = state.gamepad_subsystem.open(id).expect("opens as a gamepad");
+        let pad = state.gamepad_subsystem.open(id).expect("opens as a gamepad");
         pad.sensor_set_enabled(SensorType::Gyroscope, true).expect("gyro on");
         pad.sensor_set_enabled(SensorType::Accelerometer, true).expect("accel on");
         // SAFETY: SDL hands the open joystick out for this id, and it stays open

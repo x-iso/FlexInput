@@ -1150,7 +1150,7 @@ mod title_bar_shots {
             };
             // Hover frame: the bar's drag response enters `id_at` (egui
             // computes `hovered` from last frame's rects), then press.
-            ctx.run(frame(vec![egui::Event::PointerMoved(pos)]), draw);
+            let _ = ctx.run(frame(vec![egui::Event::PointerMoved(pos)]), draw);
             let out = ctx.run(
                 frame(vec![
                     egui::Event::PointerMoved(pos),
