@@ -126,6 +126,11 @@ fn default_output_sync_phase() -> f32 { 0.5 }
 fn default_true() -> bool { true }
 fn default_deadzone() -> f32 { 0.1 }
 fn default_gyro_mult() -> f32 { 1.0 }
+/// The connect-time gyro neutral prompt's lay-down countdown: shortest and
+/// longest it can be set to, and its default.
+pub const GYRO_NEUTRAL_SECS_MIN: f32 = 3.0;
+pub const GYRO_NEUTRAL_SECS_MAX: f32 = 20.0;
+fn default_gyro_neutral_secs() -> f32 { GYRO_NEUTRAL_SECS_MIN }
 // 100, not 1: the sink multiplies raw per-tick deltas, and at ×1 the cursor
 // barely moves — first-run users read that as "mouse output doesn't work".
 fn default_mouse_sens() -> f32 { 100.0 }
@@ -328,6 +333,17 @@ pub struct AppSettings {
     /// Default `gyro_multiplier` param applied to newly-added device.source nodes.
     #[serde(default = "default_gyro_mult")]
     pub default_gyro_mult: f32,
+    /// Whether a pad that connects gets its gyro neutral state measured: the
+    /// overlay asks it to lie flat, and the measured rest becomes its
+    /// calibration / warm-up state (`warmup_overlay`). Off: no prompt at
+    /// connect and no calibration from it.
+    #[serde(default = "default_true")]
+    pub gyro_neutral_on_connect: bool,
+    /// How long the connect-time prompt counts down for the pad to be laid
+    /// flat, seconds; its fuse. The measurement itself is a fixed 3 s flat
+    /// stretch. [`GYRO_NEUTRAL_SECS_MIN`] ..= [`GYRO_NEUTRAL_SECS_MAX`].
+    #[serde(default = "default_gyro_neutral_secs")]
+    pub gyro_neutral_secs: f32,
     /// Default `mouse_sensitivity` param applied to newly-added keymouse sinks.
     #[serde(default = "default_mouse_sens")]
     pub default_mouse_sensitivity: f32,
@@ -1135,6 +1151,8 @@ impl Default for AppSettings {
             device_nodes_default_collapsed: true,
             default_stick_deadzone: 0.1,
             default_gyro_mult: 1.0,
+            gyro_neutral_on_connect: true,
+            gyro_neutral_secs: GYRO_NEUTRAL_SECS_MIN,
             default_mouse_sensitivity: 100.0,
             default_rumble_floor: default_rumble_floor(),
             default_rumble_max: default_rumble_max(),

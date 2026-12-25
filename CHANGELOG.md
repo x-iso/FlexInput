@@ -7,6 +7,23 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Added
 
+- **The connect-time gyro neutral measure is yours to keep.** Settings →
+  Controllers ends with **Gyro neutral at connect**: a checkbox and a slider.
+  The pad that joins and is asked to lie flat — the measurement that becomes
+  its static calibration, and its point on a warm-up profile's cold→warm curve
+  when its model has one — can now be turned off entirely: no prompt over the
+  game when a controller connects, and no calibration taken from it. The pad
+  joins on its saved calibration; *Calibrate Gyro* and *warm-up learn* stay
+  available by hand. The slider sets the prompt's **lay-down countdown**, 3 to
+  20 seconds (3 by default): the time the prompt counts down for the
+  controller to be put on the table once it connects. The countdown is only
+  for that detection — the moment the pad is felt lying still it stops, and
+  the gyro measure itself runs its fixed 3 s of flatness to the end, however
+  late in the countdown the pad went down. A pad that is never laid flat
+  within the countdown gives up and the pad joins on its saved calibration.
+  Unticking mid-session cancels a
+  prompt running at that moment, releases the pad's gated gyro, and drops the
+  live warm-up model measured this session, so ticking it back asks afresh.
 - **Copy, Cut, Paste and Clear, on the canvas.** Right-clicking empty canvas - the
   menu that adds a module - ends with the clipboard's four: **Copy selected** and
   **Cut selected**, greyed while nothing is selected, then **Paste** and **Clear

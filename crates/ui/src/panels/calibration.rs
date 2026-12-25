@@ -4010,13 +4010,27 @@ fn warmup_section(
         if let Some(st) = flexinput_engine::eval::warmup_state(dev_id) {
             instruct_line(ui, &[(true, &format!("now {:.0}% warm", st * 100.0))]);
         } else {
-            instruct_line(
-                ui,
-                &[(
-                    false,
-                    "applied at connect: lay the pad down once when it joins",
-                )],
-            );
+            let cn = crate::warmup_overlay::connect_neutral(ui.ctx());
+            if cn.enabled {
+                instruct_line(
+                    ui,
+                    &[(
+                        false,
+                        &format!(
+                            "applied at connect: lay it down within {:.0} s when it joins · 3 s measured",
+                            cn.secs,
+                        ),
+                    )],
+                );
+            } else {
+                instruct_line(
+                    ui,
+                    &[(
+                        false,
+                        "connect-time measure is off · Settings ▸ Controllers",
+                    )],
+                );
+            }
         }
     } else {
         instruct_line(

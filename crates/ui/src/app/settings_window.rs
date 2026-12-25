@@ -1674,6 +1674,64 @@ impl FlexInputApp {
             *dirty = true;
         }
         form_note(ui, "Off by default. Turn on to test patches against your own virtual output (loopback).");
+
+        form_subheading(ui, "Gyro neutral at connect");
+        if form_check(ui, "On connect", true, &mut self.settings.gyro_neutral_on_connect,
+            "Measure the pad's gyro neutral state",
+            "When a gyro pad connects, the overlay asks it to lie flat and measures its\n\
+             resting gyro once: that rest becomes the pad's static calibration, and its\n\
+             place on a warm-up profile's cold→warm curve when its model has one. Off:\n\
+             no prompt at connect, no calibration from it — the pad joins on its saved\n\
+             calibration. You can still run Calibrate Gyro and warm-up learn by hand.")
+            .changed()
+        {
+            *dirty = true;
+        }
+        ui.add_enabled_ui(self.settings.gyro_neutral_on_connect, |ui| {
+            form_row(ui, "Lay-down countdown", "How long the prompt counts down for the pad to be laid flat before it gives up. The measurement itself is a fixed 3 s of flat stillness.", |ui| {
+                let r = ui.add(
+                    egui::Slider::new(
+                        &mut self.settings.gyro_neutral_secs,
+                        settings::GYRO_NEUTRAL_SECS_MIN..=settings::GYRO_NEUTRAL_SECS_MAX,
+                    )
+                    .integer()
+                    .suffix(" s")
+                    .show_value(false)
+                    .clamping(egui::SliderClamping::Always),
+                );
+                if r.changed() {
+                    self.settings.gyro_neutral_secs =
+                        self.settings.gyro_neutral_secs.clamp(
+                            settings::GYRO_NEUTRAL_SECS_MIN,
+                            settings::GYRO_NEUTRAL_SECS_MAX,
+                        );
+                    *dirty = true;
+                }
+                if slider_double_clicked(&r) {
+                    self.settings.gyro_neutral_secs = settings::GYRO_NEUTRAL_SECS_MIN;
+                    *dirty = true;
+                }
+                if form_value(
+                    ui,
+                    egui::DragValue::new(&mut self.settings.gyro_neutral_secs)
+                        .range(
+                            settings::GYRO_NEUTRAL_SECS_MIN..=settings::GYRO_NEUTRAL_SECS_MAX,
+                        )
+                        .fixed_decimals(0)
+                        .suffix(" s"),
+                )
+                .changed()
+                {
+                    self.settings.gyro_neutral_secs =
+                        self.settings.gyro_neutral_secs.clamp(
+                            settings::GYRO_NEUTRAL_SECS_MIN,
+                            settings::GYRO_NEUTRAL_SECS_MAX,
+                        );
+                    *dirty = true;
+                }
+            });
+        });
+        form_note(ui, "The seconds the prompt gives you to put the controller on the table when it connects. Once it lies still, 3 s of that is measured into the calibration — so the shortest countdown only works when the pad is already flat.");
     }
 
     /// Warning box at the top of "Hide controllers" while the HidHide driver

@@ -2206,6 +2206,27 @@ impl eframe::App for FlexInputApp {
         // drops its model, so a reconnect measures fresh.
         {
             puffin::profile_scope!("warmup_match");
+            // Publish the connect-time measurement's settings, for the
+            // Calibration window to say where each pad stands.
+            crate::warmup_overlay::set_connect_neutral(
+                ctx,
+                crate::warmup_overlay::ConnectNeutral {
+                    enabled: self.settings.gyro_neutral_on_connect,
+                    secs: self.settings.gyro_neutral_secs,
+                },
+            );
+            // Off (Settings ▸ Controllers): no prompt when a pad joins and no
+            // calibration from it. A prompt running when the box is unticked
+            // is cancelled (its end releases the pad's gyro gate), and pads
+            // measured this session give up their live warm-up model — so
+            // re-enabling measures them afresh.
+            if !self.settings.gyro_neutral_on_connect {
+                crate::warmup_overlay::cancel_match(ctx);
+                for id in self.warmup_handled.drain() {
+                    flexinput_engine::eval::unregister_warmup(&id);
+                }
+                self.warmup_seen.clear();
+            } else {
             /// How long a pad must be here and streaming before its connect-time
             /// measurement may start, so a pad that is merely flickering into the
             /// list is not measured off a half-open handle. Not applied to a pad being
@@ -2244,6 +2265,7 @@ impl eframe::App for FlexInputApp {
                         &d.id,
                         &ty,
                         true,
+                        self.settings.gyro_neutral_secs as f64,
                     );
                     continue;
                 }
@@ -2276,6 +2298,7 @@ impl eframe::App for FlexInputApp {
                     &d.id,
                     &ty,
                     false,
+                    self.settings.gyro_neutral_secs as f64,
                 );
             }
             self.warmup_handled.retain(|id| {
@@ -2285,6 +2308,7 @@ impl eframe::App for FlexInputApp {
                 }
                 live
             });
+            }
         }
         // The 3D viewer picks a model from the device id, which names no
         // product for an SDL pad (a Steam Controller is `sdl:generic:…`), so

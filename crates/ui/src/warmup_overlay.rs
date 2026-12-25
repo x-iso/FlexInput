@@ -75,10 +75,19 @@ pub(crate) const DOWN_GIVE_UP_S: f64 = 120.0;
 /// The whole capture's cap: past it, a pad that never converged is reported
 /// as unstabilised and nothing is saved.
 pub(crate) const LEARN_MAX_S: f64 = 20.0 * 60.0;
-/// The connect-time measurement gives up if the pad is never laid down.
+/// The lay-flat window the connect-time neutral measure takes: the pad must
+/// lie still this long, and its resting gyro is read off that stretch. Fixed
+/// at 3 s — short enough that a pad picked up and set down measures inside
+/// the prompt's countdown.
+pub(crate) const MATCH_MEASURE_S: f64 = 3.0;
+/// The connect-time prompt's fuse: how long it may ask for the pad to be
+/// laid flat before giving up, measured from the prompt's start. The app
+/// sets it from settings (`gyro_neutral_secs`, 3..=20 s); this is the
+/// historical capture-path default, kept for the tests' timing.
+#[cfg(test)]
 pub(crate) const MATCH_TIMEOUT_S: f64 = 60.0;
-/// The same window for a pad with no profile: this is plain initialization
-/// calibration — the 5 s flat measurement the Calibration window's own
+/// The same fuse for a pad with no profile: this is plain initialization
+/// calibration — the flat measurement the Calibration window's own
 /// `start` takes — so the grace to put the pad down is short, and the
 /// prompt calls it calibration, not warm-up.
 pub(crate) const MATCH_INIT_TIMEOUT_S: f64 = 15.0;
@@ -122,6 +131,10 @@ struct Down {
 
 const SCOPE_S: f64 = 6.0;
 const STALL_S: f64 = 0.3;
+/// How fresh the steady samples must be to count as "the pad is on the
+/// table": the lay-down latch's window. Short enough to catch the pad the
+/// instant it settles, long enough that one still frame mid-shake doesn't.
+const LAY_REST_S: f64 = 0.75;
 
 impl Down {
     fn new(dev: String) -> Self {
@@ -171,6 +184,20 @@ impl Down {
             .find(|(t, _)| now - t <= STEADY_S)
             .is_some_and(|(t0, _)| now - t0 >= STEADY_S * 0.6);
         covered && cal::steady(&win)
+    }
+
+    /// The pad is down NOW: the last [`LAY_REST_S`] of samples are steady.
+    /// Deliberately without `still`'s coverage requirement — that gates the
+    /// measurement's start, while this only has to notice the hand letting
+    /// go, so the lay-down countdown can stop the moment the pad is placed.
+    fn at_rest_now(&self, now: f64) -> bool {
+        let win: Vec<Sample> = self
+            .recent
+            .iter()
+            .filter(|(t, _)| now - t <= LAY_REST_S)
+            .map(|(_, s)| *s)
+            .collect();
+        win.len() >= 8 && cal::steady(&win)
     }
 
     fn restart(&mut self) {
@@ -581,6 +608,8 @@ impl Default for Match {
             device_type: String::new(),
             name: String::new(),
             capture: None,
+            fuse_s: MATCH_INIT_TIMEOUT_S,
+            laid: false,
             waiting: false,
             down: Down::new(String::new()),
             started: 0.0,
@@ -744,6 +773,14 @@ struct Match {
     /// calibration, so it joins with aligned axes — and its gyro stays
     /// gated out of the patch until then.
     capture: Option<(String, WarmupCapture)>,
+    /// How long the prompt may ask for the pad to be laid flat, taken from
+    /// settings (`gyro_neutral_secs`) when the prompt starts. The fuse is
+    /// only the lay-down DETECTION window: once the pad is seen lying still
+    /// it disarms and the [`MATCH_MEASURE_S`] measurement runs to its end.
+    fuse_s: f64,
+    /// Sticky: a still stretch has been seen — the pad is on the table, the
+    /// countdown is over, and the measure is what is left.
+    laid: bool,
     down: Down,
     started: f64,
     end: Option<(f64, MatchEnd)>,
@@ -782,6 +819,7 @@ fn step_match(
             _ => {
                 m.waiting = false;
                 m.started = now;
+                m.laid = false;
                 m.down = Down::new(m.dev.clone());
             }
         }
@@ -793,14 +831,9 @@ fn step_match(
     }
     let batch = pull(&mut m.down, live, now);
     m.down.step(now, &batch);
-    let total = if m.capture.is_some() {
-        MATCH_TIMEOUT_S
-    } else {
-        MATCH_INIT_TIMEOUT_S
-    };
     if m.down.lost(now) {
         m.end = Some((now, MatchEnd::Lost));
-    } else if let Some(c) = m.down.result(now, DOWN_S) {
+    } else if let Some(c) = m.down.result(now, MATCH_MEASURE_S) {
         if let Some((_, capture)) = &m.capture {
             let state =
                 warmup_core::project_state(&c.offset, &capture.cold.gyro, &capture.warm.gyro);
@@ -831,12 +864,49 @@ fn step_match(
             m.cal = Some(c);
         }
         m.end = Some((now, MatchEnd::Done));
-    } else if now - m.started > total {
-        m.end = Some((now, MatchEnd::TimedOut));
+    } else {
+        if m.down.held(now) > 0.0 || m.down.at_rest_now(now) {
+            // The pad is down — the last instant of samples are steady. The
+            // countdown existed only to detect that; it disarms, and the
+            // [`MATCH_MEASURE_S`] measure runs its full length even past
+            // the fuse. A pad picked up again restarts the stretch, not the
+            // countdown.
+            m.laid = true;
+        }
+        if !m.laid && now - m.started > m.fuse_s {
+            m.end = Some((now, MatchEnd::TimedOut));
+        }
     }
 }
 
 // ── Entry points ───────────────────────────────────────────────────────────
+
+/// The connect-time neutral measurement's settings, as the app publishes
+/// them every frame: whether the flow runs at all, and its lay-down
+/// countdown. Read by the Calibration window to say where the pad's warm-up
+/// stands.
+#[derive(Clone, Copy)]
+pub(crate) struct ConnectNeutral {
+    pub enabled: bool,
+    pub secs: f32,
+}
+
+fn connect_neutral_id() -> egui::Id {
+    egui::Id::new("fxi_gyro_neutral_connect")
+}
+
+pub(crate) fn set_connect_neutral(ctx: &egui::Context, s: ConnectNeutral) {
+    ctx.data_mut(|d| d.insert_temp(connect_neutral_id(), s));
+}
+
+pub(crate) fn connect_neutral(ctx: &egui::Context) -> ConnectNeutral {
+    ctx.data(|d| {
+        d.get_temp::<ConnectNeutral>(connect_neutral_id()).unwrap_or(ConnectNeutral {
+            enabled: true,
+            secs: crate::settings::GYRO_NEUTRAL_SECS_MIN,
+        })
+    })
+}
 
 /// A pad's name as its device node shows it, for the prompt.
 fn pad_name(tabs: &[PatchTab], active_tab: usize, dev: &str) -> String {
@@ -945,6 +1015,11 @@ pub(crate) fn learn_status(ctx: &egui::Context) -> Option<(Phase, usize, f64)> {
 /// Controller whose device nodes are about to be cycled, so it is not on the desk to
 /// lay flat yet and its gyro is not streaming to measure. The live- gyro check is
 /// skipped for that case — the whole point is to show the prompt before the pad goes.
+///
+/// `fuse_s` is how long the prompt may ask for the pad to be laid flat
+/// before it gives up (settings: `gyro_neutral_secs`, 3..=20 s); the
+/// measurement itself is the fixed [`MATCH_MEASURE_S`] flat stretch. The app
+/// never calls this when the feature is off (`gyro_neutral_on_connect`).
 pub(crate) fn request_match(
     ctx: &egui::Context,
     tabs: &[PatchTab],
@@ -953,6 +1028,7 @@ pub(crate) fn request_match(
     dev: &str,
     device_type: &str,
     takeover: bool,
+    fuse_s: f64,
 ) {
     if !takeover && !live.contains_key(&(dev.to_string(), "gyro_x".to_string())) {
         return;
@@ -972,6 +1048,8 @@ pub(crate) fn request_match(
         device_type: device_type.to_string(),
         name,
         capture,
+        fuse_s: fuse_s.max(1.0),
+        laid: false,
         waiting: takeover,
         down: Down::new(dev.to_string()),
         started: now,
@@ -1451,24 +1529,40 @@ fn paint_match(ui: &egui::Ui, screen: egui::Rect, m: &Match, now: f64) {
             ring(
                 &p,
                 vis,
-                (held / DOWN_S).clamp(0.0, 1.0) as f32,
+                (held / MATCH_MEASURE_S).clamp(0.0, 1.0) as f32,
                 1.0,
                 Some(t),
             );
+            let (title, sub) = if m.laid {
+                // Down and being measured: the lay-down countdown is over,
+                // the ring carries the last seconds of the flat measure.
+                (
+                    "Measuring".into(),
+                    format!(
+                        "keep it flat · {}",
+                        fmt_secs((MATCH_MEASURE_S - held).max(0.0))
+                    ),
+                )
+            } else {
+                (
+                    "Lay the controller flat".into(),
+                    if m.capture.is_some() {
+                        format!(
+                            "measuring where its warm-up stands · {}",
+                            fmt_secs((m.fuse_s - (now - m.started)).max(0.0))
+                        )
+                    } else {
+                        format!(
+                            "measuring its neutral state · gyro paused · {}",
+                            fmt_secs((m.fuse_s - (now - m.started)).max(0.0))
+                        )
+                    },
+                )
+            };
             (
-                "Lay the controller flat".into(),
+                title,
                 crate::settings::tinted_gray(230),
-                if m.capture.is_some() {
-                    format!(
-                        "measuring where its warm-up stands · {}",
-                        fmt_secs((MATCH_TIMEOUT_S - (now - m.started)).max(0.0))
-                    )
-                } else {
-                    format!(
-                        "measuring its neutral state · gyro paused · {}",
-                        fmt_secs((MATCH_INIT_TIMEOUT_S - (now - m.started)).max(0.0))
-                    )
-                },
+                sub,
                 crate::settings::tinted_gray(150),
             )
         }
@@ -1576,6 +1670,8 @@ mod tests {
             device_type: "testpad".into(),
             name: "Pad".into(),
             capture: Some(("testpad".into(), cap)),
+            fuse_s: MATCH_TIMEOUT_S,
+            laid: false,
             waiting: false,
             down: Down::new(dev.to_string()),
             started: 0.0,
@@ -1866,6 +1962,45 @@ mod tests {
         assert_eq!(flexinput_engine::eval::warmup_state(dev), None);
     }
 
+    /// The fuse is only the lay-down DETECTION window: a pad put down inside
+    /// the countdown disarms it, and the full 3 s flat measure runs to its
+    /// end — well past the fuse — instead of being cut off mid-stretch.
+    #[test]
+    fn a_pad_laid_down_inside_the_countdown_finishes_past_it() {
+        let st = settings();
+        let dev = "gilrs:laid_late:0";
+        let mut m = test_match(dev);
+        m.capture = None;
+        m.fuse_s = 3.0;
+        let a = live_at(dev, [0.05, 0.0, 0.0]);
+        let b = live_at(dev, [-0.05, 0.0, 0.0]);
+        let rest = live_at(dev, [0.002, 0.001, 0.0]);
+        // Shaken for 2 s — inside the 3 s fuse — then laid flat and left.
+        let mut t = 0.0;
+        let mut n = 0;
+        while t < 20.0 && m.end.is_none() {
+            t += DT;
+            let live = if t < 2.0 {
+                if n % 2 == 1 {
+                    &b
+                } else {
+                    &a
+                }
+            } else {
+                &rest
+            };
+            step_match(&mut m, &[], 0, live, &st, t, None);
+            n += 1;
+        }
+        assert!(m.laid, "the pad went down inside the fuse");
+        assert_eq!(
+            m.end.map(|(_, e)| e),
+            Some(MatchEnd::Done),
+            "the measure ran its full 3 s past the fuse, it was not cut off"
+        );
+        assert!(m.cal.is_some(), "the rest landed as calibration");
+    }
+
     /// A Steam Controller being handed over is not on the desk to be laid flat: its
     /// prompt waits out the cycle. Far past the measurement's fuse, nothing has been
     /// sampled, nothing has been armed and nothing has timed out — the wait ends when
@@ -1915,13 +2050,15 @@ mod tests {
 
     /// Initialization calibration is not a warm-up measurement: a pad with
     /// no profile gets the short fuse, not the 60 s the thermal projection
-    /// is worth. It is the same 5 s flat window `start` takes.
+    /// is worth. The measurement itself is the fixed [`MATCH_MEASURE_S`]
+    /// flat stretch either way.
     #[test]
     fn a_profile_less_init_gives_up_early() {
         let st = settings();
         let dev = "gilrs:late_init:0";
         let mut m = test_match(dev);
         m.capture = None;
+        m.fuse_s = MATCH_INIT_TIMEOUT_S;
         let a = live_at(dev, [0.05, 0.0, 0.0]);
         let b = live_at(dev, [-0.05, 0.0, 0.0]);
         let t = run_match(&mut m, &st, &a, &b, true, 0.0, 20.0);
