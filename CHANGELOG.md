@@ -7,6 +7,21 @@ All notable changes to FlexInput are documented here. This project adheres to
 
 ### Added
 
+- **Copy, Cut, Paste and Clear, on the canvas.** Right-clicking empty canvas - the
+  menu that adds a module - ends with the clipboard's four: **Copy selected** and
+  **Cut selected**, greyed while nothing is selected, then **Paste** and **Clear
+  clipboard**, greyed while nothing is copied. The keyboard's commands, taken where
+  the pointer already is: the right-click leaves the node selection alone, as it
+  always did for "Group into sub-patch…", and Paste lays the copied cluster down on
+  the point clicked - not wherever the pointer had wandered by the time Ctrl+V was
+  pressed. Cut copies and then removes, bridging wires past the modules it took out
+  the way Delete does, and comes to the keyboard as **Ctrl+X**. Clearing is the
+  app's, not one canvas's: the shared clipboard and the copy every tab and every
+  open sub-patch editor is holding go together, so a cleared canvas is not seeded
+  straight back with the same modules. The sentinel a copy leaves on the OS
+  clipboard - the text egui-winit needs there before it will report a paste at all -
+  is blanked with them, so a Ctrl+V in a text field is handed empty text in place of
+  that string.
 - **The mappings preview: the pad as it is wired right now, over the game.** The
   **Mappings** button in the title bar's Panic strip - or **Home + D-pad Left**, a new
   learnable shortcut under Settings → Gamepad shortcuts - puts a transparent,
@@ -353,6 +368,19 @@ every pin the
 
 ### Fixed
 
+- **Ctrl+V puts its text in the field it was pressed in.** The canvas read the
+  graph's own Ctrl+V, Ctrl+C, Delete, Ctrl+Z and Ctrl+Shift+Z out of the input
+  on every frame it drew, so a keystroke aimed at text ran the graph's version
+  of it at the same time: a cluster of copied modules landed behind the caret
+  of a module's name box, a value pill, the Add-module search, the JSM editor
+  or a panel's field (Ctrl+V is handed to egui as a paste of the OS clipboard,
+  which the canvas answers with nodes), the node selection vanished under a
+  Delete that was eating one character, and Ctrl+C overwrote the text just
+  copied with the canvas's own clipboard sentinel. The canvas shortcuts now
+  step aside on any frame egui is listening for typing
+  (`Context::wants_keyboard_input`), the same gate Easy-mode undo already
+  uses, and the modifier tooltip that lists them stays quiet in those frames
+  rather than offering keys that are not firing.
 - **RWS's native gyro aims on the axes the game names them.** The Map
   output multiplied the pad's gyro stream with the yaw gain on `gyro_x` and
   the roll gain on `gyro_z`, while every consumer calls that tuple by what

@@ -199,6 +199,25 @@ pub struct FlexViewer<'a> {
     /// Set by show_node_menu when the user clicks "Group into sub-patch…".
     /// Canvas::show() reads this, looks up the snarl selection, and calls group_selected_into_subpatch.
     pub group_request: bool,
+    /// How many nodes this canvas has selected, so the background menu can
+    /// offer Copy / Cut (greyed when the click left nothing selected).
+    pub n_selected: usize,
+    /// Whether this canvas is holding copied nodes, so the background menu can
+    /// offer Paste and "Clear clipboard" (greyed when there is nothing to take).
+    pub has_clipboard: bool,
+    /// Set by `show_graph_menu` when the user clicks "Copy selected" — the
+    /// keyboard's Ctrl+C, on the selection the right-click left alone.
+    pub copy_request: bool,
+    /// Set by `show_graph_menu` when the user clicks "Cut selected": copy, then
+    /// remove, bridging wires past the removed nodes the way Delete does.
+    pub cut_request: bool,
+    /// Set by `show_graph_menu` when the user clicks "Paste" — the keyboard's
+    /// Ctrl+V, landing on the point that was right-clicked.
+    pub paste_request: bool,
+    /// Set by `show_graph_menu` when the user clicks "Clear clipboard".
+    /// `Canvas::show()` clears this canvas and asks the app to clear the shared
+    /// clipboard and every other canvas's copy of it.
+    pub clear_clipboard_request: bool,
     /// Set by response-curve body when the user clicks Reset. Canvas::show() pushes the
     /// pre_snapshot (captured before snarl.show()) onto the undo stack so Reset is reversible.
     pub push_undo_request: bool,
@@ -2717,6 +2736,38 @@ impl<'a> SnarlViewer<NodeData> for FlexViewer<'a> {
         ui.separator();
         // No wire, so nothing to ask about.
         let _ = show_module_menu(pos, ui, snarl, self.descriptors, None, self.is_inner_canvas);
+
+        // ── The clipboard, where modules are copied to and from ──────────────
+        // The keyboard's commands, offered where the pointer already is: Copy and
+        // Cut take the selection a right-click leaves alone (what "Group into
+        // sub-patch…" has always relied on), Paste lands the copy on the point
+        // right-clicked. Copied modules wait there otherwise for as long as the
+        // patch is open, and a Ctrl+V a minute later lays another copy down
+        // wherever the pointer happens to be — so this is also where they go away.
+        ui.separator();
+        let n_sel = self.n_selected;
+        ui.add_enabled_ui(n_sel > 0, |ui| {
+            let label = if n_sel == 1 { "Copy selected".to_string() } else { format!("Copy {n_sel} selected") };
+            if ui.button(label).on_hover_text("Ctrl+C. The selected modules, and the wires between them.").clicked() {
+                self.copy_request = true;
+                ui.close();
+            }
+            let label = if n_sel == 1 { "Cut selected".to_string() } else { format!("Cut {n_sel} selected") };
+            if ui.button(label).on_hover_text("Copies the selection, then removes it, bridging wires past the removed modules as Delete does.").clicked() {
+                self.cut_request = true;
+                ui.close();
+            }
+        });
+        ui.add_enabled_ui(self.has_clipboard, |ui| {
+            if ui.button("Paste").on_hover_text("Ctrl+V. Puts the copied modules down here.").clicked() {
+                self.paste_request = true;
+                ui.close();
+            }
+            if ui.button("Clear clipboard").on_hover_text("Forgets the copied modules, so Ctrl+V has nothing to paste.").clicked() {
+                self.clear_clipboard_request = true;
+                ui.close();
+            }
+        });
     }
 
     // ── Drop-wire menu ───────────────────────────────────────────────────────

@@ -1739,6 +1739,11 @@ pub struct Canvas {
     /// node. (NodeId, element_id, source_size). `source_size = [0,0]` means
     /// "no measured size" — the receiver should fall back to a default.
     pub pending_expose_module: Option<(egui_snarl::NodeId, String, [f32; 2])>,
+    /// Set this frame when the user picks "Clear clipboard" in the canvas's
+    /// background menu. The app takes it to clear the SHARED clipboard
+    /// (`app_clipboard`) and every other canvas's copy too, so the copied
+    /// modules are gone everywhere, not just in this canvas.
+    pub pending_clear_clipboard: bool,
     /// True when this canvas is the inner graph of a sub-patch editor window.
     /// Hides inlet/outlet nodes from the outer context menu.
     pub is_inner: bool,
@@ -1841,6 +1846,7 @@ impl Canvas {
             pending_edit_subpatch: None,
             pending_save_subpatch: None,
             pending_expose_module: None,
+            pending_clear_clipboard: false,
             is_inner: false,
             pinned_inner_ids: std::collections::HashSet::new(),
             last_view_center_canvas: None,
@@ -2110,6 +2116,16 @@ impl Canvas {
         self.clipboard = Some(data);
     }
 
+    /// Forget the copied nodes, so Ctrl+V has nothing to paste.
+    ///
+    /// `clipboard_gen` advances like a copy does: the app watches it to keep the
+    /// shared clipboard in step, and a paste that lands after a clear would
+    /// otherwise look like a copy of the same size it had before.
+    pub(crate) fn clear_clipboard(&mut self) {
+        self.clipboard = None;
+        self.clipboard_gen = self.clipboard_gen.wrapping_add(1);
+    }
+
     /// Insert AutoMap Splitter and Collector bridge nodes at the boundary when
     /// pasting across a patch/sub-patch boundary (D-04 item 3).
     ///
@@ -2168,6 +2184,26 @@ impl Canvas {
             bridge_ids.push(collector_id);
         }
         bridge_ids
+    }
+
+    /// Copy the selection, sentinel on the OS clipboard included: Ctrl+C, and the
+    /// background menu's "Copy selected". The sentinel is what makes egui-winit
+    /// report the next Ctrl+V as a paste on Windows — an empty OS clipboard
+    /// produces no paste event at all — and its text is never read; the graph's
+    /// own `ClipboardData` is.
+    fn copy_selected_for_share(&mut self, selected: &[NodeId], ctx: &egui::Context) {
+        if selected.is_empty() { return; }
+        self.copy_selected(selected);
+        ctx.copy_text("__flexinput_nodes__".to_string());
+    }
+
+    /// Copy the selection and remove it, bridging wires past the removed modules
+    /// the way Delete does: Ctrl+X, and the background menu's "Cut selected".
+    fn cut_selected_for_share(&mut self, selected: &[NodeId], ctx: &egui::Context) {
+        if selected.is_empty() { return; }
+        self.copy_selected_for_share(selected, ctx);
+        self.push_undo();
+        self.delete_selected_with_rewire(selected);
     }
 
     /// Copy selected nodes (and internal wires) to the clipboard.
@@ -2454,6 +2490,10 @@ impl Canvas {
         // The snarl id `show` derives from this salt; the viewer reads node sizes by it.
         let id_salt = ("flexinput_canvas", self.view_salt);
         let snarl_id = ui.make_persistent_id(id_salt);
+        // The selection the background menu opens on. A right-click on empty canvas
+        // leaves the node selection where it was — which is what lets that menu
+        // offer Copy / Cut on it, as it always did on "Group into sub-patch…".
+        let n_selected = get_selected_nodes(snarl_id, ui.ctx()).len();
         let mut viewer = FlexViewer {
             descriptors,
             ctx: ctx.clone(),
@@ -2479,6 +2519,12 @@ impl Canvas {
             pinned_inner_ids: self.pinned_inner_ids.clone(),
             highlighted_wire: self.wire_ctx_menu.map(|(from, to, _)| (from, to)),
             group_request: false,
+            n_selected,
+            has_clipboard: self.clipboard.is_some(),
+            copy_request: false,
+            cut_request: false,
+            paste_request: false,
+            clear_clipboard_request: false,
             push_undo_request: false,
             param_defaults,
             calibrate_request: None,
@@ -2749,6 +2795,36 @@ impl Canvas {
         // Stash group_request flag; acted on after `selected` is fetched below.
         let group_from_menu = viewer.group_request;
 
+        // ── Copy / Cut / Paste / "Clear clipboard" from the background menu ────
+        // The keyboard's commands, picked where the menu opened: Paste lands on
+        // `last_pointer_canvas`, which the frame above keeps at the pointer, so the
+        // copy arrives on the point that was right-clicked; Copy and Cut take the
+        // selection that right-click left alone.
+        if viewer.copy_request {
+            let selected = get_selected_nodes(snarl_id, ui.ctx());
+            self.copy_selected_for_share(&selected, &ctx);
+        }
+        if viewer.cut_request {
+            let selected = get_selected_nodes(snarl_id, ui.ctx());
+            let cut_something = !selected.is_empty();
+            self.cut_selected_for_share(&selected, &ctx);
+            committed_this_frame |= cut_something;
+        }
+        if viewer.paste_request {
+            self.paste(); // pushes its own undo, like Ctrl+V
+            committed_this_frame = true;
+        }
+        // This canvas drops its copy here; `pending_clear_clipboard` tells the app
+        // to drop the shared `app_clipboard` and every other canvas's copy too, so
+        // the cleared clipboard isn't seeded straight back from the app next frame.
+        if viewer.clear_clipboard_request {
+            self.clear_clipboard();
+            self.pending_clear_clipboard = true;
+            // Blanking the OS clipboard drops the sentinel a copy left on it, so a
+            // Ctrl+V in a text field is handed nothing rather than that string.
+            ctx.copy_text(String::new());
+        }
+
         let mut commit_name: Option<(egui_snarl::NodeId, String)> = None;
         let mut close_rename = false;
 
@@ -2995,13 +3071,26 @@ impl Canvas {
         let overlay_open = self.rename_state.is_some()
             || self.wire_ctx_menu.is_some()
             || self.merge_menu.is_some();
-        if !overlay_open {
+        // ...and not while a text field holds the keyboard: a module's name box, a
+        // value pill typed into, a search box, the JSM editor. egui hands the OS
+        // clipboard to the focused widget, so Ctrl+V there is text going into that
+        // field, Delete erases a character, Ctrl+C copies what's selected — and all
+        // of them used to run the graph's own version at the same time, pasting a
+        // cluster of modules behind the caret (and emptying the selection under it).
+        // `wants_keyboard_input` is the gate the Easy-mode undo shortcut uses.
+        let text_in_hand = ui.ctx().wants_keyboard_input();
+        if !overlay_open && !text_in_hand {
             let del      = ui.input(|i| i.key_pressed(egui::Key::Delete));
             // Ctrl+C may arrive as Event::Copy on Windows instead of Event::Key.
             let ctrl_c   = ui.input(|i| i.events.iter().any(|e| matches!(e,
                 egui::Event::Key { key: egui::Key::C, pressed: true, modifiers, .. }
                 if modifiers.ctrl && !modifiers.shift
             ) || matches!(e, egui::Event::Copy)));
+            // Ctrl+X may arrive as Event::Cut on Windows instead of Event::Key.
+            let ctrl_x   = ui.input(|i| i.events.iter().any(|e| matches!(e,
+                egui::Event::Key { key: egui::Key::X, pressed: true, modifiers, .. }
+                if modifiers.ctrl && !modifiers.shift
+            ) || matches!(e, egui::Event::Cut)));
             // Ctrl+V may arrive as Event::Paste on Windows instead of Event::Key.
             let ctrl_v   = ui.input(|i| i.events.iter().any(|e| matches!(e,
                 egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. }
@@ -3025,15 +3114,17 @@ impl Canvas {
                 self.delete_selected_with_rewire(&selected);
             }
             if ctrl_c && !selected.is_empty() {
-                self.copy_selected(&selected);
-                // Write a sentinel to the OS clipboard so egui-winit fires Event::Paste
-                // on the next Ctrl+V (it only does so when the OS clipboard is non-empty).
-                // We ignore the text content on paste and use our internal ClipboardData.
-                ctx.copy_text("__flexinput_nodes__".to_string());
+                // The sentinel the OS clipboard gets is this path's own; see
+                // `copy_selected_for_share`.
+                self.copy_selected_for_share(&selected, &ctx);
                 #[cfg(debug_assertions)]
                 eprintln!("[canvas] ctrl_c: copied {} nodes, inner_wires={}",
                     self.clipboard.as_ref().map(|c| c.nodes.len()).unwrap_or(0),
                     self.clipboard.as_ref().map(|c| c.internal_wires.len()).unwrap_or(0));
+            }
+            if ctrl_x && !selected.is_empty() {
+                self.cut_selected_for_share(&selected, &ctx);
+                committed_this_frame = true;
             }
             if ctrl_v {
                 #[cfg(debug_assertions)]
@@ -3069,6 +3160,7 @@ impl Canvas {
         } else if ctrl {
             lines.push("Ctrl+Z        Undo");
             if has_sel { lines.push("Ctrl+C        Copy selected"); }
+            if has_sel { lines.push("Ctrl+X        Cut selected"); }
             if has_clip { lines.push("Ctrl+V        Paste"); }
             if has_sel { lines.push("Ctrl+G        Group into sub-patch"); }
         } else if shift {
@@ -3080,7 +3172,9 @@ impl Canvas {
         }
 
         // A sub-patch layout being edited shows what the modifiers do to it instead.
-        if !lines.is_empty() && !viewer::layout_hint_shown(ui.ctx()) {
+        // Skipped while a text field holds the keyboard: the keys it lists are the
+        // graph's, and they are exactly the ones not firing right now.
+        if !lines.is_empty() && !text_in_hand && !viewer::layout_hint_shown(ui.ctx()) {
             egui::Area::new(egui::Id::new("modifier_tooltip"))
                 .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(12.0, -12.0))
                 .order(egui::Order::Foreground)
@@ -5306,6 +5400,94 @@ mod clipboard_tests {
         canvas.paste(); // clipboard is None — should be a no-op
         let after = canvas.snarl.nodes_ids_data().count();
         assert_eq!(before, after, "paste with no clipboard should not change node count");
+    }
+
+    // ── Tests: the background menu's "Clear clipboard" ────────────────────────
+
+    #[test]
+    fn clear_clipboard_drops_the_copy_and_bumps_gen() {
+        let mut canvas = Canvas::new();
+        let id = add_node(&mut canvas, egui::pos2(10.0, 20.0), make_node(1, 0));
+        canvas.copy_selected(&[id]);
+        let gen_after_copy = canvas.clipboard_gen;
+
+        canvas.clear_clipboard();
+
+        assert!(canvas.clipboard().is_none(), "clear_clipboard should leave no clipboard");
+        assert_eq!(
+            canvas.clipboard_gen, gen_after_copy + 1,
+            "a clear advances clipboard_gen, the way the app watches a copy"
+        );
+    }
+
+    #[test]
+    fn paste_after_clear_is_noop() {
+        let mut canvas = Canvas::new();
+        let id = add_node(&mut canvas, egui::pos2(10.0, 20.0), make_node(1, 0));
+        canvas.copy_selected(&[id]);
+        canvas.clear_clipboard();
+        let before = canvas.snarl.nodes_ids_data().count();
+        canvas.paste();
+        assert_eq!(
+            canvas.snarl.nodes_ids_data().count(), before,
+            "Ctrl+V after a clear has nothing left to paste"
+        );
+    }
+
+    #[test]
+    fn fresh_canvas_asks_for_no_clipboard_clear() {
+        let canvas = Canvas::new();
+        assert!(!canvas.pending_clear_clipboard, "a fresh canvas raises no clear request");
+    }
+
+    // ── Tests: Cut (the background menu's "Cut selected", and Ctrl+X) ─────────
+
+    #[test]
+    fn cut_selected_copies_then_removes() {
+        let ctx = egui::Context::default();
+        let mut canvas = Canvas::new();
+        let id = add_node(&mut canvas, egui::pos2(0.0, 0.0), make_node(1, 0));
+        let undo_before = canvas.undo_stack.len();
+
+        canvas.cut_selected_for_share(&[id], &ctx);
+
+        let cb = canvas.clipboard().expect("cut leaves what it cut on the clipboard");
+        assert_eq!(cb.nodes.len(), 1, "the cut node is the clipboard's");
+        assert_eq!(canvas.snarl.nodes_ids_data().count(), 0, "cut removes the node it copied");
+        assert_eq!(canvas.undo_stack.len(), undo_before + 1, "cut is one undo step");
+    }
+
+    #[test]
+    fn cut_selected_bridges_wires_past_it() {
+        let ctx = egui::Context::default();
+        let mut canvas = Canvas::new();
+        let a = add_node(&mut canvas, egui::pos2(0.0, 0.0), make_node(1, 0));
+        let b = add_node(&mut canvas, egui::pos2(120.0, 0.0), make_node(1, 1));
+        let c = add_node(&mut canvas, egui::pos2(240.0, 0.0), make_node(0, 1));
+        canvas.snarl.connect(OutPinId { node: a, output: 0 }, InPinId { node: b, input: 0 });
+        canvas.snarl.connect(OutPinId { node: b, output: 0 }, InPinId { node: c, input: 0 });
+
+        canvas.cut_selected_for_share(&[b], &ctx);
+
+        assert!(
+            canvas.snarl.wires().any(|(o, i)| o.node == a && i.node == c),
+            "cut bridges a → c past the module it took out, like Delete does"
+        );
+    }
+
+    #[test]
+    fn cut_or_copy_of_nothing_does_nothing() {
+        let ctx = egui::Context::default();
+        let mut canvas = Canvas::new();
+        let _id = add_node(&mut canvas, egui::pos2(0.0, 0.0), make_node(1, 0));
+        let before = (canvas.snarl.nodes_ids_data().count(), canvas.undo_stack.len());
+
+        canvas.cut_selected_for_share(&[], &ctx);
+        canvas.copy_selected_for_share(&[], &ctx);
+
+        assert_eq!(canvas.snarl.nodes_ids_data().count(), before.0, "nothing was cut");
+        assert_eq!(canvas.undo_stack.len(), before.1, "a cut of nothing is no undo step");
+        assert!(canvas.clipboard().is_none(), "a copy of nothing copies nothing");
     }
 }
 

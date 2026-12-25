@@ -691,6 +691,13 @@ pub(crate) fn show_subpatch_editors(
                 app.app_clipboard_from_inner = true;
             }
         }
+        // "Clear clipboard" picked on this editor's canvas: this canvas already
+        // dropped its copy inside `show`; the app-wide clear takes the shared
+        // clipboard and the tab canvases with it, so no seed brings a copy back.
+        if inner_canvas.pending_clear_clipboard {
+            inner_canvas.pending_clear_clipboard = false;
+            app.clear_all_clipboards();
+        }
 
         if save_clicked {
             match parent_editor_idx {

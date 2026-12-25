@@ -1310,6 +1310,8 @@ impl FlexInputApp {
 
         // Only update app_clipboard from outer canvas when the user actually copied
         // (gen advanced). Clear from_inner flag regardless so seeding doesn't repeat.
+        let clear_clipboard = canvas.pending_clear_clipboard;
+        canvas.pending_clear_clipboard = false;
         if canvas.clipboard_gen != outer_gen_before {
             self.last_outer_clipboard_gen = canvas.clipboard_gen;
             if let Some(cb) = canvas.clipboard() {
@@ -1317,6 +1319,14 @@ impl FlexInputApp {
             }
         }
         self.app_clipboard_from_inner = false;
+
+        // "Clear clipboard" off the canvas background menu. The shared clipboard and
+        // every canvas's copy of it go together: an outer canvas keeps its own copy
+        // once seeded, so clearing only where the click happened leaves a paste-able
+        // cluster behind in the other tabs and sub-patch editors.
+        if clear_clipboard {
+            self.clear_all_clipboards();
+        }
 
         // A Special… button on a top-level (or main-canvas sub-patch) Remapper/
         // Lean body requested the shared picker. The request carries its own

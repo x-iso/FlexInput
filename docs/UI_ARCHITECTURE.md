@@ -962,6 +962,47 @@ if self.app_clipboard_from_inner || canvas.clipboard().is_none() {
 }
 ```
 
+### Clipboard Commands on the Background Menu
+
+The canvas background menu (right-click on empty graph) ends with the clipboard's
+four: **Copy selected** / **Cut selected** (greyed with nothing selected), **Paste**
+and **Clear clipboard** (greyed with nothing copied). The right-click leaves the
+snarl selection where it was, so Copy/Cut read it the way "Group into sub-patch…"
+always has; Paste lands on `last_pointer_canvas`, which the frame keeps at the
+pointer, so it arrives on the point clicked. Cut is `copy_selected_for_share` +
+`push_undo` + `delete_selected_with_rewire` — the same as Ctrl+X.
+
+```rust
+// viewer::show_graph_menu raises requests; Canvas::show() acts on them, after the
+// viewer's `show` pass and off the same snarl id the keyboard path uses:
+if viewer.copy_request { self.copy_selected_for_share(&selected, &ctx); }   // Ctrl+C
+if viewer.cut_request  { self.cut_selected_for_share(&selected, &ctx); }    // Ctrl+X
+if viewer.paste_request { self.paste(); }                                   // Ctrl+V
+if viewer.clear_clipboard_request {
+    self.clear_clipboard();            // clipboard = None, clipboard_gen += 1
+    self.pending_clear_clipboard = true;
+    ctx.copy_text(String::new());      // drops the OS sentinel a copy left
+}
+```
+
+Clearing is app-wide, because seeding is: a canvas that keeps a copy pastes it,
+and an inner editor seeds from `app_clipboard` the moment its own clipboard is
+empty. `main_window` / `subpatch` take `pending_clear_clipboard` to
+`FlexInputApp::clear_all_clipboards()` — shared clipboard, every tab, every open
+editor. `clipboard_gen` advances on a clear as it does on a copy, so the app's
+"did the user copy this frame?" check never mistakes a clear for a same-size copy.
+
+The graph's Ctrl+C / Ctrl+X leave the sentinel string `__flexinput_nodes__` on the
+OS clipboard: egui-winit reports no paste event at all for an empty clipboard, and
+the canvas reads its own `ClipboardData`, never that text. "Clear clipboard" blanks
+that sentinel with it — nothing is left to paste, and a Ctrl+V landing in a text
+field is given empty text rather than the sentinel. (A later copy writes the
+sentinel again, so Ctrl+V keeps working for nodes.)
+
+Keyboard shortcuts are gated on `ctx.wants_keyboard_input()`: while a text field
+(module name, value pill, search, JSM editor, a panel's field) holds the keyboard,
+Ctrl+V / Ctrl+C / Ctrl+X / Delete / Ctrl+Z belong to that field, not to the graph.
+
 ---
 
 ## Device Pool Management (`devices_pool.rs`)

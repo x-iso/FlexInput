@@ -5280,6 +5280,25 @@ impl FlexInputApp {
         }
     }
 
+    /// Forget every copied cluster the app is holding: the shared
+    /// `app_clipboard`, and each canvas's own copy of it — all tabs and all open
+    /// sub-patch editors.
+    ///
+    /// Clearing has to be app-wide because seeding is: a canvas that keeps a copy
+    /// pastes it on Ctrl+V, and an inner editor seeds from `app_clipboard` the
+    /// moment its own clipboard is empty. Dropping one of the two would bring the
+    /// others straight back.
+    fn clear_all_clipboards(&mut self) {
+        self.app_clipboard = None;
+        self.app_clipboard_from_inner = false;
+        for tab in self.tabs.iter_mut() {
+            tab.canvas.clear_clipboard();
+        }
+        for editor in self.sub_patch_editors.iter_mut() {
+            editor.canvas.clear_clipboard();
+        }
+    }
+
     /// Rebuild `active_tab_device_ids` from the current active tab's
     /// canvas. Cheap; call whenever the canvas content changes in a way
     /// that adds/removes a device.sink node.
