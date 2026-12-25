@@ -577,10 +577,14 @@ pub struct ModuleDescriptor {
     `stick_out_dps × stick_aim_rws` at full tilt and the stick V/H bias on pitch.
   - `stick_gyro: bool` (default off; **stick→gyro** in the header) — route the
     stick's own rotation into the Map output's native gyro: the flick's snap and
-    tracking and Stick aim are added to the bus's `gyro_x` / `gyro_y` at
-    `gyro_scale` alone (not `rws`, which neither a flick nor Stick aim pays, and not
-    the gyro V/H bias — the stick sources carry their own), so a game whose only aim
-    is its own gyro is aimed by the stick. Needs `Device` wired and `Map` on to the
+    tracking and Stick aim are added to the bus's `gyro_y` (pitch) / `gyro_z`
+    (yaw) at `gyro_scale` alone (not `rws`, which neither a flick nor Stick aim
+    pays, and not the gyro V/H bias — the stick sources carry their own), so a
+    game whose only aim is its own gyro is aimed by the stick. The stick's yaw
+    rides the measured gravity line in the sensor frame, not the pad's normal:
+    a game that fuses the stream (the RWS games) turns about gravity, and the
+    camera doesn't climb and fall a sinusoid every turn on a tilted pad. Needs
+    `Device` wired and `Map` on to the
     virtual pad; wire `Mouse Move (XY)` to the same game as well and it moves twice.
     A **Gyro** sweep adds the sweep's circled stick regardless of the toggle, on the
     swept axis alone — see the calibration note below.
@@ -924,6 +928,15 @@ pub struct ModuleDescriptor {
 - **Parameters:**
   - `combiner_pin_policy: Object<String, String>` - Per-pin merge policy
   - Policies: "OR", "AND", "XOR", "ADD", "MULT"
+- **Motion is one unit.** Gyro, accel and orientation never merge per-pin: the
+  section follows the first port that carries motion (with CORRELATE, the
+  ports' sensors fuse; a per-pin **Port** pick overrides). So a chain of
+  modules behind a later port - an RWS Aim Map bus with its gains, sweeps and
+  stick injections, say, when a raw pad sits on the first port - is discarded
+  whole, silently. When that happens the **Resolution header shows ⚠ motion
+  discarded**, and its tooltip names the group, the port, the winner, and the
+  two ways out: pin the group's rows' Port to that port, or move the port
+  above the winner.
 
 #### AutoMap Response Curve
 - **ID:** `module.automap_response_curve`

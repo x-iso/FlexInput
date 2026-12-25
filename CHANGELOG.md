@@ -353,6 +353,51 @@ every pin the
 
 ### Fixed
 
+- **RWS's native gyro aims on the axes the game names them.** The Map
+  output multiplied the pad's gyro stream with the yaw gain on `gyro_x` and
+  the roll gain on `gyro_z`, while every consumer calls that tuple by what
+  it is - Gyro X the roll about forward, Gyro Y the pitch about right, Gyro
+  Z the yaw about down. In a game aiming with its own gyro the horizontal
+  and vertical lands traded places: twisting the pad round the vertical
+  turned the camera nowhere (the yaw rode the game's roll axis), tilting it
+  spun the camera sideways, the stick→gyro conversion flicked the camera up
+  instead of round, and the 360° Gyro sweep drove the roll axis - the
+  calibration that measures the game's turn-per-degree could measure
+  nothing. The gains and the stick's injection now join the tuple on their
+  own axes: roll → x, pitch → y, yaw → z, the V/H bias with pitch, and a
+  sweep still driving its one measured axis.
+- **Stick→gyro turns about gravity, not the pad's normal.** The injected
+  yaw was a rate about the pad's face normal, so on a tilted pad the game's
+  own fusion walked the camera round a cone: a sinusoidal climb and fall
+  under any sideways travel, in the games that lay the pad's circle on the
+  ground (RWS). The injection now rides the measured gravity line in the
+  sensor frame - cos of the tilt's share on the yaw axis, sin's on the
+  pitch - so a yaw about the vertical is exactly that at any tilt, and
+  falls back to the old flat-pad rate with no accelerometer.
+- **A native gyro sweep counts the raw pad.** The Gyro sweep took its
+  degrees from the 3DOF to 2D's 2D motion pin, which a raw pad does not
+  publish - and a native gyro patch has no 3DOF to 2D in it: turning the
+  pad during a 360° sweep counted nothing (the stick circles counted, as
+  they are the module's own). The sweep now falls back to the pad's own
+  tuple: the yaw about the measured gravity, and the pitch about its right
+  faded as the pad goes onto its side, where that axis goes singular -
+  the World space's own measures, in the pad's raw rates.
+- **The Combiner warns when its sort discards a chain.** Motion - gyro,
+  accel, orientation - resolves as ONE unit: the first port carrying it wins,
+  so a chain of modules behind a later port (an RWS Aim Map bus with its
+  gains, sweeps and stick injections, behind a raw pad on the first - the
+  trap this patch fell into) was dropped whole and silently: counts climbed,
+  blocks fired, injections flew, and the game obeyed the raw bus none of it
+  touched. The Resolution header now shows **⚠ motion discarded**, and the
+  tooltip names the group, the losing port, the winner, and the two ways
+  out: pin the group's rows' Port to that port, or move the port up. (The
+  walk that lists each port's pins stopped dead at a Feedback Control -
+  unknown to the hand-typed list of bus-shaped modules, so the port behind
+  one offered nothing, Resolution listed no overlap, and the warning had
+  nothing to name. That list is no longer hand-typed: a module is
+  bus-shaped when its registration declares an AutoMap output, asked of
+  the registry itself - nothing left to forget, and a test keeps the two
+  views agreeing.)
 - **A Reset retakes Orient's heading, and lands the pointer on the nose.**
   The gravity fusion measures the pad's tilt against the frame captured when
   the device connects - pitch and roll are gravity's, and gravity keeps them

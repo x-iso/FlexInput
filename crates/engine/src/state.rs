@@ -51,6 +51,12 @@ pub struct NodeState {
     /// read by `publish_map_output`, which decides with `rws_gyro_inject_gain`
     /// whether any of it is wanted on the Map output's gyro axes.
     pub rws_gyro_inject: glam::Vec2,
+    /// RWS Aim: the exact gyro triple (roll, pitch, yaw in the bus's rate
+    /// units) the Map output published on its collector the last tick - what
+    /// the game's native gyro is fed, as the module wrote it. The calibration
+    /// window shows it beside the sweep's degrees: count fine, game deaf ⇒
+    /// something between this bus and the pad zeroes the axes.
+    pub rws_map_gyro: glam::Vec3,
     /// Physical pad with its trigger click on (Calibration window), where the
     /// engine plays it: each trigger's crossing and click. Created on first use.
     pub trigger_clicks: Option<Box<crate::eval::TriggerClicks>>,

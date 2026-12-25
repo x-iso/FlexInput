@@ -109,19 +109,28 @@ mod tests {
 
     // A module that hands on a bus of its own has to be one the Combiner can
     // trace, or that input offers nothing and the Combiner lists no conflicts to
-    // resolve — which is what happened to the JSM module.
+    // resolve — which is what happened to the JSM module, and again to Feedback
+    // Control. The Combiner's set is no longer hand-typed: it is derived from
+    // the registry (an AutoMap output = bus-shaped), so the guard is that the
+    // two views agree, axis of drift closed by construction.
     #[test]
-    fn every_bus_republisher_is_one_the_combiner_knows() {
-        for module in ["module.automap_collect", "module.audio_stream_haptics",
-                       "module.jsm", "module.network_send", "module.network_recv",
-                       "module.automap_response_curve",
-                       "module.automap_twoway_response_curve",
-                       "module.area_mapper", "module.stick_rotation", "processing.rws"] {
-            assert!(republishes_automap_bus(module), "{module} should republish");
-            assert!(
-                crate::canvas::viewer::bus_label(module).is_some(),
-                "{module} republishes a bus, so the Combiner must have a name for it",
+    fn every_bus_shaped_module_is_one_the_combiner_knows() {
+        for r in flexinput_modules::all_modules() {
+            let d = r.descriptor;
+            let bus_shaped = d
+                .outputs
+                .iter()
+                .any(|p| p.signal_type == flexinput_core::SignalType::AutoMap);
+            assert_eq!(
+                crate::canvas::viewer::bus_label(d.id).is_some(),
+                bus_shaped,
+                "{}: the Combiner's bus set is the registry's AutoMap-output set",
+                d.id
             );
+        }
+        // The two named lessons, and a plain non-bus module, checked by hand.
+        for module in ["module.jsm", "module.feedback_control", "processing.rws"] {
+            assert!(crate::canvas::viewer::bus_label(module).is_some(), "{module} must be known");
         }
         assert!(crate::canvas::viewer::bus_label("module.curve").is_none(),
             "a module that isn't bus-shaped has no business in that list");

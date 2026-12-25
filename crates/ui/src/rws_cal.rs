@@ -203,6 +203,10 @@ struct View {
     output: String,
     theta: f32,
     peak: f32,
+    /// The gyro triple (roll, pitch, yaw, °/s) the RWS Aim Map output
+    /// published on its bus last tick - what the game's native gyro is fed,
+    /// as written. Zeroes on a JSM config, which has no Map bus.
+    map_gyro: [f32; 3],
     flick_wired: bool,
     result: Option<String>,
 }
@@ -246,6 +250,11 @@ pub(crate) fn show(ctx: &egui::Context, tabs: &mut [PatchTab], active: usize, ov
                 float_out(flexinput_engine::eval::rws_cal_peak_out(n)),
             )
         };
+        // The Map bus triple (roll, pitch, yaw), in degrees per second.
+        let map_gyro = match node.extra.last_out.get(flexinput_engine::eval::rws_map_gyro_out(n)).copied().flatten() {
+            Some(Signal::Vec4(v)) => [v.x * 2000.0, v.y * 2000.0, v.z * 2000.0],
+            _ => [0.0; 3],
+        };
         let step = match (session, measuring) {
             ("choose", _) => Step::Choose,
             (_, true) => Step::Turning,
@@ -258,6 +267,7 @@ pub(crate) fn show(ctx: &egui::Context, tabs: &mut [PatchTab], active: usize, ov
             output: node.params.get("cal_output").and_then(|v| v.as_str()).unwrap_or("mouse").to_string(),
             theta,
             peak,
+            map_gyro,
             // A JSM config turns the camera with whichever stick it maps; RWS Aim with the
             // stick wired to its Flick input, or - with nothing wired there - the stick its
             // dropdown picks off the pad on the Device input, which it circles likewise.
@@ -449,6 +459,18 @@ fn paint(ui: &mut egui::Ui, screen: egui::Rect, v: &View, now: f64) {
             ));
             p.text(c - egui::vec2(0.0, 8.0 * s), Align2::CENTER_CENTER, format!("{:.0}°", v.theta.abs()), crate::settings::ui_font(34.0 * s), TEXT);
             p.text(c + egui::vec2(0.0, 24.0 * s), Align2::CENTER_CENTER, "of 360°", crate::settings::ui_font(14.0 * s), WEAK);
+            // The Map bus, live: the exact gyro (roll · pitch · yaw, °/s) this
+            // module publishes for the game's native gyro. The degrees above
+            // climb and the yaw here moves, while the game's camera sits
+            // still: what the module writes is fine - the road past the
+            // module's bus to the pad is where the motion dies.
+            p.text(
+                c + egui::vec2(0.0, 46.0 * s),
+                Align2::CENTER_CENTER,
+                format!("Map bus  {:.0} · {:.0} · {:.0} °/s", v.map_gyro[0], v.map_gyro[1], v.map_gyro[2]),
+                crate::settings::ui_font(12.0 * s),
+                WEAK,
+            );
             // What to do, in the order you do it.
             let x = rect.left() + 220.0 * s;
             let w = rect.right() - x - 24.0 * s;
@@ -580,6 +602,7 @@ mod tests {
                     output: output.into(),
                     theta: 212.0,
                     peak: 1.4,
+                    map_gyro: [0.0, -320.0, 96.0],
                     flick_wired: flick,
                     result: Some("✓ Gyro scale 1.000 → 0.850".into()),
                 };
@@ -610,6 +633,7 @@ mod tests {
                 output: output.into(),
                 theta: 212.0,
                 peak: 0.6,
+                map_gyro: [0.0, -320.0, 96.0],
                 flick_wired: true,
                 result: Some("✓ RWC 12 → 14".into()),
             };

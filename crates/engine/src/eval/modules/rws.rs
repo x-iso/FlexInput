@@ -127,9 +127,11 @@ pub(crate) fn eval_rws_node(
 
     start_bound_turns(snap, uid, state);
     let node_state = state.entry(uid).or_default();
-    let out = rws_fit_outputs(compute_rws(&corrected, node_state, &snap.params, dt), snap.n_outputs);
-    let inject = node_state.rws_gyro_inject;
-    publish_map_output(snap, uid, dev_sigs, collector_sigs, out.first().copied().flatten(), inject);
+    let mut out = rws_fit_outputs(compute_rws(&corrected, node_state, &snap.params, dt), snap.n_outputs);
+    node_state.rws_map_gyro = publish_map_output(snap, uid, dev_sigs, collector_sigs, out.first().copied().flatten(), node_state.rws_gyro_inject);
+    // Display-only: the triple the Map output just put on the bus (see
+    // `rws_map_gyro_out`) - what the game's native gyro is fed, as written.
+    out.push(Some(Signal::Vec4(node_state.rws_map_gyro.extend(1.0))));
 
     // Publish the source-block for the flick stick (drained into `source_block`
     // at tick end, applied next tick — one tick stale, imperceptible at kHz).
@@ -364,6 +366,12 @@ pub fn rws_cal_deg_out(n_outputs: usize) -> usize {
 pub fn rws_cal_peak_out(n_outputs: usize) -> usize {
     rws_cal_deg_out(n_outputs) + 1
 }
+/// Where the Map output's published gyro triple (roll, pitch, yaw in the
+/// bus's rate units, the tuple the game's native gyro is made of) lands:
+/// after the angle, the peak, and the flick circle's two Vec4s.
+pub fn rws_map_gyro_out(n_outputs: usize) -> usize {
+    rws_cal_deg_out(n_outputs) + 4
+}
 /// The release floor of a flick engaged at `deadzone`: once out, it keeps tracking
 /// the stick down to here, and lets go only after the stick has stayed under it
 /// for a moment (a Bluetooth gap reads as a dip, not a release).
@@ -499,7 +507,10 @@ fn flick_view_now(state: &NodeState, stick: glam::Vec2, flick_on: bool, aim_on: 
     }
 }
 
-/// The gains the Map output puts on the Device bus's gyro axes: `(yaw, pitch, roll)`.
+/// The gains the Map output puts on the Device bus's gyro axes, returned as
+/// `(yaw, pitch, roll)` - the axes are the sensor's own frame, (roll about
+/// forward, pitch about right, yaw about down): gyro_x carries roll, gyro_y
+/// pitch, gyro_z yaw, as every consumer names it ("Gyro X (roll)").
 /// `gyro_scale` is the calibrated constant - one pad degree, one game degree through the
 /// game's own gyro aim - and Real World Scale (`rws`) the feel on top of it, as it is for
 /// the mouse; the gyro V/H bias scales pitch. A calibration sweep drives the game at the
@@ -565,6 +576,25 @@ fn bus_gyro_2d(snap: &NodeSnap, dev_sigs: &BusMap, collector_sigs: &BusMap) -> O
         if let Some(Signal::Vec2(v)) = dev_sigs.get_pin(&dev, pin) {
             return Some(*v);
         }
+        // A raw pad publishes no `gyro_2d` - the 3DOF node is what publishes
+        // that. For a native gyro patch (the pad straight into RWS) build the
+        // 2D motion from the pad's own tuple, as World's camera space measures
+        // it: the yaw about the measured down (the gyro's component along the
+        // accelerometer's gravity, the pad's normal included) and the pitch
+        // about the pad's right, faded as the pad goes onto its side, where
+        // that axis goes singular. In the bus's rate units, like the pin.
+        let g = |p: &str| dev_sigs.get_pin(&dev, p).map(|s| s.as_float());
+        let (gx, gy, gz) = (g("gyro_x")?, g("gyro_y")?, g("gyro_z")?);
+        let d = match (g("accel_x"), g("accel_y"), g("accel_z")) {
+            (Some(ax), Some(ay), Some(az)) => {
+                let l = (ax * ax + ay * ay + az * az).sqrt();
+                if l > 1e-3 { glam::Vec3::new(-ax, ay, az) / l } else { glam::Vec3::Z }
+            }
+            _ => glam::Vec3::Z,
+        };
+        let yaw = gx * d.x + gy * d.y + gz * d.z;
+        let side = ((d.y.abs().max(d.z.abs()) - 0.125) / 0.125).clamp(0.0, 1.0);
+        return Some(glam::Vec2::new(yaw, gy * side));
     }
     None
 }
@@ -651,27 +681,58 @@ fn publish_map_output(
     collector_sigs: &mut BusMap,
     mouse: Option<Signal>,
     inject: glam::Vec2,
-) {
+) -> glam::Vec3 {
     let key = format!("collector:{uid}");
     let wired = ["_automap_device_id", "_automap_collector_id"]
         .iter()
         .any(|k| snap.params.get(*k).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()));
+    let mut published = glam::Vec3::ZERO;
     if wired {
         republish_bus_as_collector(snap, uid, dev_sigs, collector_sigs);
         let (yaw, pitch, roll) = rws_native_gyro_gain(&snap.params);
         let (iyaw, ipitch) = rws_gyro_inject_gain(&snap.params);
+        // The bus's gyro tuple is the sensor frame - gyro_x the roll about
+        // forward, gyro_y the pitch about right, gyro_z the yaw about down,
+        // as every consumer names it. The gains join it there: a yaw writes
+        // gyro_z and a roll gyro_x, not each other's slot.
+        //
+        // The stick's yaw is a turn about the world's vertical, not the
+        // pad's normal. A game that fuses the stream (the RWS games, which
+        // lay the pad's circle on the ground) turns about gravity when the
+        // rate rides the gravity line in the sensor frame, and rides the
+        // pad's cone when it rides the normal alone - a sinusoid of pitch
+        // every turn, on any tilt. The pad's own down, measured: the
+        // accelerometer's canonical (forward, left, up) turned into the
+        // gyro's (forward, right, down). Without an accelerometer, flat.
+        let down = {
+            let g = |p: &str| collector_sigs.get_pin(&key, p).map(|s| s.as_float());
+            match (g("accel_x"), g("accel_y"), g("accel_z")) {
+                (Some(ax), Some(ay), Some(az)) => {
+                    let l = (ax * ax + ay * ay + az * az).sqrt();
+                    if l > 1e-3 { glam::Vec3::new(-ax, ay, az) / l } else { glam::Vec3::Z }
+                }
+                _ => glam::Vec3::Z,
+            }
+        };
+        let w = inject.x * iyaw;
         // The axes the pad publishes, and only those: the bus key is written over, not
         // cleared, so an axis invented here would latch its last value once the stick
         // came back to rest. A game with no gyro axis to consume has nothing to aim.
         for (pin, k, extra) in [
-            ("gyro_x", yaw, inject.x * iyaw),
-            ("gyro_y", pitch, inject.y * ipitch),
-            ("gyro_z", roll, 0.0),
+            ("gyro_x", roll, w * down.x),
+            ("gyro_y", pitch, inject.y * ipitch + w * down.y),
+            ("gyro_z", yaw, w * down.z),
         ] {
             if let Some(v) = collector_sigs.get_pin(&key, &pin).map(|s| s.as_float()) {
                 collector_sigs.set_pin(&key, &pin, Signal::Float(v * k + extra));
             }
         }
+        // Keep the written triple in tuple order (x, y, z) for the readout.
+        published = glam::Vec3::new(
+            collector_sigs.get_pin(&key, "gyro_x").map_or(0.0, |s| s.as_float()),
+            collector_sigs.get_pin(&key, "gyro_y").map_or(0.0, |s| s.as_float()),
+            collector_sigs.get_pin(&key, "gyro_z").map_or(0.0, |s| s.as_float()),
+        );
     }
     // Published every tick the module aims, zero included: `mouse_move` is a one-shot
     // displacement a sink applies as it stands, so a latched last move would keep
@@ -681,6 +742,7 @@ fn publish_map_output(
             collector_sigs.set_pin(&key, flexinput_core::automap::MOUSE_MOVE_PIN, Signal::Vec2(m));
         }
     }
+    published
 }
 
 /// Fit [`compute_rws`]'s full output to the node's pins: a node from before the

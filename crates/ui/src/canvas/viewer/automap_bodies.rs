@@ -1504,24 +1504,26 @@ pub(crate) struct CombinerInputInfo {
 /// conflicts to resolve (the JSM module's first outing did exactly that). The
 /// bus-shaped nodes that don't republish — Fork, Selector, Combiner, Remapper —
 /// belong here too.
+/// A module that hands on a bus of its own: it passes one through (Response
+/// Curve, Feedback Control) or makes one (Remapper, RWS Aim, JSM Config,
+/// Collector, Fork, Selector, ...). Not a hand-typed list: the registry
+/// answers - a module is bus-shaped when its registration declares an AutoMap
+/// output - so a module can no longer be missing from here. The hand-typed
+/// table lost Feedback Control exactly as long as it took to blind a Combiner
+/// port behind one: the port offered nothing, Resolution listed no overlap,
+/// and a discarded Motion chain hid.
 pub(crate) fn bus_label(module_id: &str) -> Option<&'static str> {
-    Some(match module_id {
-        "module.automap_collect" => "Collector",
-        "module.automap_fork" => "Fork",
-        "module.automap_selector" => "Selector",
-        "module.automap_combiner" => "Combiner",
-        "module.remapper" => "Remapper",
-        "module.jsm" => "JSM Config",
-        "module.audio_stream_haptics" => "Audio Haptics",
-        "module.network_send" => "Network Send",
-        "module.network_recv" => "Network Receive",
-        "module.automap_response_curve" => "Response Curve",
-        "module.automap_twoway_response_curve" => "Two-way Curve",
-        "module.area_mapper" => "Area Mapper",
-        "module.stick_rotation" => "Stick Rotation",
-        "processing.rws" => "RWS Aim",
-        _ => return None,
-    })
+    static BUS_SHAPED: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static str>> =
+        std::sync::OnceLock::new();
+    let table = BUS_SHAPED.get_or_init(|| {
+        flexinput_modules::all_modules()
+            .into_iter()
+            .map(|r| r.descriptor)
+            .filter(|d| d.outputs.iter().any(|p| p.signal_type == flexinput_core::SignalType::AutoMap))
+            .map(|d| (d.id, d.display_name))
+            .collect()
+    });
+    table.get(module_id).copied()
 }
 
 /// What one Combiner port traces back to.
@@ -1732,6 +1734,46 @@ pub(crate) fn combiner_move_input(
             node.params.insert("combiner_pin_port".to_string(), Value::Object(next));
         }
     }
+}
+
+/// Motion groups the current resolution discards: `(group, port, followed)`,
+/// indices in the rows' `in_N` form. The Motion section resolves as ONE unit:
+/// with the default rule the first port that carries motion wins, so a whole
+/// chain of modules behind a later port - its response curves, an RWS Aim Map
+/// bus with its gains, sweeps and stick injections - is dropped silently,
+/// axis by axis, unit by unit. The Resolution header shows a warning when so:
+/// pin the group's rows to that port, or move the port above the winner.
+fn discarded_motion(
+    overlap: &std::collections::HashMap<&'static str, Vec<usize>>,
+    port_overrides: &serde_json::Map<String, Value>,
+    n_ports: usize,
+) -> Vec<(&'static str, usize, usize)> {
+    const GROUPS: [(&'static str, &'static [&'static str]); 3] = [
+        ("Gyro", &["gyro_x", "gyro_y", "gyro_z"]),
+        ("Accel", &["accel_x", "accel_y", "accel_z"]),
+        ("Orientation", &["orientation"]),
+    ];
+    let carries = |pin: &str, port: usize| overlap.get(pin).map_or(false, |w| w.contains(&port));
+    let carries_motion = |port: usize| GROUPS.iter().any(|(_, pins)| pins.iter().any(|p| carries(p, port)));
+    let Some(top) = (0..n_ports).find(|p| carries_motion(*p)) else { return Vec::new() };
+    let eff = |pin: &str| -> usize {
+        port_overrides.get(pin).and_then(|v| v.as_u64()).map(|p| p as usize).unwrap_or(top)
+    };
+    let mut out = Vec::new();
+    for (name, pins) in GROUPS {
+        for port in 0..n_ports {
+            let carried: Vec<&str> = pins.iter().copied().filter(|p| carries(p, port)).collect();
+            if carried.is_empty() || port == top {
+                continue;
+            }
+            // The unit follows a port that carries this group: the group
+            // survives there. Every carried pin resolves elsewhere: discarded.
+            if carried.iter().all(|p| eff(p) != port) {
+                out.push((name, port, eff(carried[0])));
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn show_automap_combiner_body(
@@ -2091,6 +2133,9 @@ pub(crate) fn show_automap_combiner_body(
             .filter(|v| v.as_str().map_or(false, |s| s != "SORT")).count();
         let n_port = current_port.len();
         let n_over = n_pol + n_port;
+        // A discarded Motion chain: the warning on the header and its lines in
+        // the tooltip.
+        let discarded = discarded_motion(&overlap, &current_port, n);
         // The header of the tree is one more row of the list: a strip's height on the
         // strips' pitch, so a closed Combiner is its ports plus one row whatever the count -
         // egui's own collapsing header is a height of its own, and with the gap above it the
@@ -2114,19 +2159,46 @@ pub(crate) fn show_automap_combiner_body(
             let openness = tree.openness(ui.ctx());
             egui::collapsing_header::paint_default_icon(ui, openness, &head.clone().with_new_rect(icon));
             let text_left = icon.right() + 6.0;
-            let text = if n_over == 0 && n_conf == 0 {
+            // A discarded Motion chain is worth seeing before the list is opened.
+            let warn = egui::Color32::from_rgb(255, 170, 80);
+            let text = if n_over == 0 && n_conf == 0 && discarded.is_empty() {
                 "Resolution".to_string()
             } else {
-                format!("Resolution  ·  {n_conf} overlap, {n_over} set")
+                let mut t = if n_over == 0 && n_conf == 0 {
+                    "Resolution".to_string()
+                } else {
+                    format!("Resolution  ·  {n_conf} overlap, {n_over} set")
+                };
+                if !discarded.is_empty() {
+                    t.push_str("  ·  motion discarded");
+                }
+                t
             };
-            let shown = super::simple_bodies::elide_to_width(ui, &text, font.clone(), weak, band.right() - text_left);
-            ui.painter().text(egui::pos2(text_left, band.center().y), egui::Align2::LEFT_CENTER, shown, font, weak);
+            let mut x = text_left;
+            if !discarded.is_empty() {
+                let mark = ui.painter().layout_no_wrap("⚠ ".to_string(), font.clone(), warn);
+                ui.painter().galley(egui::pos2(x, band.center().y - mark.size().y * 0.5), mark.clone(), egui::Color32::PLACEHOLDER);
+                x += mark.size().x;
+            }
+            let shown = super::simple_bodies::elide_to_width(ui, &text, font.clone(), weak, band.right() - x);
+            ui.painter().text(egui::pos2(x, band.center().y), egui::Align2::LEFT_CENTER, shown, font, weak);
             super::simple_bodies::trace_rect(ui, node_id, "combiner_resolution", band);
         }
-        let head = head.on_hover_text(
+        let mut tip =
             "Pins that more than one port offers, and the rule each is merged by. \
-             A pin can be given its own rule, or be taken from one port only.",
-        );
+             A pin can be given its own rule, or be taken from one port only."
+                .to_string();
+        for (group, port, followed) in &discarded {
+            tip.push_str(&format!(
+                "\n\n⚠ {group} from in_{port} is discarded. Motion resolves as ONE unit: \
+                 the first port carrying motion wins, and here that is in_{followed}. A whole \
+                 chain of modules behind in_{port} - its curves, an RWS Aim Map bus with its \
+                 gains, sweeps and stick injections - never reaches the output, silently. \
+                 Pin the {group} rows' Port to in_{port} under Resolution, or move that port \
+                 above in_{followed}.",
+            ));
+        }
+        let head = head.on_hover_text(tip);
         tree.show_body_indented(&head, ui, |ui| {
                 if tracked.is_empty() {
                     ui.label(egui::RichText::new("No overlapping inputs or overrides.").small().weak());
@@ -2357,5 +2429,62 @@ mod combiner_trace_tests {
             "{} / {}", infos[0].label, infos[1].label);
         // Without the enclosing canvas the inlets lead nowhere — the old blindness.
         assert!(combiner_inputs_info(&inner, comb, None).iter().all(|i| i.offered.is_empty()));
+    }
+
+    // A port fed through a Feedback Control (the patch: RWS Aim → Response
+    // Curve → Feedback Control → Combiner): the walk has to see it as a
+    // bus-shaped node and stop there, not die on an unknown module. Die
+    // there, and the port offers nothing, Resolution lists no overlap, and
+    // a discarded Motion chain hides - no rows, no warning, exactly the
+    // blindness this test pins shut.
+    #[test]
+    fn a_combiner_port_behind_a_feedback_control_still_offers_its_pins() {
+        let mut s = Snarl::new();
+        let fb = s.insert_node(egui::pos2(0.0, 0.0), node("module.feedback_control", 1, 1, HashMap::new()));
+        let comb = s.insert_node(egui::pos2(0.0, 0.0), node("module.automap_combiner", 1, 1, HashMap::new()));
+        s.connect(OutPinId { node: fb, output: 0 }, InPinId { node: comb, input: 0 });
+        let infos = combiner_inputs_info(&s, comb, None);
+        assert_eq!(infos.len(), 1);
+        assert!(!infos[0].offered.is_empty(), "Feedback Control passes a bus through");
+        assert_eq!(infos[0].label, "Feedback Control");
+    }
+
+    // A raw pad on port 0 and an RWS Aim chain on port 1: the Motion unit
+    // follows the first port carrying motion, so the gyro chain behind the
+    // second is discarded - silently, the whole of it: curves, Map-bus gains,
+    // sweeps, stick injections. The header's warning names the group, the
+    // port, and the winner; pinning the group's rows to that port puts the
+    // fire out.
+    #[test]
+    fn the_resolution_header_warns_about_a_discarded_motion_chain() {
+        let mut ov: HashMap<&'static str, Vec<usize>> = HashMap::new();
+        for p in ["gyro_x", "gyro_y", "gyro_z", "accel_x", "accel_y", "accel_z"] {
+            ov.insert(p, vec![0]);
+        }
+        for p in ["gyro_x", "gyro_y", "gyro_z"] {
+            ov.get_mut(p).unwrap().push(1);
+        }
+        let none = serde_json::Map::new();
+        assert_eq!(discarded_motion(&ov, &none, 2), vec![("Gyro", 1, 0)]);
+        // Pin the gyro rows to their chain: nothing is discarded.
+        let mut pin1 = serde_json::Map::new();
+        for p in ["gyro_x", "gyro_y", "gyro_z"] {
+            pin1.insert(p.to_string(), Value::from(1));
+        }
+        assert!(discarded_motion(&ov, &pin1, 2).is_empty());
+        // One port carrying motion: nothing to warn about.
+        let mut single: HashMap<&'static str, Vec<usize>> = HashMap::new();
+        single.insert("gyro_x", vec![1]);
+        assert!(discarded_motion(&single, &none, 2).is_empty());
+        // The first port carries gyro only, the second accel only: the unit
+        // follows the first, and the accel is discarded whole.
+        let mut mix: HashMap<&'static str, Vec<usize>> = HashMap::new();
+        for p in ["gyro_x", "gyro_y", "gyro_z"] {
+            mix.insert(p, vec![0]);
+        }
+        for p in ["accel_x", "accel_y", "accel_z"] {
+            mix.insert(p, vec![1]);
+        }
+        assert_eq!(discarded_motion(&mix, &none, 2), vec![("Accel", 1, 0)]);
     }
 }
