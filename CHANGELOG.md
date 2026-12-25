@@ -368,6 +368,16 @@ every pin the
 
 ### Fixed
 
+- **A short Text module stops writing over the modules under it.** The note's
+  text field is a multiline edit, and egui wants four rows of them by default,
+  so a one-line label in a one-line frame still got an editable box four lines
+  tall. The field's column runs far down the canvas - on purpose, so writing
+  past the frame's floor takes the module another block instead of clipping -
+  and nothing clipped that overflow: the invisible rows under the frame showed
+  an I-beam over whatever sat below and took its clicks, so a pin there could
+  not be pressed and no wire started or landed on it. Bigger fonts, and taller
+  rows, widened the dead strip. The field now asks for one row and keeps the
+  height the corner grip asked for through its size floor.
 - **Ctrl+V puts its text in the field it was pressed in.** The canvas read the
   graph's own Ctrl+V, Ctrl+C, Delete, Ctrl+Z and Ctrl+Shift+Z out of the input
   on every frame it drew, so a keystroke aimed at text ran the graph's version

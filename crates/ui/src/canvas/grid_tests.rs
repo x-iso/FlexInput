@@ -965,6 +965,36 @@ fn a_text_field_covers_the_body_it_is_given() {
 }
 
 #[test]
+fn a_short_text_field_stays_inside_its_frame() {
+    // egui's multiline edit wants four rows. A one-line note in a short frame used to get
+    // them anyway, and since the field's column runs far down the canvas nothing clipped
+    // the overflow: the invisible rows below the frame took the pointer from whatever sat
+    // under it, so its pins couldn't be dragged from.
+    let (mut rig, ids) = Rig::real("module.label", &[egui::pos2(100.0, 300.0)]);
+    if let Some(n) = rig.canvas.snarl.get_node_mut(ids[0]) {
+        n.params.insert("text".into(), serde_json::json!("one word"));
+        n.params.insert("font_size".into(), serde_json::json!(14.0));
+        n.params.insert("ui_w".into(), serde_json::json!(224.0f32));
+        n.params.insert("ui_h".into(), serde_json::json!(56.0f32));
+    }
+    rig.idle(6);
+    let frame = rig.frame_rect(ids[0]);
+    let field = rig
+        .ctx
+        .data(|d| d.get_temp::<Xysr>(egui::Id::new(("label_field_rect", ids[0].0))))
+        .unwrap_or_else(|| panic!("the note's field wasn't drawn at {frame:?}"));
+    assert!(
+        field.0[3] <= frame.height(),
+        "a one-line field is {:.1} tall in a {frame:?} frame: {field:?}",
+        field.0[3],
+    );
+    assert!(
+        frame.bottom() - field.0[1] - field.0[3] > -1.0,
+        "the field hangs below the frame: {field:?} in {frame:?}",
+    );
+}
+
+#[test]
 fn a_readout_starts_three_blocks_by_two_and_comes_down_to_one_by_two() {
     // Three blocks across and two down: big enough to read off the patch, small enough to
     // stand a row of them beside each other. The grip works both ways, down to one block by

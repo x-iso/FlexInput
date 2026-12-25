@@ -3057,7 +3057,14 @@ pub(crate) fn show_label_body_sized(
         .text_color(col)
         .frame(false)
         .margin(egui::Margin::same(2))
-        .desired_width((width - 4.0).max(40.0));
+        .desired_width((width - 4.0).max(40.0))
+        // One row, not egui's multiline default of four: the field's height is
+        // `max(galley, desired_rows * row_height) + margin`, so the default made a
+        // one-line label's editable area four lines tall. The child Ui's `max_rect`
+        // runs far down the canvas, so nothing clipped that overflow, and the invisible
+        // rows below the frame swallowed the pointer - an I-beam over the modules
+        // underneath, and no wire could start or land on their pins.
+        .desired_rows(1);
     if height > 8.0 {
         // Filled to the height the grip asked for, in points rather than in guessed rows:
         // a row count worked out from an assumed line height leaves a strip of empty
