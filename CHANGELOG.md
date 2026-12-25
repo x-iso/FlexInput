@@ -385,6 +385,21 @@ every pin the
 
 ### Fixed
 
+- **A long layer name stays inside its mapping card.** A card aimed at a
+  sub-patch's layer names that layer by the preset it lives in: "General
+  purpose with Two-way LS curve v2 › Layer 1 — Toggle". A layer with an icon
+  shows the icon; a layer without one shows those words, and they are far
+  wider than a card. The chord row measured every chip as the 26 px square a
+  pad glyph paints, so a name that wide never made the row wrap and nothing
+  trimmed it: the text ran to the card's edge and the card's own clip cut it
+  there, so "— Toggle" was simply gone and the preset trailed off into the
+  border. Rows now measure a chip as what it paints — a glyph's square, a
+  name's full width — so a wide chip takes the room it needs and a long chord
+  wraps as it always should, and a name wider than a whole row is cut in the
+  middle: both ends survive, so the layer and its action are read and the
+  preset is what shortens. Hover the chip and it says the whole name; on a
+  card whose rows open the picker, where the row is one target, the row's
+  tooltip carries it.
 - **A short Text module stops writing over the modules under it.** The note's
   text field is a multiline edit, and egui wants four rows of them by default,
   so a one-line label in a one-line frame still got an editable box four lines

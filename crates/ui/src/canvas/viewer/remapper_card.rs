@@ -158,6 +158,17 @@ pub(crate) fn remapper_mapping_card_pixel(
         if is_in == timed_row_in { timing.gaps.get(i).copied().unwrap_or(0.0) } else { 0.0 }
     };
 
+    // A chip's own width: an icon's square, a text pill's label plus its
+    // padding — never more than a whole row, which is as much as the painter
+    // will ever give it. Measuring real widths (not `chip_size` for every
+    // chip) is what makes a long layer name take its own row, and what keeps
+    // the card's height honest about it.
+    let measure_painter = ui.painter().clone();
+    let chip_w = |p: &str, is_in: bool| -> f32 {
+        let skin = if is_in { skin } else { out_skin };
+        super::chip_natural_width(&measure_painter, p, chip_size, skin).min(chord_avail_w)
+    };
+
     let measure_rows = |pins: &[String], is_in: bool| -> usize {
         let mut rows = 1usize;
         let mut x = 0.0f32;
@@ -166,10 +177,10 @@ pub(crate) fn remapper_mapping_card_pixel(
             if matches!(p.as_str(), "touchpad_any") { continue; }
             let gap = gap_at(is_in, i);
             let sep = if gap > 0.0 { gap_w(gap) } else { plus_w };
-            let next_w = chip_size + if first && gap <= 0.0 { 0.0 } else { sep + chord_gap };
+            let next_w = chip_w(p, is_in) + if first && gap <= 0.0 { 0.0 } else { sep + chord_gap };
             if !first && x + next_w > chord_avail_w {
                 rows += 1;
-                x = chip_size + chord_gap; // next row starts with this chip
+                x = chip_w(p, is_in) + chord_gap; // next row starts with this chip
             } else {
                 x += next_w;
                 if !first { /* already counted */ }
@@ -557,6 +568,14 @@ pub(crate) fn remapper_mapping_card_pixel(
     // the row wraps, and a chip's width depends on what was drawn.
     let mut midi_in_chips: Vec<(usize, egui::Rect)> = Vec::new();
     let mut midi_out_chips: Vec<(usize, egui::Rect)> = Vec::new();
+    // Every chip that paints a name instead of a glyph — `(out row?, index in
+    // its row, its rect, the WHOLE name)`. A long one (a sub-patch layer's
+    // "General purpose with Two-way LS curve v2 › Layer 1 — Toggle") is cut to
+    // the row, and this is what the card uses to say it whole on hover.
+    let mut named_chips: Vec<(bool, usize, egui::Rect, String)> = Vec::new();
+    // The right edge a chip may paint up to; the row's budget in one number.
+    let chord_right = chord_x_start + chord_avail_w;
+
     let mut render_chord_row_painter = |row_y_start: f32, pins: &[String], sep: &str, is_in: bool| {
         let mut cur_x = chord_x_start;
         let mut row_y = row_y_start;
@@ -573,12 +592,13 @@ pub(crate) fn remapper_mapping_card_pixel(
             // shows even at the start of a row: it's timing, not a joiner.
             let gap = gap_at(is_in, pin_idx);
             let sep_w = if gap > 0.0 { gap_w(gap) } else { plus_w };
-            // Width this chip will consume (incl. its leading "+", if any).
+            // Width this chip wants (incl. its leading "+", if any).
+            let nat = chip_w(p, is_in);
             let prefix = if first && gap <= 0.0 { 0.0 } else { sep_w + chord_gap };
             // Wrap to the next row if this chip doesn't fit. The first chip
             // on a wrapped row drops its "+", since the prior row ended
             // with the trailing chip already.
-            if !first && cur_x - chord_x_start + prefix + chip_size > chord_avail_w {
+            if !first && cur_x - chord_x_start + prefix + nat > chord_avail_w {
                 row_y += row_pitch_y;
                 cur_x = chord_x_start;
                 first = true;
@@ -600,10 +620,23 @@ pub(crate) fn remapper_mapping_card_pixel(
             }
             first = false;
             let chip_top_left = card_origin + egui::vec2(cur_x, row_y);
-            let painted_w = paint_chord_chip_to_rect(
+            // The room left on this row: a name longer than that is cut with
+            // "…" in the middle, so the card never has text running off its
+            // edge — and its chip's tooltip carries the whole of it.
+            let max_w = (chord_right - cur_x).max(chip_size.min(chord_avail_w));
+            let painted_w = paint_chord_chip_fit(
                 &chord_painter, ui.ctx(), chip_top_left, chip_size, render_id,
-                if is_in { skin } else { out_skin },
+                if is_in { skin } else { out_skin }, Color32::WHITE, max_w,
             );
+            if let Some(full) = super::chip_full_label(render_id, if is_in { skin } else { out_skin }) {
+                // A MIDI note's pill already answers to the channel editor, and
+                // says so in its own tooltip; it needs no second one.
+                if !flexinput_core::midi::is_midi_pin(render_id) {
+                    named_chips.push((!is_in, pin_idx,
+                        egui::Rect::from_min_size(chip_top_left, egui::vec2(painted_w, chip_size)),
+                        full));
+                }
+            }
             // Its own duration, as a badge in the chip's corner.
             if is_in == timed_row_in {
                 if let Some(ms) = timing.durs.get(pin_idx).copied().flatten() {
@@ -642,6 +675,16 @@ pub(crate) fn remapper_mapping_card_pixel(
         render_chord_row_painter(chord_y_out_first + extra, out_pins, "+", false);
     }
     drop(render_chord_row_painter);
+
+    // The names a row's chips carry, in full — the whole of a layer name that
+    // had to be cut to fit the card. `is_in` picks the row.
+    let row_names = |is_in: bool| -> String {
+        named_chips.iter()
+            .filter(|(out, _, _, _)| *out != is_in)
+            .map(|(_, _, _, full)| full.as_str())
+            .collect::<Vec<_>>()
+            .join(" + ")
+    };
 
     // ── Reorder handle, and (RowEdit) the in / out rows as picker buttons ───
     // On a plain card the whole body strip (below the 31px header) is the drag
@@ -694,6 +737,10 @@ pub(crate) fn remapper_mapping_card_pixel(
                     PickStage::Input => "Click to change the input",
                     PickStage::Output => "Click to change the output",
                 };
+                // On a picker card the whole row is one click target, so this is
+                // where a chip cut to fit the card says its whole name.
+                let names = row_names(stage == PickStage::Input);
+                let tip = if names.is_empty() { tip.to_string() } else { format!("{tip}\n{names}") };
                 let resp = ui.interact(band, ui.id().with((tag, mapping_idx)), egui::Sense::click())
                     .on_hover_text(tip);
                 let mark = band.shrink(2.0 * s);
@@ -833,6 +880,23 @@ pub(crate) fn remapper_mapping_card_pixel(
             }
             if resp.clicked() {
                 midi_chip_clicked = Some((side_out, pin_idx));
+            }
+        }
+    }
+
+    // ── A chip's whole name, on hover ────────────────────────────────────────
+    // A sub-patch layer's name reads "General purpose with Two-way LS curve v2
+    // › Layer 1 — Toggle" — far wider than a card's row, so its pill is cut in
+    // the middle, and this is the whole of it. Only on a card whose rows aren't
+    // picker buttons: a RowEdit card already says its row's names in the band's
+    // tooltip, and two tooltips under the cursor read as a stack.
+    if row_edit.is_none() {
+        for (is_out, pin_idx, rect, full) in named_chips.iter() {
+            let id = ui.id().with(("fxi_chip_name", mapping_idx, *is_out, *pin_idx));
+            let resp = ui.interact(*rect, id, egui::Sense::hover())
+                .on_hover_text(full.as_str());
+            if resp.hovered() {
+                painter.rect_filled(*rect, RADIUS, Color32::from_white_alpha(18));
             }
         }
     }
@@ -1109,5 +1173,121 @@ mod row_edit_tests {
         assert_eq!(res.row_clicked, None);
         let handle = res.drag_handle.expect("reorder is on");
         assert!(handle.rect.width() > r.width() - 1.0, "{:?}", handle.rect);
+    }
+
+    // ── A layer name longer than the card ────────────────────────────────────
+
+    /// A sub-patch layer's Toggle pin, as the app's layer registry names it:
+    /// the sub-patch's preset, the layer, and what the pin does.
+    const LONG_LAYER_PIN: &str = "layer:aim_toggle";
+    const LONG_LAYER: &str = "General purpose with Two-way LS curve v2 › Layer 1 — Toggle";
+
+    /// This frame's layers: one, with no icon — so its chip is a text pill.
+    fn one_long_layer() {
+        crate::macro_icons::publish_layer_registry(std::sync::Arc::new(vec![
+            crate::macro_icons::MacroDisplayEntry {
+                pin: LONG_LAYER_PIN.into(),
+                name: LONG_LAYER.into(),
+                icon: String::new(),
+                icon_svg: String::new(),
+                signal_type: flexinput_core::SignalType::Bool,
+                tint: None,
+            },
+        ]));
+    }
+
+    /// Paint one card `frames` times, the pointer resting at `hover` (screen
+    /// points) from the first frame. The frames carry time: egui only shows a
+    /// tooltip once the pointer has sat still for its delay.
+    fn hover_frames(
+        out_pins: &[String],
+        row_edit: Option<RowEdit>,
+        hover: Option<egui::Pos2>,
+        frames: usize,
+    ) -> (egui::Rect, Vec<egui::epaint::ClippedShape>) {
+        let ctx = egui::Context::default();
+        let mut mapping = serde_json::json!({ "in": ["btn_south"], "out": out_pins })
+            .as_object().cloned().unwrap();
+        let ins = vec!["btn_south".to_string()];
+        let mut rect = egui::Rect::NOTHING;
+        let mut shapes = Vec::new();
+        for frame in 0..frames {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                time: Some(frame as f64 / 60.0),
+                ..Default::default()
+            };
+            if frame == 0 {
+                if let Some(p) = hover { raw.events.push(egui::Event::PointerMoved(p)); }
+            }
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    rect = remapper_mapping_card_pixel(
+                        ui, NodeId(0), 0, &mut mapping, &ins, Some(out_pins), Skin::Xbox, Skin::Xbox,
+                        false, true, true, 0.0, "mappings", false, None, row_edit,
+                    ).rect;
+                });
+            });
+            shapes = out.shapes;
+        }
+        (rect, shapes)
+    }
+
+    /// Where a word starting with `starts` was painted, and what it says whole.
+    fn painted(shapes: &[egui::epaint::ClippedShape], starts: &str) -> Option<(String, egui::Rect)> {
+        shapes.iter().find_map(|cs| match &cs.shape {
+            egui::epaint::Shape::Text(t) => {
+                let says: &str = &t.galley.text()[..];
+                (says.starts_with(starts))
+                    .then(|| (says.to_string(), t.galley.rect.translate(t.pos.to_vec2())))
+            }
+            _ => None,
+        })
+    }
+
+    /// Every glyph the frame drew, as one run of words — a tooltip wraps, so a
+    /// name is looked for with the spaces and line breaks out of the way.
+    fn painted_words(shapes: &[egui::epaint::ClippedShape]) -> String {
+        shapes.iter().filter_map(|cs| match &cs.shape {
+            egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        }).collect::<Vec<_>>().join(" ").replace(char::is_whitespace, "")
+    }
+
+    #[test]
+    fn a_layer_name_too_long_for_the_card_is_cut_and_said_whole_on_hover() {
+        one_long_layer();
+        let outs = vec![LONG_LAYER_PIN.to_string()];
+        let (rect, shapes) = hover_frames(&outs, None, None, 2);
+
+        // The pill is on the card, cut, and inside its right edge: this is the
+        // bug — the whole name used to run off the card's edge.
+        let (says, where_) = painted(&shapes, "General purpose").expect("the layer's pill is painted");
+        assert!(says.contains('…'), "cut with an ellipsis, not run off: {says}");
+        assert!(says.contains("Layer 1"), "its tail — the layer — survives the cut: {says}");
+        assert!(where_.right() <= rect.right() + 0.5, "inside the card: {where_:?} vs {:?}", rect);
+        assert!(!painted_words(&shapes).contains(&LONG_LAYER.replace(char::is_whitespace, "")),
+            "the whole name does not fit the card, so none of it is painted");
+
+        // Hovering the chip says the whole of it.
+        let (_rect, shapes) = hover_frames(&outs, None, Some(rect.min + egui::vec2(150.0, 82.0)), 60);
+        let words = painted_words(&shapes);
+        assert!(words.contains(&LONG_LAYER.replace(char::is_whitespace, "")),
+            "the chip's tooltip carries the full name: {words}");
+    }
+
+    #[test]
+    fn a_picker_row_tells_the_whole_name_of_what_it_sends() {
+        one_long_layer();
+        let outs = vec![LONG_LAYER_PIN.to_string()];
+        let edit = Some(RowEdit::in_and_out(None));
+        // The row is one click target, so its band — not the chip — is hovered.
+        let (rect, _) = hover_frames(&outs, edit, None, 1);
+        let (_rect, shapes) = hover_frames(&outs, edit, Some(rect.min + egui::vec2(150.0, 82.0)), 60);
+        let words = painted_words(&shapes);
+        assert!(words.contains("Clicktochangetheoutput"), "the row's own tip: {words}");
+        assert!(words.contains(&LONG_LAYER.replace(char::is_whitespace, "")),
+            "and the row's destination, whole: {words}");
     }
 }

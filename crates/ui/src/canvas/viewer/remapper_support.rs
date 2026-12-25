@@ -791,16 +791,30 @@ pub(crate) fn paint_text_pill(
     label: String,
     dim: bool,
 ) -> f32 {
+    paint_text_pill_fit(painter, top_left, chip_h, label, dim, f32::INFINITY)
+}
+
+/// [`paint_text_pill`] cut to `max_w` when its label wants more: the middle
+/// goes to "…" so both ends — a sub-patch layer's own name most of all — stay
+/// on the card. See [`chip_full_label`] for what the chip's tooltip says.
+pub(crate) fn paint_text_pill_fit(
+    painter: &egui::Painter,
+    top_left: egui::Pos2,
+    chip_h: f32,
+    label: String,
+    dim: bool,
+    max_w: f32,
+) -> f32 {
     let font = crate::settings::ui_font(chip_h * 0.48);
     let text_col = if dim {
         Color32::from_rgba_unmultiplied(255, 255, 255, 160)
     } else {
         Color32::WHITE
     };
-    let galley = painter.layout_no_wrap(label, font, text_col);
-    let text_w = galley.size().x;
     let pad_x = chip_h * 0.30;
-    let pill_w = text_w + pad_x * 2.0;
+    let label = fit_label(painter, &label, font.clone(), (max_w - pad_x * 2.0).max(0.0));
+    let galley = painter.layout_no_wrap(label, font, text_col);
+    let pill_w = (galley.size().x + pad_x * 2.0).min(max_w);
     let rect = egui::Rect::from_min_size(top_left, egui::vec2(pill_w, chip_h));
     painter.rect_filled(rect, chip_h * 0.18, Color32::from_rgba_unmultiplied(0x76, 0x76, 0x76, 140));
     painter.galley(
@@ -809,6 +823,153 @@ pub(crate) fn paint_text_pill(
         text_col,
     );
     pill_w
+}
+
+/// How a chip paints: an icon at `chip_h` square, or a text pill whose label IS
+/// the rendering. THE one answer for both the painter and the measurer
+/// ([`chip_natural_width`]), so a chip's width can never disagree with what the
+/// chip paints.
+enum ChipPlan {
+    /// The port's own icon, or a gamepad glyph: `chip_h` square.
+    Icon,
+    /// A text pill whose label is the intended rendering, bright.
+    Text(String),
+    /// A text pill standing in for an icon that doesn't exist, dimmed.
+    DimText(String),
+}
+
+/// What `pin_id` paints as, in `skin`'s glyphs — the same order
+/// [`paint_chord_chip_tinted`] resolves an icon in.
+fn chip_plan(pin_id: &str, skin: crate::canvas::remapper_icons::Skin) -> ChipPlan {
+    use crate::canvas::remapper_icons::{self, Skin};
+
+    // Macro-port pins (and macro-style Virtual-Menu targets) and layer pins:
+    // the registry's icon when the port/layer has one, its NAME when not — a
+    // sub-patch layer reads "General purpose with Two-way LS curve v2 › Layer 1
+    // — Toggle"; a bare "macro:1f3a9c2b" token means nothing. A deleted port's
+    // dangling id is a dimmed placeholder.
+    if flexinput_core::macros::parse_macro_pin(pin_id).is_some()
+        || flexinput_core::menu::parse_target_pin(pin_id).is_some()
+        || flexinput_core::layers::parse_layer_pin(pin_id).is_some()
+    {
+        return match crate::macro_icons::registry_entry(pin_id) {
+            Some(e) if !e.icon_svg.is_empty() || crate::macro_icons::is_icon_key(&e.icon) => ChipPlan::Icon,
+            Some(e) => ChipPlan::Text(e.name),
+            None => ChipPlan::DimText("target?".to_string()),
+        };
+    }
+    // MIDI: no glyph exists, and the short name IS the rendering.
+    if let Some(p) = flexinput_core::midi::parse_pin(pin_id) {
+        return ChipPlan::Text(p.short_label());
+    }
+    // A bound flick says what it turns.
+    if let Some(p) = flexinput_core::flick::FlickPin::parse(pin_id) {
+        return ChipPlan::Text(p.short_label());
+    }
+    // Media keys have no glyphs yet: the label is the rendering.
+    if let Some(k) = flexinput_core::media::media_key(pin_id) {
+        return ChipPlan::Text(media_chip_label(k));
+    }
+    // The Joy-Con 2 sensor has no glyph: the label is the rendering.
+    if pin_id == crate::kbm_picker::OPTICAL_CONTACT {
+        return ChipPlan::Text("Sensor".to_string());
+    }
+    // The pad's motion: a glyph where the skin has one, its name where not.
+    if let Some(p) = flexinput_core::imu::imu_pin(pin_id) {
+        return match remapper_icons::pin_svg(skin, pin_id) {
+            None => ChipPlan::Text(imu_chip_label(p)),
+            Some(_) => ChipPlan::Icon,
+        };
+    }
+    // A pad glyph on this skin, or on any other (a mapping made on a different
+    // device, shown dimmed); anything else is a label, dimmed.
+    if remapper_icons::pin_svg(skin, pin_id).is_some() {
+        return ChipPlan::Icon;
+    }
+    for s in [Skin::Xbox, Skin::Playstation, Skin::SwitchPro, Skin::Kbm] {
+        if s == skin { continue; }
+        if remapper_icons::pin_svg(s, pin_id).is_some() { return ChipPlan::Icon; }
+    }
+    ChipPlan::DimText(remapper_pin_display(pin_id))
+}
+
+/// The width `pin_id`'s chip wants at `chip_h`: the icon's square, or the whole
+/// label plus the pill's padding.
+pub(crate) fn chip_natural_width(
+    painter: &egui::Painter,
+    pin_id: &str,
+    chip_h: f32,
+    skin: crate::canvas::remapper_icons::Skin,
+) -> f32 {
+    match chip_plan(pin_id, skin) {
+        ChipPlan::Icon => chip_h,
+        ChipPlan::Text(l) | ChipPlan::DimText(l) => {
+            let font = crate::settings::ui_font(chip_h * 0.48);
+            painter.layout_no_wrap(l, font, Color32::WHITE).size().x + chip_h * 0.60
+        }
+    }
+}
+
+/// The whole name a text chip stands for — what a chip cut to fit its row shows
+/// on hover. `None` for a chip that paints an icon: its picture is the name.
+pub(crate) fn chip_full_label(
+    pin_id: &str,
+    skin: crate::canvas::remapper_icons::Skin,
+) -> Option<String> {
+    match chip_plan(pin_id, skin) {
+        ChipPlan::Icon => None,
+        ChipPlan::Text(l) | ChipPlan::DimText(l) => Some(l),
+    }
+}
+
+/// [`paint_chord_chip_tinted`] with the width the chip is allowed: its row's
+/// remaining space. An icon is `chip_h` square and never cut; a text pill
+/// longer than `max_w` is cut with [`fit_label`] so it stays inside the card,
+/// and its full name ([`chip_full_label`]) goes in the chip's tooltip.
+pub(crate) fn paint_chord_chip_fit(
+    painter: &egui::Painter,
+    ctx: &egui::Context,
+    top_left: egui::Pos2,
+    chip_h: f32,
+    pin_id: &str,
+    skin: crate::canvas::remapper_icons::Skin,
+    tint: Color32,
+    max_w: f32,
+) -> f32 {
+    match chip_plan(pin_id, skin) {
+        ChipPlan::Icon => paint_chord_chip_tinted(painter, ctx, top_left, chip_h, pin_id, skin, tint),
+        ChipPlan::Text(l) => paint_text_pill_fit(painter, top_left, chip_h, l, false, max_w),
+        ChipPlan::DimText(l) => paint_text_pill_fit(painter, top_left, chip_h, l, true, max_w),
+    }
+}
+
+/// Cut `label` to `max_text_w`, keeping BOTH ends: the middle goes to "…". A
+/// sub-patch layer's chip reads "General purpose with Two-way LS curve v2 ›
+/// Layer 1 — Toggle", and the layer at the end is the part that says what the
+/// card does, so a tail cut would leave a pill of noise.
+fn fit_label(painter: &egui::Painter, label: &str, font: egui::FontId, max_text_w: f32) -> String {
+    let fits = |s: &str| painter
+        .layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE)
+        .size()
+        .x
+        <= max_text_w;
+    if max_text_w <= 0.0 || fits(label) {
+        return label.to_string();
+    }
+    let chars: Vec<char> = label.chars().collect();
+    // Fewer kept letters each pass, weighted toward the tail.
+    for keep in (1..chars.len()).rev() {
+        let head = keep / 3;
+        let cut: String = chars[..head]
+            .iter()
+            .chain(std::iter::once(&'…'))
+            .chain(chars[chars.len() - (keep - head)..].iter())
+            .collect();
+        if fits(&cut) {
+            return cut;
+        }
+    }
+    "…".to_string()
 }
 
 /// Render the long-arrow SVG glyph between a mapping's input chips and its
