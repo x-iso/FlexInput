@@ -923,7 +923,11 @@ pub(crate) fn remapper_mapping_card_pixel(
         // Publish the card-list viewport (global) too, so the nav driver can CLIP
         // the card glow to it — a tall expanded card scrolled partly out of view
         // gets its ring cropped at the visible edge instead of spilling past it.
+        // With it goes the list's scale (screen px per one of its px): the driver
+        // keeps the RS/gyro cursor inside this band and scrolls the list under it,
+        // and a speed in screen px is only a distance in list px once divided by it.
         let clip_g = to_global * ui.clip_rect();
+        let list_scale = to_global.scaling.max(f32::EPSILON);
         let pass = ui.ctx().cumulative_pass_nr();
         // These rect channels, and the scroll request below, are keyed by
         // viewport as well: the same card can be on screen in the main window
@@ -948,7 +952,7 @@ pub(crate) fn remapper_mapping_card_pixel(
                 (pass, card_g, field_g, nav_card_entered));
             d.insert_temp(
                 egui::Id::new(("gp_nav_remap_viewport", vp, node_id.0, nav_scope)),
-                (pass, clip_g));
+                (pass, clip_g, list_scale));
         });
 
         // Auto-scroll: if the selected card is outside the visible band, request

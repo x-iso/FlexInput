@@ -290,6 +290,79 @@ the tweak control; if both sticks are routed, the D-pad drives the editor
 (`ControlInput` / `control_input_from_pins` in `config_route.rs`). The passthrough
 channel is a `HashSet<(device, pin)>`, not a single device.
 
+**An unresolved set passes nothing of a pad.** The fallback used to be "an empty pin
+list = the whole device", and that is where a pad's right stick driving the game's
+mouse came from: a pin fed off the AutoMap bus, a source-like Knob, anything the
+resolver cannot name pins for, let the whole pad through — the overlay cursor's stick,
+the d-pad's, the gyro's, all of it. `config_blocks_pin` (in `app.rs`, tested) is that
+rule in one function: for a pad, only the pins the resolver NAMED pass; a setting that
+cannot say what it feeds is not felt on the pad at all. Only a running Real World
+Calibration sweep keeps the whole-pad reading, since the pad's stick and turn are what
+it measures, in the game; non-pad physical devices (keyboard, mouse) keep the old
+reading.
+
+**A stick has one job: the pointer, the editor, or the game's output.** The second
+layer, `config_nav_reserved_pins` (`app/nav/config.rs`; the pure rule is
+`nav_reserved_pins(sweep, editing, control, felt)`), keeps the pins the overlay drives
+with out of the game. `PinFelt` (`app/config_route.rs`, `PinFelt::from_pins`) says which
+continuous inputs the focused pin passes through to be felt — `rs`, `ls`, `gyro` — and
+the guiding fact is that the reticle is FlexInput's own, not the OS cursor: on a patch
+that routes the right stick to a mouse, aiming at a pin swung the game's aim. So an
+input the game is feeling is never the input the overlay steers with:
+
+| state | who edits | the pointer | passed through (felt) |
+| --- | --- | --- | --- |
+| the walk (nothing open) | — | right stick + gyro | nothing |
+| `LeftStick` + `felt.rs` (a curve on the right stick, RWS stick aim) | D-pad | **left stick + gyro** | **right stick** |
+| `LeftStick`, nothing felt (a knob) | left stick | right stick + gyro | the trigger pins |
+| `LeftStick` + `felt.gyro` (RWS rotation, a curve on the gyro) | left stick | right stick, **no tilt** | the gyro pins |
+| `RightStick` (the pin is felt on the left stick) | right stick | right stick in a curve's dots; hidden while a dot is dragged | left stick |
+| `Dpad` (both sticks routed to the game) | D-pad | none, the pointer rests, tilt included | both sticks |
+
+The pointer carries the gyro term exactly as the layout's does, and gives it up only on
+a pin felt on the gyro — `config_update_cursor(…, gyro_fine)` for the pointer, and
+`nav_reserved_pins` keeps the gyro from the game in the same breath. A resting pointer
+claims no tilt either.
+
+The mirror pair is the UX the user drives by: a curve on the RIGHT stick is walked with
+the d-pad and pointed with the LEFT stick — LT/RT add and delete the dot the pointer is
+on, the d-pad steps between dots — while the stick's own curve is felt in the game; a
+curve on the LEFT stick inverts it. RWS Aim answers its own passthrough: the IMU pins
+**and** the stick the module aims with, as a whole group (`rws_passthrough_pins`), the
+stick from `trace_rws_flick_source` (the Flick pin's physical source) falling back to the
+module's own `flick_stick` dropdown — **not** `_rws_flick_stick`, which the graph build
+stamps onto the ENGINE node only, so reading it from the UI snarl answers empty. That
+answer is **unioned** with whatever the upstream trace found (`merge_pins`), because for
+an RWS pin the trace answers the rotation input alone: an arm that only ran when the
+trace failed is what left the aiming stick muted — and left it to the pointer — through
+two rounds of fixes. The legend advertises the stick actually in play
+(`app/nav/legend.rs`).
+
+**A blocked stick blocks its whole group.** `stick_group_siblings` (same file as the
+block) expands every blocked stick name to the Vec2 and its two axes: the engine
+zeroes exactly the names it is handed, an SDL pad reports the axes (and
+`device.source` pairs them into the Vec2), so half a stick is both a mouse mapping
+running on the axis nobody blocked and an axis that sticks. Debug builds print one
+`[ui block] passthrough <dev + pins> reserved <n> sweep <bool>` line whenever the
+answer changes — that line says exactly why a pin reaches the game.
+
+**A node's source-block and the UI's are not the same request.** On the engine side,
+`NodeState::source_block` is zeroed into `dev_sigs` at the start of the next tick, and
+its pins' live values are snapshotted into `unblocked_src` so the module that asked for
+the mute keeps reading them: that is how a Virtual Menu navigates on a stick it has
+taken from the game, and how RWS Aim runs its flick stick and stick aim while the stick
+is muted for the rest of the patch. The UI's block went into the same set, and the
+snapshot was the deepest leak: with the overlay open and the right stick blocked, RWS
+read the stick from `unblocked_src` and steered the game's mouse off the very stick the
+overlay's cursor was aimed with — turning stick aim off in the patch was the only thing
+that stopped it, and the gyro path never leaked because the RWS pin passes the IMU pins
+by design. `NodeState::ui_block` now marks the UI's part of the block (the processing
+thread injects it with the block every tick, `eval_graph_tick` clears it with
+`source_block`), and the snapshot skips exactly those pins: a UI block is a block all
+the way down, while a menu keeps what it blocks for itself. Test:
+`a_ui_block_is_not_revived_for_the_module_that_reads_pre_block_values`
+(`crates/engine/src/eval/tests.rs`).
+
 **Overlay pins travel with the sub-patch preset.** Config/Info overlay pins are stored
 per-tab (`PatchTab.overlay`/`config`), but a pin exposed from inside a sub-patch is
 attributed into that sub-patch's `UiSubPatch.overlay_items`/`config_items` on save and
@@ -578,10 +651,20 @@ rule before adding any new highlight.
 ### Navigation Controls
 
 **Gamepad Mapping:**
-- Left stick / D-pad: Move cursor
-- South (A/Cross): Confirm selection
-- East (B/Circle): Back / Cancel
-- Start: Open main menu
+- Left stick / D-pad: walk the widgets (8-way, keeping to a lane), and step
+  through what is inside the widget once entered
+- Right stick / gyro: the pointer — it roams while the pad walks the widgets, is
+  kept inside the widget once entered, and pages an overflowing card list from its
+  edge (see *Nav Cursor* below)
+- South (A/Cross) / RT: confirm, enter
+- East (B/Circle) / LT: back, cancel
+- North: show/hide the left Devices panel at the walk; reset the value being
+  edited, deeper
+- West: fine increments (and lower stick sensitivity) while editing
+- LB / RB: the layout's tabs at the walk; a widget's own use for them inside
+- LS click / RS click: undo / redo
+- Start: tap = the preset list, hold = the gamepad Settings panel
+- Select (Back): the OS window switcher
 - Guide button: Summon config overlay (M3)
 
 **Chord Detection:**
@@ -605,12 +688,57 @@ pub enum NavWidgetKind {
 }
 ```
 
-### Nav Cursor Rendering
+### Nav Cursor: the RS / gyro pointer, and the window it is kept in
 
-Drawn as a highlighted rectangle around the focused widget:
-- Animated appearance/disappearance
-- Color-coded by widget type
-- Positioned using measured node rects from canvas viewer
+The right-stick + gyro pointer (`GamepadNav::cursor_pos`, driven by
+`app::update_nav_cursor` — and by `nav_drive_config_overlay`'s
+`config_update_cursor` while the overlay owns nav, where the gyro is deliberately
+left out) is the pad's way of POINTING at a widget: on a curve it is where RT
+adds and LT deletes a dot, on the Easy body it picks the stop South enters, in a
+Touch Zones / Area Mapper field it picks a zone, a border, a seam. Its reticle is
+drawn by `draw_nav_cursor` (the overlay draws the same texture in its viewport,
+so the main window skips its own).
+
+While the pad is INSIDE a widget the pointer is kept inside it —
+`app::nav::nav_cursor`, `nav_cursor_lock` → `nav_cursor_window`:
+
+| Edit level | The cursor's window | Where it comes from |
+| --- | --- | --- |
+| `Widget` (the walk) | the whole screen / monitor, as it always did | nothing narrows it: pointing at a widget is how a widget gets entered |
+| `CurveDots`, `CurveDot` | the curve's **graph** rect | `nav_curve_geom_id` (published by every curve body) |
+| `RemapScroll`, `RemapCard`, `RemapMove`, `TzCards` | the card list's **visible band**, cut by the widget's rect | `gp_nav_remap_viewport`, published by `remapper_mapping_card_pixel` with the list's scale |
+| `Editing`, `TzLines`, `TzGrab` | the widget's rect | Easy body's `gp_nav_item_rects` (keyed by `selected_item`); the overlay's focused pin rect |
+| nothing published, or a rect a body stopped drawing | the whole screen / monitor (the old behaviour) | `nav_rect_is_fresh` |
+
+The walk is deliberately left roaming: the window was bounded to the selected
+widget for one release, and the pointer spent its time bumping its walls with
+nothing to point at when the aim was the widget next door — a pointer that cannot
+pick a widget leaves the walk to the d-pad alone, which is what the d-pad is for.
+
+A card list that overflows scrolls under the pointer: parked within
+`EDGE_SCROLL_BAND` px of the band's top/bottom edge it publishes a per-frame
+delta on the SAME `gp_nav_remap_scroll` channel the body's own reveal uses
+(`nav_scroll_into_view`), ramped to `EDGE_SCROLL_SPEED` screen px/s at the edge —
+and in the LIST's px, which is why the band channel carries the list's scale:
+a pin's visual scale is its layer transform's `scaling`, not `ui.scale_factor()`.
+A d-pad card step asks for its reveal later in the frame, so focus-following
+outranks the pointer, and the consumer clamps the offset, so asking past either
+end is harmless.
+
+The rects are read with the pass of the viewport whose copy of the widget the pad
+is on — `cumulative_pass_nr_for(nav_cursor_view(overlay))` — since the overlay and
+the main window number their passes separately, and a stale rect (a list that
+stopped drawing) never locks the cursor: `nav_rect_is_fresh`.
+
+`GamepadNav::cursor_bounds` says the cursor is locked INSIDE a widget; the Easy
+body then stops following it with the layout's own page auto-scroll, because the
+pointer is paging the widget there and the two scrolls fought at the shared edge.
+At the walk it is `None`, and the layout follows the cursor, as it always did.
+Debug builds print one `[nav cursor]` line per change of window: which level,
+what rect, and whether it pages a list.
+
+The selection glow around a widget is a separate thing (see
+`draw_remap_card_glow` / `gp_nav_glow` above): the cursor is a pointer, not a ring.
 
 ---
 

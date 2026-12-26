@@ -663,6 +663,11 @@ pub struct FlexInputApp {
     /// lock when the block set actually changes (device connect/disconnect or
     /// the overlay opening/closing) rather than every frame.
     ui_source_block_cache: std::collections::HashSet<(String, String)>,
+    /// Debug builds only: the last overlay block decision logged, so a change
+    /// prints one `[ui block]` line — which pins the focused tweak-pin asked to
+    /// pass, how much nav keeps back, and whether a sweep reads the pad.
+    #[cfg(debug_assertions)]
+    ui_block_logged: Option<(Option<(String, String)>, String, bool)>,
     /// Physical buttons a gamepad shortcut currently owns, written by the
     /// shortcut watcher (`guide_watcher::owned_pins`). The engine blocks them
     /// from the game; gamepad nav masks them so a chord doesn't also navigate.
@@ -1645,6 +1650,8 @@ impl FlexInputApp {
             sink_bus: Arc::clone(&sink_bus),
             ui_source_block,
             ui_source_block_cache: std::collections::HashSet::new(),
+            #[cfg(debug_assertions)]
+            ui_block_logged: None,
             shortcut_owned,
             shared_virtual_devices,
             device_ops,
@@ -2069,7 +2076,7 @@ impl eframe::App for FlexInputApp {
                     // PASS THROUGH (M3.4/M3.6) — everything else physical stays
                     // suppressed. Narrowing to those pins (not the whole device)
                     // is what stops e.g. the gyro leaking to the game mouse while
-                    // you tweak a stick curve. Empty pin list = whole device.
+                    // you tweak a stick curve.
                     let passthrough = crate::config_overlay::config_passthrough(ctx);
                     // What the pad is navigating with stays out of the game whatever the
                     // focused pin passes through (see `config_nav_reserved_pins`).
@@ -2078,26 +2085,54 @@ impl eframe::App for FlexInputApp {
                     } else {
                         Vec::new()
                     };
-                    self.last_signals
-                        .keys()
-                        .filter(|(dev, pin)| {
-                            if !graph::is_physical_input_device(dev) {
-                                return false;
-                            }
-                            if graph::is_physical_pad_id(dev) && reserved.contains(&pin.as_str()) {
-                                return true;
-                            }
-                            match &passthrough {
-                                Some((pdev, pins)) if pdev == dev => {
-                                    // Passed through: whole device if no specific
-                                    // pins, else only the listed pin group.
-                                    !(pins.is_empty() || pins.contains(pin))
-                                }
-                                _ => true, // fully blocked
-                            }
-                        })
-                        .cloned()
-                        .collect()
+                    // A measure sweep measures the pad's stick and turn IN the game, so
+                    // only for it does an unresolvable pin set keep reading the whole pad.
+                    let sweep = self.config_active_rws_sweep().is_some();
+                    // A blocked stick blocks its WHOLE group. The engine zeroes the names
+                    // it is handed, and a patch reads a stick either as its Vec2 or as its
+                    // two axes — an SDL pad reports the axes, and `device.source` pairs
+                    // them — so a block naming only `right_stick` leaves a mouse mapping
+                    // streaming away on `right_stick_y`, and a half-blocked stick reads as
+                    // an axis that sticks.
+                    let mut want = std::collections::HashSet::new();
+                    for (dev, pin) in self.last_signals.keys() {
+                        if !config_blocks_pin(
+                            passthrough.as_ref(),
+                            dev,
+                            pin,
+                            &reserved,
+                            graph::is_physical_input_device(dev),
+                            graph::is_physical_pad_id(dev),
+                            sweep,
+                        ) {
+                            continue;
+                        }
+                        want.insert((dev.clone(), pin.clone()));
+                        for sib in stick_group_siblings(pin) {
+                            want.insert((dev.clone(), sib.to_string()));
+                        }
+                    }
+                    #[cfg(debug_assertions)]
+                    {
+                        // Why the pad reaches the game, in one line whenever the answer
+                        // changes: the pins the focused tweak-pin asked to pass, how much
+                        // nav keeps back, and whether a sweep is reading the pad.
+                        let sig = (
+                            passthrough.clone().map(|(d, p)| (d, p.join("+"))),
+                            reserved.join("+"),
+                            sweep,
+                        );
+                        if self.ui_block_logged != Some(sig.clone()) {
+                            self.ui_block_logged = Some(sig);
+                            eprintln!(
+                                "[ui block] passthrough {:?} reserved {} pin(s) sweep {}",
+                                passthrough,
+                                reserved.len(),
+                                sweep,
+                            );
+                        }
+                    }
+                    want
                 } else if crate::phase_overlay::visible(ctx) {
                     // The phase tuner takes only what it's driven with: the
                     // game keeps the rest, so motion can be judged while tuning.
@@ -5185,50 +5220,36 @@ impl FlexInputApp {
         self.settings_dirty = true;
     }
 
-    /// Update the right-stick + gyro cursor overlay position/visibility.
+    /// Move the right-stick + gyro cursor, kept inside the widget the pad is
+    /// working on (`app::nav::nav_cursor`): the curve's graph, the card list's
+    /// visible band, the widget's rect. An overflowing card list scrolls under
+    /// the pointer by resting on its band's edge. At the walk the cursor roams
+    /// the window, as it always did: pointing at a widget is how it is entered.
     fn update_nav_cursor(
         &mut self,
         ctx: &egui::Context,
         nav: &crate::gamepad_nav::NavInput,
         dt: f32,
     ) {
-        // Accelerated response: slow start, ramps up hard in the back half.
-        // speed = RS_MAX * deflection^RS_EXP with RS_EXP > 1 (a genuinely
-        // accelerating curve). Both are user-tunable in Settings; defaults are
-        // sized so ~30% deflection ≈ the OLD top speed (~900 px/s):
-        //   18250 * 0.30^2.5 ≈ 900.
-        let rs_max = self.settings.cursor_max_speed;
-        let rs_exp = self.settings.cursor_accel;
         // Gyro values are normalized dps/2000 (GYRO_REF_DPS), so a ~200°/s turn
         // is ≈0.1. Scale so that maps to a gentle ~150 px/s fine nudge.
         const GYRO_FINE: f32 = 3000.0; // px/s per normalized-gyro unit, while visible
-        let screen = ctx.content_rect();
-        let gn = &mut self.gamepad_nav;
-        if !gn.cursor_visible {
-            // Seed at screen center on first appearance.
-            gn.cursor_pos = screen.center();
-        }
-        // The stick is past its calibrated deadzone already (`read_nav_input_calibrated`).
-        let rs = nav.rstick;
-        let mag = rs.length();
-        if mag > 1e-3 {
-            // Direction from the stick, speed from the accelerated curve on the
-            // magnitude (slow start, fast late when rs_exp > 1).
-            let speed = rs_max * mag.clamp(0.0, 1.0).powf(rs_exp);
-            let dir = rs / mag; // unit vector
-                                // Stick +y is up; screen y grows down → negate y.
-            gn.cursor_pos += egui::vec2(dir.x, -dir.y) * speed * dt;
-            gn.cursor_visible = true;
-            gn.cursor_last_move = std::time::Instant::now();
-        }
-        if gn.cursor_visible {
-            // Gyro fine movement (pitch = vertical, yaw = horizontal).
-            gn.cursor_pos += egui::vec2(nav.gyro_yaw, -nav.gyro_pitch) * GYRO_FINE * dt;
-            gn.cursor_pos.x = gn.cursor_pos.x.clamp(screen.min.x, screen.max.x);
-            gn.cursor_pos.y = gn.cursor_pos.y.clamp(screen.min.y, screen.max.y);
-            if gn.cursor_last_move.elapsed().as_secs_f32() > 3.0 {
-                gn.cursor_visible = false;
-            }
+        let outer_id = self.nav_active_subpatch_id();
+        let lock = self.nav_cursor_lock_for(ctx, outer_id);
+        self.nav_cursor_drive(
+            lock,
+            ctx.content_rect(),
+            nav.rstick,
+            egui::vec2(nav.gyro_yaw, nav.gyro_pitch),
+            GYRO_FINE,
+            1e-3,
+            dt,
+        );
+        // A list that overflows scrolls under the pointer: park it against the
+        // widget's edge and the cards glide to meet it. It has to keep the frames
+        // coming while the pointer stays there.
+        if self.nav_publish_cursor_scroll(ctx, outer_id, lock, dt) {
+            ctx.request_repaint();
         }
     }
 
@@ -5834,6 +5855,208 @@ impl FlexInputApp {
             }
         }
         owned
+    }
+}
+
+// ── Config overlay input block ────────────────────────────────────────────────
+
+/// Whether the config overlay suppresses a physical device's pin from the game
+/// this frame. Three layers answer, in order:
+///
+/// * not a physical input device → the overlay never blocks it (a virtual pad's
+///   own pins ride the bus under the same names);
+/// * a pad pin the overlay is navigating with — the d-pad, the face buttons, the
+///   bumpers, the stick driving the editor, and the stick driving its cursor
+///   (`nav::config::nav_reserved_pins`) → suppressed whatever the pin passes;
+/// * the focused tweak-pin's passthrough set: the pins it names pass, the rest of
+///   that device stays blocked, and any other device is fully blocked.
+///
+/// The empty set is the sharp edge, and was the bug. It used to mean "the whole
+/// device passes", which is how a pad's right stick kept driving the game's
+/// mouse with the overlay up: a pin fed off the AutoMap bus resolves to no
+/// specific pins, so all of the pad was let through — the cursor's stick among
+/// it. For a pad an empty set now passes NOTHING: a tweak is felt on the pins the
+/// resolver can name, and a setting that cannot say what it feeds is not felt on
+/// the pad at all. Only a running Real World Calibration sweep keeps the
+/// whole-pad reading, since the pad's stick and turn are what it measures, in
+/// the game. A non-pad device (a keyboard, a mouse) keeps the old reading.
+pub(crate) fn config_blocks_pin(
+    passthrough: Option<&(String, Vec<String>)>,
+    dev: &str,
+    pin: &str,
+    reserved: &[&'static str],
+    physical: bool,
+    pad: bool,
+    sweep: bool,
+) -> bool {
+    if !physical {
+        return false;
+    }
+    if pad && reserved.contains(&pin) {
+        return true;
+    }
+    match passthrough {
+        Some((pdev, pins)) if pdev == dev => {
+            if pins.is_empty() {
+                // Nothing was resolved: the pad passes nothing, the sweep passes all.
+                pad && !sweep
+            } else {
+                !pins.iter().any(|p| p == pin)
+            }
+        }
+        // No focused pin, or a device it doesn't read: fully blocked.
+        _ => true,
+    }
+}
+
+/// A stick pin's whole group, by name: the Vec2 and its two axes. A source-block
+/// zeroes exactly the names it is handed, and a patch reads a stick EITHER way —
+/// an SDL pad reports the axes and `device.source` pairs them into the Vec2,
+/// while a gilrs pad reports both — so blocking one name of a stick has to block
+/// all three. Half a stick is what a patch shows as an axis that sticks, and what
+/// a mouse mapping keeps driving off the axis nobody blocked. Non-stick pins
+/// answer with nothing: a trigger, a button, a gyro axis is itself.
+pub(crate) fn stick_group_siblings(pin: &str) -> &'static [&'static str] {
+    const LS: [&str; 3] = ["left_stick", "left_stick_x", "left_stick_y"];
+    const RS: [&str; 3] = ["right_stick", "right_stick_x", "right_stick_y"];
+    match pin {
+        "left_stick" | "left_stick_x" | "left_stick_y" => &LS,
+        "right_stick" | "right_stick_x" | "right_stick_y" => &RS,
+        _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod config_passthrough_tests {
+    use super::{config_blocks_pin, stick_group_siblings};
+
+    const PAD: &str = "gilrs:Xbox 360 Gamepad";
+    const KB: &str = "kbm:Keyboard";
+    const VIRT: &str = "vdevice:FlexInput Pad";
+
+    fn pp(pins: &[&str]) -> Option<(String, Vec<String>)> {
+        Some((
+            PAD.to_string(),
+            pins.iter().map(|p| p.to_string()).collect(),
+        ))
+    }
+
+    /// The reported leak: a patch that routes the right stick to a mouse, and a
+    /// focused pin fed off the AutoMap bus, which resolves to no specific pins.
+    /// The old reading passed the whole pad, pointer's stick included.
+    #[test]
+    fn an_unresolved_pad_set_passes_nothing_of_the_pad() {
+        let none = pp(&[]);
+        for pin in [
+            "right_stick", "right_stick_x", "right_stick_y", "left_stick", "left_trigger",
+            "gyro_x", "gyro_y", "accel_z", "btn_south", "dpad_up",
+        ] {
+            assert!(
+                config_blocks_pin(none.as_ref(), PAD, pin, &[], true, true, false),
+                "{pin} reaches the game while nothing was resolved",
+            );
+        }
+    }
+
+    /// A tweak is felt exactly on the pins the resolver named: a pin fed by the
+    /// right stick lets the right stick through — that is the setting "related to
+    /// RS mapping" — and keeps the rest of the pad back.
+    #[test]
+    fn a_resolved_set_passes_only_its_own_pins() {
+        let rs = pp(&["right_stick", "right_stick_x", "right_stick_y"]);
+        for pin in ["right_stick", "right_stick_x", "right_stick_y"] {
+            assert!(
+                !config_blocks_pin(rs.as_ref(), PAD, pin, &[], true, true, false),
+                "{pin} is the tweak: it passes",
+            );
+        }
+        for pin in ["left_stick", "gyro_y", "btn_north"] {
+            assert!(config_blocks_pin(rs.as_ref(), PAD, pin, &[], true, true, false), "{pin} leaks");
+        }
+        // And a device the focused pin does not read is fully blocked, whatever
+        // it is: a second pad's stick has nothing to do with this tweak.
+        assert!(config_blocks_pin(rs.as_ref(), "gilrs:Second Pad", "right_stick", &[], true, true, false));
+    }
+
+    /// Navigation wins over passthrough: the stick driving the overlay's cursor,
+    /// and the buttons driving it, are kept back even inside a set that passes
+    /// them — the cursor and the game's aim cannot be the same stick.
+    #[test]
+    fn a_navigating_pad_keeps_its_own_inputs_back() {
+        let both = pp(&["right_stick", "right_stick_x", "right_stick_y", "btn_south"]);
+        let reserved: &[&str] = &["right_stick", "right_stick_x", "right_stick_y", "btn_south"];
+        assert!(config_blocks_pin(both.as_ref(), PAD, "right_stick", reserved, true, true, false));
+        assert!(config_blocks_pin(both.as_ref(), PAD, "btn_south", reserved, true, true, false));
+        assert!(
+            !config_blocks_pin(both.as_ref(), PAD, "right_stick", &[], true, true, false),
+            "with the pad not navigating, the felt stick passes: that is the passthrough's point"
+        );
+    }
+
+    /// A Real World Calibration sweep measures the pad's stick and turn in the
+    /// game, so an unresolved set keeps reading the whole pad for it. Its Finish
+    /// and Cancel are the overlay's, and are reserved as such.
+    #[test]
+    fn a_calibration_sweep_still_reads_the_pad_it_measures() {
+        let none = pp(&[]);
+        let reserved: &[&str] = &["btn_south", "btn_east"];
+        for pin in ["right_stick", "gyro_y", "accel_x", "left_stick"] {
+            assert!(
+                !config_blocks_pin(none.as_ref(), PAD, pin, reserved, true, true, true),
+                "{pin} must reach the game during a sweep",
+            );
+        }
+        assert!(config_blocks_pin(none.as_ref(), PAD, "btn_south", reserved, true, true, true));
+        assert!(config_blocks_pin(none.as_ref(), PAD, "btn_east", reserved, true, true, true));
+    }
+
+    /// No focused pin at all: the overlay is fully blocked. And the overlay is
+    /// never the business of a device that is not a physical input — a virtual
+    /// pad publishes the same pin names as its own source, and blocking those
+    /// would silence the patch.
+    #[test]
+    fn an_overlay_without_a_focused_pin_blocks_everything_physical() {
+        assert!(config_blocks_pin(None, PAD, "right_stick", &[], true, true, false));
+        assert!(config_blocks_pin(None, KB, "key_w", &[], true, false, false));
+        assert!(
+            !config_blocks_pin(None, VIRT, "right_stick", &[], false, false, false),
+            "a virtual device's pins are the patch's own output"
+        );
+        // A keyboard keeps the old whole-device reading when nothing resolves: the
+        // tightening is about a pad's sticks, not about every device on the bus.
+        assert!(!config_blocks_pin(
+            Some((KB.to_string(), vec![])).as_ref(),
+            KB,
+            "key_w",
+            &[],
+            true,
+            false,
+            false,
+        ));
+    }
+
+    /// A blocked stick is blocked as a GROUP. An SDL pad reports the axes and
+    /// `device.source` pairs them into the Vec2, so zeroing `right_stick` alone
+    /// leaves a mouse mapping running on `right_stick_y` — and a stick that is
+    /// half blocked is an axis that sticks.
+    #[test]
+    fn a_blocked_stick_takes_its_axes_and_its_pair_with_it() {
+        for name in ["right_stick", "right_stick_x", "right_stick_y"] {
+            assert_eq!(
+                stick_group_siblings(name),
+                &["right_stick", "right_stick_x", "right_stick_y"],
+                "{name} blocks the whole right stick",
+            );
+        }
+        for name in ["left_stick", "left_stick_x", "left_stick_y"] {
+            assert_eq!(stick_group_siblings(name).len(), 3, "{name} blocks the whole left stick");
+        }
+        // The left group never drags the right one in: a right stick the focused
+        // pin legitimately passes stays felt while the left one is the overlay's.
+        assert!(!stick_group_siblings("left_stick").contains(&"right_stick"));
+        assert!(stick_group_siblings("gyro_y").is_empty(), "a gyro axis is itself");
+        assert!(stick_group_siblings("left_trigger").is_empty(), "so is a trigger");
+        assert!(stick_group_siblings("btn_south").is_empty(), "and a button");
     }
 }
 

@@ -103,7 +103,11 @@ pub fn show(
             }
             // The row may just have shown another sub-patch.
             let outer_id = find_subpatch(canvas, easy_state).unwrap_or(outer_id);
-            let cursor = if gamepad_nav.cursor_visible {
+            // The RS/gyro cursor, for this panel's auto-scroll of the layout. Only
+            // while it ROAMS: while it is locked inside a widget, its edge is that
+            // widget's edge, and the layout chasing it fought the widget scrolling
+            // its own list under the same pointer (`app::nav::nav_cursor`).
+            let cursor = if gamepad_nav.cursor_visible && gamepad_nav.cursor_bounds.is_none() {
                 Some(gamepad_nav.cursor_pos)
             } else { None };
             render_subpatch_body(

@@ -513,10 +513,26 @@ impl FlexInputApp {
         // through (felt in game) the editor is driven by the OTHER stick, or by
         // the D-pad when both pass through. Remap the left-stick glyphs to match.
         use crate::app::ControlInput;
-        let control = if editing { self.config_control_input() } else { ControlInput::LeftStick };
-        // Picking a curve's dot with the right stick standing in: it leads the cursor, and
-        // the D-pad steps between dots (`nav_drive_config_overlay`).
+        let (control, felt) = if editing {
+            self.config_control_input()
+        } else {
+            (ControlInput::LeftStick, crate::app::PinFelt::default())
+        };
+        // The pin is felt on the RIGHT stick: that stick goes to the game to be felt
+        // and the LEFT one becomes the pointer (`nav_drive_config_overlay`). The
+        // D-pad is then what steps between dots; ADDING and DELETING stay on the
+        // triggers, as they are everywhere - they act on the dot the pointer is on.
+        let ls_cursor = editing && felt.rs && matches!(control, ControlInput::LeftStick);
         let mut hints = hints;
+        if ls_cursor {
+            for (pins, label) in hints.iter_mut() {
+                match *label {
+                    "Cursor" | "Move dot" => *pins = vec!["left_stick"],
+                    "Pick dot" => *pins = vec!["dpad"],
+                    _ => {}
+                }
+            }
+        }
         if matches!(control, ControlInput::RightStick)
             && self.gamepad_nav.edit_level == crate::gamepad_nav::EditLevel::CurveDots
         {

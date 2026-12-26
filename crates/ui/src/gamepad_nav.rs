@@ -464,6 +464,17 @@ pub struct GamepadNav {
     pub cursor_pos: egui::Pos2,
     pub cursor_visible: bool,
     pub cursor_last_move: Instant,
+    /// The widget's window the cursor is LOCKED inside this frame — a curve's
+    /// graph, a card list's visible band, the rect of the widget being edited
+    /// (`app::nav::nav_cursor`). `None` while it roams, which is what it does at
+    /// the walk: the layout follows the cursor there. A host that scrolls uses
+    /// this to stand aside: a cursor pinned inside a widget is paging THAT
+    /// widget, and a page-scroll chasing the same edge fights it.
+    pub cursor_bounds: Option<egui::Rect>,
+    /// Debug builds only: the last cursor window logged, so a change of window
+    /// prints one line — fleet debugging for a window assembled out of four
+    /// channels (a graph, a card band, a widget rect, the screen).
+    pub cursor_window_logged: Option<(egui::Rect, Option<f32>)>,
     /// Cached recoloured cursor texture (loaded once).
     pub cursor_tex: Option<egui::TextureHandle>,
     /// Start-button hold tracking (tap = preset dropdown nav, hold = Settings).
@@ -807,6 +818,8 @@ impl Default for GamepadNav {
             edit_baseline: None,
             cursor_pos: egui::Pos2::ZERO,
             cursor_visible: false,
+            cursor_bounds: None,
+            cursor_window_logged: None,
             cursor_last_move: Instant::now(),
             cursor_tex: None,
             start_down_at: None,

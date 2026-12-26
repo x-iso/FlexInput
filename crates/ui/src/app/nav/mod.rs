@@ -15,6 +15,7 @@ mod gp_settings;
 mod left_panel;
 mod legend;
 mod midi_modal;
+mod nav_cursor;
 mod pickers;
 mod remap;
 mod touch_zones;
@@ -36,6 +37,8 @@ pub(crate) use remap::{draw_requested_card_glow, nav_card_focus_rect};
 #[cfg(test)]
 pub(crate) use remap::request_card_glow;
 pub(crate) use fields::{draw_requested_field_hud, element_fields, field_hint, nav_field_focus_rect, NAV_FIELD_ELEMENTS};
+// Where the RS/gyro cursor is allowed to go, and what it scrolls from there.
+pub(crate) use nav_cursor::NavCursorLock;
 pub(crate) use pickers::PickerInteraction;
 pub(crate) use config::draw_config_field_glow;
 

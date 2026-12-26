@@ -846,6 +846,14 @@ pub fn spawn_processing_thread(
                             let carry = state.entry(crate::eval::MACRO_CARRY_UID).or_default();
                             for k in &ui_block {
                                 carry.source_block.insert(k.clone());
+                                // And mark it as the UI's: `eval_graph_tick` zeroes
+                                // both kinds of block, but snapshots pre-block values
+                                // only for a block a NODE asked for (an open menu,
+                                // RWS's flick stick — that module is the reason). An
+                                // input the UI took is taken from the game entirely,
+                                // so RWS must not keep steering the mouse off the
+                                // stick the overlay's cursor is aimed with.
+                                carry.ui_block.insert(k.clone());
                             }
                         }
                         eval_graph_tick(&tick_graph, &mut state, &dev_sigs, dt, &mut tick_out);

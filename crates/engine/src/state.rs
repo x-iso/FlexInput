@@ -168,6 +168,16 @@ pub struct NodeState {
     /// reason they're blocked for everyone else). Only the reserved
     /// `MACRO_CARRY_UID` entry uses this field.
     pub unblocked_src: SigMap,
+    /// The part of `source_block` the UI asked for — the config overlay's and the
+    /// gamepad shortcuts' pins — re-injected by the processing thread before every
+    /// tick, the same way `source_block` is. A block the UI sets is the user saying
+    /// THIS input belongs to the UI right now, so it is not snapshotted into
+    /// `unblocked_src`: a module that reads pre-block values (RWS's flick stick, the
+    /// Virtual Menu's navigation) keeps reading the inputs it blocked itself, and
+    /// sees the UI's block like everyone else. Without this, the overlay's block of
+    /// the right stick left RWS steering the game's mouse off the same stick the
+    /// overlay's cursor was being aimed with. Only `MACRO_CARRY_UID` uses this.
+    pub ui_block: HashSet<(String, String)>,
     /// Devices a card asked to Set Neutral Forward last tick
     /// (`flexinput_core::imu::ORIENT_NEUTRAL_PIN`), drained from
     /// `collector_sigs` like `source_block`. Only `MACRO_CARRY_UID` uses this.

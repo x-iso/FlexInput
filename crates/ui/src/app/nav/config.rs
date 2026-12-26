@@ -143,15 +143,30 @@ impl FlexInputApp {
         // A physical stick that passes through (so the tweak's effect is FELT in
         // game) must NOT also drive the editor. Pick the control input from the
         // pin's passthrough set: right-stick felt → LEFT adjusts; left felt →
-        // RIGHT adjusts; BOTH felt → the D-pad adjusts and neither stick is
-        // repurposed. D-pad works as the discrete alternative in every case.
+        // RIGHT adjusts (and in a curve's dots the right stick leads the cursor
+        // between dots, moving the one it grabbed); BOTH felt → the D-pad adjusts
+        // and the right stick is the cursor's. D-pad works as the discrete
+        // alternative in every case.
         if let Some((outer, _, _)) = self.gamepad_nav.config_nav_sel.clone() {
             self.nav_publish_module_part_focus(ctx, outer);
         }
 
         use crate::app::ControlInput;
         let editing = self.gamepad_nav.edit_level != EditLevel::Widget;
-        let control = if editing { self.config_control_input() } else { ControlInput::LeftStick };
+        let (control, felt) = if editing {
+            self.config_control_input()
+        } else {
+            (ControlInput::LeftStick, crate::app::PinFelt::default())
+        };
+        // The right stick is this pin's OUTPUT to the game — the setting is felt on
+        // it: a curve on the right stick, RWS's stick aim, a patch routing both
+        // sticks. Then it is not a stick to aim the overlay with: the LEFT stick
+        // leads the cursor, and where both sticks are the game's (the D-pad edits)
+        // the pointer rests. The other case is the one from 0.19.0: a pin felt on
+        // the left stick leaves the right one to edit it — and to aim with while a
+        // dot is picked, moving the dot once it is grabbed.
+        let rs_passes = editing && felt.rs;
+        let ls_cursor = rs_passes && matches!(control, ControlInput::LeftStick);
         // A curve edited with the right stick standing in for the left (the left passes
         // through, to be felt): while a dot is being picked the right stick still leads the
         // cursor over the graph - to add, delete or grab a dot where it points - and the
@@ -159,10 +174,17 @@ impl FlexInputApp {
         // cursor waits out of sight to come back on the dot.
         let rs_cursor = matches!(control, ControlInput::RightStick)
             && self.gamepad_nav.edit_level == EditLevel::CurveDots;
+        // The pointer's stick, whichever one it is this frame.
+        let steer = if ls_cursor { nav.lstick } else { nav.rstick };
         if matches!(control, ControlInput::RightStick) && self.gamepad_nav.edit_level == EditLevel::CurveDot {
             self.gamepad_nav.cursor_visible = false;
         }
-        if rs_cursor && !self.gamepad_nav.cursor_visible && nav.rstick.length() > 0.08 {
+        // The mirror case: a curve felt on the right stick, so the left one is the
+        // pointer - the cursor waits out of sight while a dot is dragged.
+        if ls_cursor && self.gamepad_nav.edit_level == EditLevel::CurveDot {
+            self.gamepad_nav.cursor_visible = false;
+        }
+        if (rs_cursor || ls_cursor) && !self.gamepad_nav.cursor_visible && steer.length() > 0.08 {
             if let Some((outer, inner, _)) = self.gamepad_nav.config_nav_sel.clone() {
                 if let Some(p) = self.nav_curve_dot_screen(ctx, outer, inner, self.gamepad_nav.curve_dot) {
                     self.gamepad_nav.cursor_pos = p;
@@ -172,21 +194,62 @@ impl FlexInputApp {
             }
         }
 
-        // Shared RS/gyro cursor (drives `cursor_pos`, monitor-clamped for the
-        // fullscreen overlay). The shared editors read `cursor_pos` in screen
-        // space — exactly the space the overlay + pin renderers publish in.
-        // Freeze the RS while it's repurposed to drive the editor (or when both
-        // sticks pass through) so aiming the game doesn't fling the cursor.
-        let cursor_nav = match control {
-            ControlInput::LeftStick => nav.clone(),
-            ControlInput::RightStick if rs_cursor => nav.clone(),
-            ControlInput::RightStick | ControlInput::Dpad => {
-                let mut n = nav.clone();
-                n.rstick = egui::Vec2::ZERO;
-                n
+        // Which stick leads the cursor: the right one, except on a pin whose
+        // setting the game feels on the right stick — there the left one leads it,
+        // and where both sticks are felt (the D-pad edits) no stick does.
+        let cursor_nav = if ls_cursor {
+            // The right stick is the game's output: the left one steers the pointer.
+            let mut n = nav.clone();
+            n.rstick = nav.lstick;
+            n
+        } else if rs_passes {
+            // Both sticks are the game's; the D-pad edits and the pointer rests —
+            // and rests means rests: the gyro term goes quiet with the sticks.
+            let mut n = nav.clone();
+            n.rstick = egui::Vec2::ZERO;
+            n.lstick = egui::Vec2::ZERO;
+            n.gyro_yaw = 0.0;
+            n.gyro_pitch = 0.0;
+            n
+        } else {
+            match control {
+                // At the walk the left stick walks and the right is the pointer;
+                // editing a pin felt on the right stick, the left edits and the
+                // right is the pointer.
+                ControlInput::LeftStick => nav.clone(),
+                // A curve's dots: the right stick is the editor AND the pointer, so
+                // a dot is added, grabbed and dropped where the cursor points.
+                ControlInput::RightStick if rs_cursor => nav.clone(),
+                // The right stick edits the value here, so the cursor waits for it.
+                ControlInput::RightStick => {
+                    let mut n = nav.clone();
+                    n.rstick = egui::Vec2::ZERO;
+                    n
+                }
+                // No stick is free (both are felt, the D-pad edits): no pointer,
+                // gyro term included.
+                ControlInput::Dpad => {
+                    let mut n = nav.clone();
+                    n.rstick = egui::Vec2::ZERO;
+                    n.gyro_yaw = 0.0;
+                    n.gyro_pitch = 0.0;
+                    n
+                }
             }
         };
-        self.config_update_cursor(ctx, &cursor_nav, dt);
+        // The focused pin's rect, for the cursor's window: inside the pin the
+        // pointer keeps its aim on the curve graph / card list it is working on.
+        let pin_rect = self
+            .gamepad_nav
+            .config_index
+            .and_then(|i| targets.iter().find(|(idx, _)| *idx == i).map(|(_, r)| *r));
+        // The gyro rides the pointer here as it does in the layout — except on a pin
+        // the game feels on the gyro (RWS's rotation, a curve on the gyro): that gyro
+        // is the game's to feel with, and a pointer on it would swing the aim at the
+        // same time. Same fine term as the layout's pointer.
+        const OVERLAY_GYRO_FINE: f32 = 3000.0;
+        let gyro_fine = if editing && felt.gyro { 0.0 } else { OVERLAY_GYRO_FINE };
+        self.config_update_cursor(ctx, &cursor_nav, dt, pin_rect, gyro_fine);
 
         // ── Editing: delegate to the shared sub-patch nav dispatch ───────────
         // The override (config_nav_sel) makes `nav_drive_subpatch`'s resolvers
@@ -209,30 +272,40 @@ impl FlexInputApp {
                     self.nav_drive_rws_measure(ctx, outer, inner, nav, rt_rising);
                     return;
                 }
-                let dnav = match control {
-                    // LS already drives the editor's stick role.
-                    ControlInput::LeftStick => nav.clone(),
-                    // Picking a dot: the right stick is the cursor, the D-pad steps.
-                    ControlInput::RightStick if rs_cursor => {
-                        let mut n = nav.clone();
-                        n.lstick = egui::Vec2::ZERO;
-                        n.rstick = egui::Vec2::ZERO;
-                        n
-                    }
-                    // RS → the editor's "left stick" role; LS freed for passthrough.
-                    ControlInput::RightStick => {
-                        let mut n = nav.clone();
-                        n.lstick = nav.rstick;
-                        n.rstick = egui::Vec2::ZERO;
-                        n
-                    }
-                    // Both sticks pass through: zero them so only the D-pad
-                    // (still live via `step_dir`) adjusts the param.
-                    ControlInput::Dpad => {
-                        let mut n = nav.clone();
-                        n.lstick = egui::Vec2::ZERO;
-                        n.rstick = egui::Vec2::ZERO;
-                        n
+                let dnav = if ls_cursor {
+                    // The left stick is the pointer and the right one is the game's
+                    // output, so neither is the editor's stick: the D-pad (live
+                    // through `step_dir`) steps, as the user drives it.
+                    let mut n = nav.clone();
+                    n.lstick = egui::Vec2::ZERO;
+                    n.rstick = egui::Vec2::ZERO;
+                    n
+                } else {
+                    match control {
+                        // LS already drives the editor's stick role.
+                        ControlInput::LeftStick => nav.clone(),
+                        // Picking a dot: the right stick is the cursor, the D-pad steps.
+                        ControlInput::RightStick if rs_cursor => {
+                            let mut n = nav.clone();
+                            n.lstick = egui::Vec2::ZERO;
+                            n.rstick = egui::Vec2::ZERO;
+                            n
+                        }
+                        // RS → the editor's "left stick" role; LS freed for passthrough.
+                        ControlInput::RightStick => {
+                            let mut n = nav.clone();
+                            n.lstick = nav.rstick;
+                            n.rstick = egui::Vec2::ZERO;
+                            n
+                        }
+                        // Both sticks pass through: zero them so only the D-pad
+                        // (still live via `step_dir`) adjusts the param.
+                        ControlInput::Dpad => {
+                            let mut n = nav.clone();
+                            n.lstick = egui::Vec2::ZERO;
+                            n.rstick = egui::Vec2::ZERO;
+                            n
+                        }
                     }
                 };
                 self.nav_drive_subpatch(ctx, outer, &dnav, dt, rt_rising, lt_rising);
@@ -444,36 +517,43 @@ impl FlexInputApp {
         self.gamepad_nav.module_part_item = stop.1.as_ref().map(|_| stop.0);
     }
 
-    /// Right-stick virtual cursor, clamped to the monitor (the overlay covers it
-    /// at origin). Mirrors `update_nav_cursor` but bounds to the whole screen
-    /// rather than the main window's content rect, driving the shared cursor.
-    fn config_update_cursor(&mut self, ctx: &egui::Context, nav: &crate::gamepad_nav::NavInput, dt: f32) {
+    /// The overlay's pointer, kept inside the widget the pad is working on — the
+    /// curve's graph, the card list's visible band, else the focused pin — and
+    /// roaming the monitor (the overlay covers it at origin) while the pad walks
+    /// the pins. Mirrors `update_nav_cursor` through the shared `nav_cursor_drive`,
+    /// gyro term included: the pad is aimed at the pin, so tilting walks the
+    /// pointer there as it does in the layout. `gyro_fine` is 0 on a pin the game
+    /// feels on the gyro (RWS's rotation, a curve on the gyro) — there the tilt is
+    /// the game's to feel with, and a pointer on it would swing the aim.
+    fn config_update_cursor(
+        &mut self,
+        ctx: &egui::Context,
+        nav: &crate::gamepad_nav::NavInput,
+        dt: f32,
+        pin_rect: Option<egui::Rect>,
+        gyro_fine: f32,
+    ) {
         let mon = ctx
             .input(|i| i.viewport().monitor_size)
             .filter(|s| s.x > 1.0 && s.y > 1.0)
             .unwrap_or(egui::vec2(1920.0, 1080.0));
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, mon);
-        let rs_max = self.settings.cursor_max_speed;
-        let rs_exp = self.settings.cursor_accel;
-        let gn = &mut self.gamepad_nav;
-        if !gn.cursor_visible {
-            gn.cursor_pos = screen.center();
-        }
-        let rs = nav.rstick;
-        let mag = rs.length();
-        if mag > 0.08 {
-            let speed = rs_max * mag.clamp(0.0, 1.0).powf(rs_exp);
-            let dir = rs / mag;
-            gn.cursor_pos += egui::vec2(dir.x, -dir.y) * speed * dt; // stick +y = up
-            gn.cursor_visible = true;
-            gn.cursor_last_move = std::time::Instant::now();
-        }
-        if gn.cursor_visible {
-            gn.cursor_pos.x = gn.cursor_pos.x.clamp(screen.min.x, screen.max.x);
-            gn.cursor_pos.y = gn.cursor_pos.y.clamp(screen.min.y, screen.max.y);
-            if gn.cursor_last_move.elapsed().as_secs_f32() > 3.0 {
-                gn.cursor_visible = false;
-            }
+        // The window: the focused pin's graph / card band / rect, the monitor while
+        // the pad walks the pins. Every rect the overlay's bodies publish is already
+        // in this screen's space — it covers the monitor at its origin.
+        let outer = self.gamepad_nav.config_nav_sel.as_ref().map(|(outer, _, _)| *outer);
+        let lock = match outer {
+            Some(outer) => self.nav_cursor_lock(ctx, outer, pin_rect, screen),
+            None => NavCursorLock::roaming(screen),
+        };
+        // The stick is already the one the pin leaves free (`cursor_nav` in
+        // `nav_drive_config_overlay`); the gyro rides along at the layout's rate.
+        let gyro = egui::vec2(nav.gyro_yaw, nav.gyro_pitch);
+        self.nav_cursor_drive(lock, screen, nav.rstick, gyro, gyro_fine, 0.08, dt);
+        // The pointer pages a card list that overflows: parked against the pin's
+        // edge, its cards glide to meet the cursor, and the frames must keep coming.
+        if self.nav_publish_cursor_scroll(ctx, outer, lock, dt) {
+            ctx.request_repaint();
         }
     }
 
@@ -512,14 +592,20 @@ impl FlexInputApp {
         Some((*outer, *inner, scope))
     }
 
-    /// Which physical input adjusts the currently-focused config pin, so it
-    /// doesn't collide with the stick(s) passing through to be felt. Derived
-    /// from the pin's resolved passthrough set (which already accounts for the
-    /// live topology — see `config_route::control_input_from_pins`).
-    pub(crate) fn config_control_input(&self) -> crate::app::ControlInput {
+    /// Which physical input adjusts the currently-focused config pin, and which
+    /// continuous inputs that pin PASSES through to be felt in the game
+    /// (`PinFelt`: the right stick, the left stick, the gyro). Derived from the
+    /// pin's resolved passthrough set (which already accounts for the live
+    /// topology — see `config_route::control_input_from_pins`).
+    ///
+    /// The felt set is what decides who steers the pointer: an input the game is
+    /// feeling is not an input to aim the overlay with, so the overlay hands the
+    /// pointer to the free one — the left stick when the pin is felt on the right,
+    /// no gyro term when the pin is felt on the gyro.
+    pub(crate) fn config_control_input(&self) -> (crate::app::ControlInput, crate::app::PinFelt) {
         use crate::app::ControlInput;
         let Some((outer, inner, _)) = self.gamepad_nav.config_nav_sel.as_ref() else {
-            return ControlInput::LeftStick;
+            return (ControlInput::LeftStick, crate::app::PinFelt::default());
         };
         let snarl = &self.tabs[self.active_tab].canvas.snarl;
         let path = super::nav_path(*outer);
@@ -534,8 +620,11 @@ impl FlexInputApp {
             crate::app::config_passthrough_pins(snarl, &path, inner.0)
         };
         match pins {
-            Some((_, pins)) => crate::app::control_input_from_pins(&pins),
-            None => ControlInput::LeftStick,
+            Some((_, pins)) => (
+                crate::app::control_input_from_pins(&pins),
+                crate::app::PinFelt::from_pins(&pins),
+            ),
+            None => (ControlInput::LeftStick, crate::app::PinFelt::default()),
         }
     }
 
@@ -545,21 +634,33 @@ impl FlexInputApp {
     /// (passthrough = the whole pad), let the stick and d-pad that were walking the overlay
     /// drive the game too.
     ///
-    /// The d-pad, the face buttons, the bumpers and Back/Start are the pad's to navigate
-    /// with throughout. The stick that drives the editor does too (`config_control_input`):
-    /// the left at widget level, where it walks between pins, and while editing whichever
-    /// stick the editor took - the other one is the one being felt. The right stick also
-    /// drives the cursor while it is on screen at widget level, and the triggers enter
-    /// editors there. A running calibration sweep reads only South and East: the stick
-    /// and the pad's turn are what it measures, and they have to reach the game.
+    /// The d-pad, the face buttons, the bumpers and Back/Start are the pad's to
+    /// navigate with throughout. So are the continuous inputs the overlay drives
+    /// with, and a stick is never in two jobs at once — pointer, editor, the game's
+    /// felt output: on a pin the game FEELS on the right stick (a curve on it, RWS's
+    /// stick aim, a patch routing both sticks) the right stick passes through to be
+    /// felt and the LEFT one leads the cursor; on a pin felt on the left stick the
+    /// right one edits; on a pin felt on neither, the right one is the pointer. The
+    /// gyro joins the pointer as it does in the layout, so it is kept from the game
+    /// on every pin that is not felt on the gyro — and is the game's, pointer
+    /// without a gyro term, on the ones that are (RWS's rotation, a curve on the
+    /// gyro). See `FlexInputApp::config_blocks_pin` for the other layer. A running
+    /// calibration sweep is the one thing that reads the pad itself: it measures the
+    /// stick and the pad's turn, in the game, so only South and East are kept back
+    /// for it. The triggers enter and back out of editors at the walk, so they are
+    /// kept back there.
     pub(crate) fn config_nav_reserved_pins(&self) -> Vec<&'static str> {
         use crate::gamepad_nav::EditLevel;
         let editing = self.gamepad_nav.edit_level != EditLevel::Widget;
-        let control = if editing { self.config_control_input() } else { crate::app::ControlInput::LeftStick };
+        let (control, felt) = if editing {
+            self.config_control_input()
+        } else {
+            (crate::app::ControlInput::LeftStick, crate::app::PinFelt::default())
+        };
         if self.config_rws_cal_choosing().is_some() {
             return vec!["btn_south", "btn_east", "btn_west", "btn_north"];
         }
-        nav_reserved_pins(self.config_active_rws_sweep().is_some(), editing, control, self.gamepad_nav.cursor_visible)
+        nav_reserved_pins(self.config_active_rws_sweep().is_some(), editing, control, felt)
     }
 
     /// The Real World Calibration pin whose node is choosing what to calibrate
@@ -584,7 +685,7 @@ impl FlexInputApp {
     /// Both RWS Aim and the JSM Config tune panel run this same sweep on the same
     /// params, and both are reached the same way once one is running — so this
     /// asks what the node is DOING rather than which module it is.
-    fn config_active_rws_sweep(&self) -> Option<(Vec<usize>, egui_snarl::NodeId)> {
+    pub(crate) fn config_active_rws_sweep(&self) -> Option<(Vec<usize>, egui_snarl::NodeId)> {
         self.tabs[self.active_tab].config.items.iter().find_map(|it| {
             let crate::canvas::node::LayoutItem::Module(m) = it else { return None };
             let inner = egui_snarl::NodeId(m.inner_node_id);
@@ -743,17 +844,28 @@ fn nearest_rect_in_dir(
     )
 }
 
-/// The rule behind [`FlexInputApp::config_nav_reserved_pins`], on its inputs: a calibration
-/// sweep running, an editor open, the stick that editor took, and the RS cursor on screen.
+/// The rule behind [`FlexInputApp::config_nav_reserved_pins`], on its inputs: a
+/// calibration sweep running, an editor open, the stick that editor took, and
+/// [`PinFelt`] — which continuous inputs the focused pin passes through to be felt
+/// in the game.
+///
+/// A stick is never in two jobs at once — steering the overlay's pointer, editing
+/// the value, being the game's felt output. The third outranks the other two,
+/// because it is what the user is watching: on a pin the game feels on the right
+/// stick, the right stick is the game's and the LEFT one leads the cursor (see
+/// `nav_drive_config_overlay`). The pointer carries a gyro term like the layout's,
+/// so the gyro is the overlay's — kept from the game — exactly on the pins that do
+/// not feel it.
 pub(crate) fn nav_reserved_pins(
     sweep: bool,
     editing: bool,
     control: crate::app::ControlInput,
-    cursor_visible: bool,
+    felt: crate::app::PinFelt,
 ) -> Vec<&'static str> {
     use crate::app::ControlInput;
     const LS: [&str; 3] = ["left_stick", "left_stick_x", "left_stick_y"];
     const RS: [&str; 3] = ["right_stick", "right_stick_x", "right_stick_y"];
+    const GYRO: [&str; 3] = ["gyro_x", "gyro_y", "gyro_z"];
     if sweep {
         return vec!["btn_south", "btn_east"];
     }
@@ -762,14 +874,42 @@ pub(crate) fn nav_reserved_pins(
         "btn_south", "btn_east", "btn_north", "btn_west", "btn_lb", "btn_rb", "btn_back", "btn_start",
     ];
     match if editing { control } else { ControlInput::LeftStick } {
-        ControlInput::LeftStick => r.extend(LS),
-        ControlInput::RightStick => r.extend(RS),
-        ControlInput::Dpad => {}
-    }
-    if !editing {
-        if cursor_visible {
+        // Walking between pins: the left one walks, the right one is the pointer,
+        // and no setting is being felt - both sticks are the overlay's.
+        ControlInput::LeftStick if !editing => {
+            r.extend(LS);
             r.extend(RS);
         }
+        // Editing a pin the game feels on the RIGHT stick (a curve on it, RWS's
+        // stick aim): the right stick is the output being felt and the left one
+        // leads the cursor. Keeping the right stick back here is editing blind.
+        ControlInput::LeftStick => {
+            r.extend(LS);
+            // With nothing of the pin felt on the right stick (a gyro-fed row, a
+            // knob), the right stick is free to be the pointer - so it is the
+            // overlay's, and kept from the game.
+            if !felt.rs {
+                r.extend(RS);
+            }
+        }
+        // The right stick IS the editor here (kept back by that alone): the left
+        // stays the game's, which is the whole point of the passthrough - you feel
+        // the tweak on the stick the pin reads.
+        ControlInput::RightStick => r.extend(RS),
+        // Both sticks are routed to the game, so the D-pad edits, the pointer rests,
+        // and both sticks are felt.
+        ControlInput::Dpad => {}
+    }
+    // The pointer tilts with the gyro, as it does in the layout, wherever the game
+    // is not feeling the gyro itself: a tilt that steers the pin must not also
+    // swing the aim. Where the pointer rests — both sticks felt, the D-pad edits —
+    // it claims nothing, the gyro included.
+    let pointer_rests = editing && matches!(control, ControlInput::Dpad);
+    if !pointer_rests && !felt.gyro {
+        r.extend(GYRO);
+    }
+    if !editing {
+        // At the walk the triggers enter and back out of editors.
         r.extend(["left_trigger", "right_trigger"]);
     }
     r
@@ -778,7 +918,7 @@ pub(crate) fn nav_reserved_pins(
 #[cfg(test)]
 mod tests {
     use super::nav_reserved_pins;
-    use crate::app::ControlInput;
+    use crate::app::{ControlInput, PinFelt};
 
     // A field edited on the config overlay is named over its pin: handing the overlay the
     // label and drawing it go through without the context deadlocking - asking for the pass
@@ -810,36 +950,94 @@ mod tests {
         assert!(drawn, "the field's label is drawn over its pin");
     }
 
-    // Walking between pins uses the d-pad, the left stick and the face buttons: none of
-    // them may reach the game, whatever the focused pin passes through. The right stick
-    // is the cursor's while the cursor is up, and free otherwise.
+    // Walking between pins uses the d-pad, the left stick, the face buttons, the
+    // right stick (it is the pointer) and the gyro (it tilts the pointer): none of
+    // them may reach the game, because at the walk no setting is being felt. The
+    // reported leak: a patch that maps the right stick to a mouse aimed the game
+    // every time the overlay's pointer was steered.
     #[test]
     fn walking_the_overlay_keeps_its_own_inputs_from_the_game() {
-        let r = nav_reserved_pins(false, false, ControlInput::LeftStick, false);
-        for pin in ["dpad_up", "dpad", "left_stick", "left_stick_x", "btn_south", "btn_east", "btn_north", "btn_west", "right_trigger"] {
-            assert!(r.contains(&pin), "{pin} leaks while walking");
+        let r = nav_reserved_pins(false, false, ControlInput::LeftStick, PinFelt::default());
+        for pin in [
+            "dpad_up", "dpad", "left_stick", "left_stick_x", "right_stick", "right_stick_x",
+            "right_stick_y", "gyro_x", "gyro_y", "btn_south", "btn_east", "btn_north",
+            "btn_west", "right_trigger",
+        ] {
+            assert!(r.contains(&pin), "{pin} leaks while walking the overlay");
         }
-        assert!(!r.contains(&"right_stick"), "no cursor up: the right stick is the game's");
-        assert!(nav_reserved_pins(false, false, ControlInput::RightStick, true).contains(&"right_stick_x"));
+        // The mechanism behind that is the felt set, and at the walk the caller
+        // reports an empty one: nothing is being tweaked, so nothing is felt, and the
+        // pointer owns the stick and the tilt. Hand the rule a felt gyro and it hands
+        // the tilt to the game, exactly as the editing arms do — while the walk's
+        // pointer keeps the right stick, being the only place it can come from.
+        let r = nav_reserved_pins(
+            false,
+            false,
+            ControlInput::LeftStick,
+            PinFelt { rs: true, ls: false, gyro: true },
+        );
+        assert!(!r.contains(&"gyro_y"), "a felt tilt goes to the game");
+        assert!(r.contains(&"right_stick"), "the walking pointer is the stick's own job");
     }
 
-    // Editing with the right stick (the pin is felt on the left one): the left stick is
-    // the game's, the right is the editor's. With both sticks felt, the d-pad edits and
-    // both sticks pass. The triggers are free once an editor is open.
+    // Editing takes a stick, and that stick is the overlay's. Which one, and who
+    // steers the pointer, follows what the pin feels on:
+    //   * felt on the LEFT stick  → the right edits (kept back), the left is felt;
+    //   * felt on the RIGHT stick → the right is the game's output to be felt, and
+    //     the LEFT one leads the cursor (so it is the one kept back);
+    //   * felt on nothing         → the right leads the cursor, the left edits;
+    //   * felt on BOTH sticks     → the d-pad edits, both are felt, and the pointer
+    //     rests with neither - and resting, it asks for the gyro either.
+    // The gyro joins the pointer wherever the pin does not feel it.
     #[test]
     fn an_editor_takes_only_the_stick_it_drives() {
-        let r = nav_reserved_pins(false, true, ControlInput::RightStick, true);
+        let felt = |rs: bool, ls: bool, gyro: bool| PinFelt { rs, ls, gyro };
+        // A curve on the left stick: the right stick edits, the left is felt.
+        let r = nav_reserved_pins(false, true, ControlInput::RightStick, felt(false, true, false));
         assert!(r.contains(&"right_stick") && !r.contains(&"left_stick"));
-        assert!(!r.contains(&"left_trigger"));
-        let r = nav_reserved_pins(false, true, ControlInput::Dpad, false);
-        assert!(!r.contains(&"left_stick") && !r.contains(&"right_stick") && r.contains(&"dpad_left"));
+        assert!(!r.contains(&"left_trigger"), "the triggers are the game's while an editor is open");
+        // A curve on the RIGHT stick, and RWS's stick aim: the right stick is the
+        // game's to be felt, so the left one is the pointer - and the left one is
+        // what stays home.
+        let r = nav_reserved_pins(false, true, ControlInput::LeftStick, felt(true, false, false));
+        assert!(r.contains(&"left_stick"), "the left stick steers the pointer here");
+        assert!(
+            !r.contains(&"right_stick") && !r.contains(&"right_stick_y"),
+            "the setting is felt on the right stick: passing it is the whole point",
+        );
+        assert!(r.contains(&"gyro_y"), "and the pointer tilts, because this pin is not felt on the gyro");
+        // A row felt on the gyro (RWS's rotation, a curve on the gyro): the right
+        // stick is free to be the pointer, and the gyro is the game's to feel with -
+        // so the pointer drops its tilt term there.
+        let r = nav_reserved_pins(false, true, ControlInput::LeftStick, felt(false, false, true));
+        assert!(r.contains(&"left_stick") && r.contains(&"right_stick"), "the editor's stick and the cursor's");
+        for pin in ["gyro_x", "gyro_y", "gyro_z"] {
+            assert!(!r.contains(&pin), "{pin} is what this pin is felt on: the game keeps it");
+        }
+        // A knob, felt on nothing: the pointer owns the tilt, and nothing else of the
+        // pad is taken from the game.
+        let r = nav_reserved_pins(false, true, ControlInput::LeftStick, felt(false, false, false));
+        assert!(r.contains(&"gyro_y"), "tilting steers the pointer, so the game keeps still");
+        assert!(!r.contains(&"accel_x"), "and nothing else of the pad: the patch keeps being felt");
+        // Both sticks routed: the d-pad edits, both sticks are felt, and the pointer
+        // rests - taking the gyro with it.
+        let r = nav_reserved_pins(false, true, ControlInput::Dpad, felt(true, true, false));
+        assert!(r.contains(&"dpad_left"), "the d-pad is the editor here");
+        assert!(
+            !r.contains(&"left_stick") && !r.contains(&"right_stick"),
+            "both sticks are the game's, and the pointer rests with neither",
+        );
+        assert!(!r.contains(&"gyro_y"), "a resting pointer does not claim the tilt either");
     }
 
-    // A calibration sweep measures the stick and the pad's turn, so they reach the game;
-    // only its Finish and Cancel are kept back.
+    // A calibration sweep measures the stick and the pad's turn, so they reach the
+    // game; only its Finish and Cancel are kept back - gyro included.
     #[test]
     fn a_calibration_sweep_keeps_only_finish_and_cancel() {
-        assert_eq!(nav_reserved_pins(true, false, ControlInput::LeftStick, true), vec!["btn_south", "btn_east"]);
+        assert_eq!(
+            nav_reserved_pins(true, false, ControlInput::LeftStick, PinFelt::default()),
+            vec!["btn_south", "btn_east"],
+        );
     }
 
     // The calibration widget is one button with no fields: it has to be a target anyway,

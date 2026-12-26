@@ -39,6 +39,32 @@ pub(crate) enum ControlInput {
     Dpad,
 }
 
+/// Which of the pad's continuous inputs the focused config pin PASSES through to
+/// the game, so its effect is felt there. One stick, one job: an input the game
+/// is feeling is not an input to steer the overlay's pointer with, and the
+/// overlay hands the pointer to whatever is free (`nav_drive_config_overlay`,
+/// `nav_reserved_pins`). The gyro is in this set because the overlay's pointer
+/// carries a gyro term, exactly as the layout's does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PinFelt {
+    pub rs: bool,
+    pub ls: bool,
+    pub gyro: bool,
+}
+
+impl PinFelt {
+    /// Read a resolved passthrough set. Sticks answer by their Vec2 name — every
+    /// resolver expands a stick to its whole group, so an axis implies the pair.
+    pub(crate) fn from_pins(pins: &[String]) -> Self {
+        let has = |n: &str| pins.iter().any(|p| p == n);
+        Self {
+            rs: has("right_stick"),
+            ls: has("left_stick"),
+            gyro: has("gyro_x") || has("gyro_y") || has("gyro_z"),
+        }
+    }
+}
+
 /// Pick the control input from a tweak-pin's passthrough pin set. A physical
 /// stick that's passing through (so its effect is felt) must NOT also drive the
 /// editor; use the OTHER stick. When BOTH sticks pass through, neither is free →

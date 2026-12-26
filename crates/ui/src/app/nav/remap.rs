@@ -62,10 +62,10 @@ pub(crate) fn draw_remap_card_glow(
                     whole = whole.union(sect);
                 }
             }
-            let list_view = ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(
+            let list_view = ctx.data(|d| d.get_temp::<(u64, egui::Rect, f32)>(
                     egui::Id::new(("gp_nav_remap_viewport", vp, inner.0, scope))))
-                .filter(|(p, r)| cur_pass.saturating_sub(*p) <= 2 && r.is_finite())
-                .map(|(_, r)| r.intersect(view));
+                .filter(|(p, r, _)| cur_pass.saturating_sub(*p) <= 2 && r.is_finite())
+                .map(|(_, r, _)| r.intersect(view));
             let clipped = list_view.map(|r| painter.with_clip_rect(r));
             let cp = clipped.as_ref().unwrap_or(&painter);
             let shown = list_view.unwrap_or(view);

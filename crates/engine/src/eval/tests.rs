@@ -3023,6 +3023,80 @@ mod trigger_tests {
             "a re-injected block must zero the pin again, got {}", sink_x(&out));
     }
 
+    // The two kinds of source-block are NOT the same thing. A node's block (an open
+    // Virtual Menu, RWS's flick stick) mutes the input for everyone else and
+    // snapshots the live value into `unblocked_src`, because that module IS the
+    // reason for the block and still has to navigate on it. The UI's block (the
+    // config overlay's, a gamepad shortcut's) takes the input away from the GAME —
+    // so the module reading pre-block values must see that block too. Otherwise the
+    // overlay blocks the right stick, RWS reads it from the snapshot, and the game's
+    // mouse steers under the overlay's own cursor.
+    #[test]
+    fn a_ui_block_is_not_revived_for_the_module_that_reads_pre_block_values() {
+        let dev = "gilrs:xinput:0";
+        let src = source_node(1, dev, 0.0);
+        let sink = sink_node(2, "virtual.xinput:0", dev, false);
+        let graph = ProcessingGraph { nodes: vec![src, sink], ..Default::default() };
+        let mut state = HashMap::new();
+        let mut out = TickOutput::default();
+
+        let dev_sigs = || {
+            let mut m = HashMap::new();
+            m.insert((dev.to_string(), "right_stick_x".to_string()), Signal::Float(0.8));
+            m
+        };
+        let sink_x = |out: &TickOutput| -> f32 {
+            out.sink_outputs
+                .get(&("virtual.xinput:0".to_string(), "right_stick_x".to_string()))
+                .map(|s| s.as_float())
+                .or_else(|| out.sink_outputs
+                    .get(&("virtual.xinput:0".to_string(), "right_stick".to_string()))
+                    .and_then(|s| if let Signal::Vec2(v) = s { Some(v.x) } else { None }))
+                .unwrap_or(0.0)
+        };
+        let key = || (dev.to_string(), "right_stick_x".to_string());
+        let snapshot_has_key = |s: &HashMap<usize, crate::state::NodeState>| -> bool {
+            s.get(&MACRO_CARRY_UID).is_some_and(|c| c.unblocked_src.contains_key(&key()))
+        };
+
+        // A node's own block: the stick is muted for the graph, and the module that
+        // asked for the mute keeps reading the live value.
+        eval_graph_tick(&graph, &mut state, &dev_sigs(), 0.016, &mut out);
+        state.entry(MACRO_CARRY_UID).or_default().source_block.insert(key());
+        eval_graph_tick(&graph, &mut state, &dev_sigs(), 0.016, &mut out);
+        assert!(sink_x(&out).abs() < 1e-4,
+            "a node's block mutes the stick at the sink, got {}", sink_x(&out));
+        assert!(
+            snapshot_has_key(&state),
+            "the module that blocked the stick must still read it",
+        );
+
+        // The same block, marked as the UI's: gone from the graph AND from the
+        // snapshot. The overlay's cursor is the only thing driving it now.
+        state = HashMap::new();
+        eval_graph_tick(&graph, &mut state, &dev_sigs(), 0.016, &mut out);
+        let c = state.entry(MACRO_CARRY_UID).or_default();
+        c.source_block.insert(key());
+        c.ui_block.insert(key());
+        eval_graph_tick(&graph, &mut state, &dev_sigs(), 0.016, &mut out);
+        assert!(sink_x(&out).abs() < 1e-4,
+            "the UI's block mutes the stick at the sink, got {}", sink_x(&out));
+        assert!(
+            !snapshot_has_key(&state),
+            "an input the UI took is not revived for the module reading pre-block values",
+        );
+
+        // Like a node's block, a UI block is one tick: the processing thread
+        // re-injects both sets every tick, so neither latches on its own.
+        eval_graph_tick(&graph, &mut state, &dev_sigs(), 0.016, &mut out);
+        assert!(sink_x(&out) > 0.5,
+            "a UI block must not latch — the thread re-injects it, got {}", sink_x(&out));
+        assert!(
+            state.get(&MACRO_CARRY_UID).is_some_and(|c| c.ui_block.is_empty()),
+            "and `ui_block` is cleared with `source_block`",
+        );
+    }
+
     /// A pad auto-mapped straight onto the keymouse sink, with "Route gamepad
     /// touchpad" on or off: a one-finger slide moves the pointer only when on,
     /// and a two-finger slide scrolls through the scroll_move pins.

@@ -669,15 +669,30 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
     // sink. Snapshot their pre-block values first so the menu itself still reads
     // them (it's the reason they're blocked for everyone else). See
     // `NodeState::source_block` / `unblocked_src`.
+    //
+    // A block the UI set (the config overlay's, the gamepad shortcuts') is NOT
+    // snapshotted: the user took that input away from the GAME, not only from the
+    // other modules, so a module that reads pre-block values — RWS's flick stick, a
+    // menu's navigation — sees a UI block like anyone else. That is the difference
+    // between a menu muting the stick it navigates with, and the overlay's cursor
+    // sharing the right stick with RWS steering the game's mouse off it.
     {
-        let req: Vec<(String, String)> = state
+        let (req, ui): (Vec<(String, String)>, Vec<(String, String)>) = state
             .get(&MACRO_CARRY_UID)
-            .map(|s| s.source_block.iter().cloned().collect())
+            .map(|s| {
+                (
+                    s.source_block.iter().cloned().collect(),
+                    s.ui_block.iter().cloned().collect(),
+                )
+            })
             .unwrap_or_default();
+        let ui: std::collections::HashSet<(String, String)> = ui.into_iter().collect();
         let mut snap: SigMap = SigMap::default();
         for key in &req {
-            if let Some(&v) = dev_sigs_owned.get(key) {
-                snap.insert(key.clone(), v);
+            if !ui.contains(key) {
+                if let Some(&v) = dev_sigs_owned.get(key) {
+                    snap.insert(key.clone(), v);
+                }
             }
             dev_sigs_owned.insert(key.clone(), pointer_block_off(&key.1));
         }
@@ -1941,6 +1956,10 @@ pub fn eval_graph_tick<S: std::hash::BuildHasher>(
         let carry = state.entry(MACRO_CARRY_UID).or_default();
         carry.macro_prev.clear();
         carry.source_block.clear();
+        // The UI's block is re-injected by the processing thread before every tick
+        // (a once-per-wakeup injection would cover only the first tick of a catch-up
+        // burst), so it is cleared here like the rest — it must not latch.
+        carry.ui_block.clear();
         carry.orient_neutral_req.clear();
         let mut gyro_cal: HashSet<String> = HashSet::new();
         for k in collector_sigs.buses() {

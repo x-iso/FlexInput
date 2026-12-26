@@ -660,20 +660,29 @@ pub(crate) fn config_passthrough_pins(
 ) -> Option<(String, Vec<String>)> {
     let device = config_passthrough_device(tab_snarl, source_path, inner_node_id)?;
 
+    // RWS Aim answers on its own terms, WHETHER OR NOT the upstream trace below
+    // found something: its rows are felt on the ROTATION input (the gyro) AND on
+    // the stick the module aims with. The trace answers gyro-only for most of them,
+    // which is what left the stick-aim rows edited with the stick muted and the
+    // right stick driving the overlay's pointer.
+    let rws = pin_module_id(tab_snarl, source_path, inner_node_id).as_deref()
+        == Some("processing.rws");
+    let rws_pins =
+        rws.then(|| rws_passthrough_pins(&rws_aiming_stick(tab_snarl, source_path, inner_node_id)));
+
     // Input-driven pin (a stick curve, a mapping card…): trace UPSTREAM to the
     // physical pin(s) it reads.
     if let Some(pins) = config_consumed_pins(tab_snarl, source_path, inner_node_id) {
-        return Some((device, pins));
+        return Some((device, merge_pins(pins, rws_pins)));
     }
 
-    // RWS Aim: its calibration ruler/room is driven by the ROTATION input (the
-    // gyro), so that input must pass through while you tweak `scale` — otherwise
-    // the widget freezes. `scale` only affects the MOUSE output, so the source-
-    // like (downstream) resolver below finds nothing when only the STICK output
-    // is wired and would block the whole device. Pass the IMU pins so the widget
-    // always animates (and you feel the calibration), regardless of the output.
-    if pin_module_id(tab_snarl, source_path, inner_node_id).as_deref() == Some("processing.rws") {
-        return Some((device, GYRO_IMU_PINS.iter().map(|s| s.to_string()).collect()));
+    // RWS Aim with nothing traced: its calibration ruler/room is driven by the
+    // ROTATION input (the gyro), so that input must pass through while you tweak
+    // `scale` — otherwise the widget freezes. `scale` only affects the MOUSE
+    // output, so the source-like (downstream) resolver below finds nothing when
+    // only the STICK output is wired and would block the whole device.
+    if let Some(pins) = rws_pins {
+        return Some((device, pins));
     }
 
     // Source-like tweak params (a Knob/Constant with no physical UPSTREAM) can't
@@ -1088,6 +1097,117 @@ pub(crate) fn expand_pin_group(pin_id: &str) -> Vec<String> {
     v.sort();
     v.dedup();
     v
+}
+
+/// The stick an RWS Aim module aims (and flicks) with: traced from its Flick input
+/// to the physical stick feeding it, falling back to the module's own `flick_stick`
+/// dropdown read off the node. NOT the engine's `_rws_flick_stick` stamp — the graph
+/// build writes that onto the ENGINE node, and the passthrough is resolved from the
+/// UI snarl, where no such param exists. Empty = nothing to be felt on.
+pub(crate) fn rws_aiming_stick(
+    tab_snarl: &Snarl<NodeData>,
+    source_path: &[usize],
+    inner_node_id: usize,
+) -> String {
+    resolve_inner_snarl_node(tab_snarl, source_path, inner_node_id)
+        .and_then(|(snarl, node)| {
+            trace_rws_flick_source(snarl, node, None)
+                .map(|(_, s)| s)
+                .or_else(|| {
+                    snarl.get_node(node).and_then(|n| {
+                        let s = flexinput_engine::eval::rws_flick_stick(&n.params);
+                        (!s.is_empty()).then(|| s.to_string())
+                    })
+                })
+        })
+        .unwrap_or_default()
+}
+
+/// A traced pin set unioned with what a module says it is felt on: sorted, deduped.
+fn merge_pins(traced: Vec<String>, module: Option<Vec<String>>) -> Vec<String> {
+    let mut a = traced;
+    if let Some(b) = module {
+        a.extend(b);
+    }
+    a.sort();
+    a.dedup();
+    a
+}
+
+/// What an RWS Aim pin passes through: the ROTATION input (the IMU), so the
+/// calibration ruler and room animate and the calibration is felt; plus the FLICK
+/// STICK, so the stick-aim rows are felt on the stick that aims with them (the
+/// module reports it as `_rws_flick_stick`). The stick goes as its whole group —
+/// the module reads the pair and the axes, an SDL pad reports the axes, and half a
+/// stick is an axis that sticks.
+///
+/// Passing the stick is also the overlay's signal that the stick is the game's: it
+/// hands its cursor to the other stick (`nav_drive_config_overlay`), the same deal
+/// the JSM tune panel makes in `tuning_passes_the_one_input_through_and_frees_the_other_hand`.
+pub(crate) fn rws_passthrough_pins(flick_stick: &str) -> Vec<String> {
+    let mut pins: Vec<String> = GYRO_IMU_PINS.iter().map(|s| s.to_string()).collect();
+    if !flick_stick.is_empty() {
+        pins.extend(expand_pin_group(flick_stick));
+    }
+    pins.sort();
+    pins.dedup();
+    pins
+}
+
+#[cfg(test)]
+mod rws_passthrough_tests {
+    use super::{merge_pins, rws_passthrough_pins, GYRO_IMU_PINS};
+    use std::collections::HashSet;
+
+    // A row is felt on what it drives. RWS Aim's stick-aim rows are felt on the
+    // stick that aims with them — and a blocked stick is invisible to the module
+    // that reads it, so the row would be edited blind. Passing the stick is what
+    // tells the overlay to hand its cursor to the other stick.
+    #[test]
+    fn an_rws_row_passes_its_rotation_and_its_aiming_stick() {
+        // No flick stick wired (the rotation-only widget): the IMU, as before
+        // (sorted, which is what the resolver hands over).
+        let p = rws_passthrough_pins("");
+        let mut want: Vec<String> = GYRO_IMU_PINS.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(p, want);
+
+        // Aiming with the right stick: all three names of it pass, the left one
+        // stays free to edit and to steer the overlay's pointer.
+        let p = rws_passthrough_pins("right_stick");
+        for pin in ["right_stick", "right_stick_x", "right_stick_y"] {
+            assert!(p.iter().any(|x| x == pin), "{pin} must be felt: the aim runs on it");
+        }
+        assert!(p.iter().any(|x| x == "gyro_y"), "and the rotation is felt, so the widget lives");
+        assert!(!p.contains(&"left_stick".to_string()), "the free stick edits, and is the cursor");
+        assert_eq!(p.len(), p.iter().collect::<HashSet<_>>().len(), "no duplicates");
+
+        // Aiming with the left stick: the pair swaps, and no right stick leaks.
+        let p = rws_passthrough_pins("left_stick");
+        assert!(p.iter().any(|x| x == "left_stick") && !p.contains(&"right_stick".to_string()));
+
+        // Aiming with a trackpad: its touch field, not a stick.
+        let p = rws_passthrough_pins("touch1_xy");
+        assert!(p.iter().any(|x| x.starts_with("touch1")), "the field is what aims");
+        assert!(!p.contains(&"right_stick".to_string()), "no stick is felt by a trackpad aim");
+    }
+
+    // What the two resolvers each answer, and how they combine. The upstream trace
+    // answers the ROTATION input for most RWS rows; the module says the aim runs on
+    // a stick. Dropping the stick there is what left the row muted, with the right
+    // stick left to steer the overlay's pointer.
+    #[test]
+    fn a_traced_set_and_the_modules_answer_are_unioned() {
+        let traced = vec!["gyro_y".to_string(), "gyro_x".to_string()];
+        let felt = rws_passthrough_pins("right_stick");
+        let u = merge_pins(traced, Some(felt.clone()));
+        for pin in ["right_stick", "right_stick_x", "right_stick_y", "gyro_x", "gyro_y"] {
+            assert!(u.iter().any(|p| p == pin), "{pin} is felt on an RWS stick-aim row");
+        }
+        assert_eq!(u.len(), u.iter().collect::<HashSet<_>>().len(), "deduped");
+        // Nothing to add: the traced set passes through untouched.
+        assert_eq!(merge_pins(felt.clone(), None), felt);
+    }
 }
 
 /// The first physical `device.source` device id on the tab canvas, if any.
