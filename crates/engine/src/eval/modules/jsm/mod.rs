@@ -43,6 +43,7 @@ pub use motion::Space as JsmSpace;
 // the Tune panel's graph: where the speed its curve was read at lands.
 pub use eval::{cal_deg_out as jsm_cal_deg_out, cal_peak_out as jsm_cal_peak_out,
     curve_dps_out as jsm_curve_dps_out, gyro_aim_out as jsm_gyro_aim_out,
+    gyro_pointer_out as jsm_gyro_pointer_out,
     gyro_view_out as jsm_gyro_view_out,
     rotation_out as jsm_rotation_out, JSM_MACROS_PARAM, JSM_MACRO_OUTS_PARAM};
 
@@ -65,6 +66,8 @@ pub use catalogue::{bindings as jsm_bindings, catalogue as jsm_catalogue, fi_tag
     State as JsmSupportState};
 pub use knobs::{feel_of as jsm_feel_of, rotation_of as jsm_rotation_of, knobs as jsm_knobs, scrub as jsm_scrub_number,
     line_of as jsm_setting_line, set_setting as jsm_set_setting,
+    inert_reason as jsm_inert_reason, setting_of_line as jsm_setting_of_line,
+    line_inert_reason as jsm_line_inert_reason,
     set_knob_part as jsm_set_knob_part, toggle_pair as jsm_toggle_pair,
     key_setting as jsm_knob_key_setting, pairable as jsm_pairable,
     replace_word as jsm_replace_word,

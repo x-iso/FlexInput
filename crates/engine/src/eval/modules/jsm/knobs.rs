@@ -618,7 +618,9 @@ fn curve(cfg: &Compiled, samples: usize, warp: f32) -> Vec<CurvePoint> {
             let dps = span * p.powf(1.0 / warp);
             // The cutoff scales the VELOCITY before the ramp reads it, exactly as
             // the pipeline does — so a config's gyro deadzone shows here as the
-            // curve falling to nothing below it, instead of being invisible.
+            // curve falling to nothing below it, instead of being invisible. The
+            // pipeline runs on every GYRO_SPACE, so the curve is the same picture
+            // for every space: the gain that runs, wherever you aim from.
             let eff = dps * super::aim::cutoff_factor(a, dps);
             let magnitude = (eff - a.min_threshold).max(0.0);
             let denom = a.max_threshold - a.min_threshold;
@@ -636,6 +638,95 @@ fn curve(cfg: &Compiled, samples: usize, warp: f32) -> Vec<CurvePoint> {
             }
         })
         .collect()
+}
+
+// ── What the gyro space leaves out of the pipeline ──────────────────────────
+
+/// The axis masks, off in every space that works its axes out of gravity.
+const GRAVITY_AXES: &str = "This space works its two axes out of where gravity is, so MOUSE_X_FROM_GYRO_AXIS and \
+MOUSE_Y_FROM_GYRO_AXIS have no part in the aim. They pick which gyro axis is which for LOCAL.";
+
+/// `LOCAL_AXIS_OFFSET`, off in every space but LOCAL.
+const GRAVITY_LOCAL_AXIS: &str = "LOCAL_AXIS_OFFSET re-measures LOCAL's yaw and roll about a neutral hold pitched from \
+flat. A space that takes its axes from where down is already measures the hold as it finds it, so there is nothing \
+here for it to change.";
+
+/// The roll share, off in the gravity spaces.
+const GRAVITY_ROLL: &str = "This space works its two axes out of where gravity is; the roll share is mixed in by LOCAL \
+and YAW_PLUS_ROLL only.";
+
+/// The roll share, off in Orient.
+const ORIENT_ROLL: &str = "Orient is defined so that a twist about the pad's nose moves nothing, so the roll share has \
+no part in its aim. ROLL_CONTRIBUTION shapes LOCAL and YAW_PLUS_ROLL.";
+
+/// The axis masks, off in YAW_PLUS_ROLL.
+const YPR_AXES: &str = "YAW_PLUS_ROLL fixes its own axes — pitch on the vertical, yaw with a share of roll in the \
+turn — so MOUSE_X_FROM_GYRO_AXIS and MOUSE_Y_FROM_GYRO_AXIS have no part in it. They pick the axes for LOCAL.";
+
+/// The nose aim's re-centre, off everywhere but Orient.
+const RECENTRE_ORIENT_ONLY: &str = "This retakes the heading of the AIM — the number only GYRO_SPACE = ORIENT \
+integrates, the axis gravity can never measure. The other spaces work from gravity's directions each tick and keep no \
+heading to retake, so there is nothing for it to do.";
+
+/// Why a setting is greyed out: the config's `GYRO_SPACE` never reads it, so the
+/// line is understood, kept in the text, and does nothing until the space
+/// changes. `None` means it is live.
+///
+/// Nothing here is a judgement about what a space can afford: the gyro's whole
+/// shaping pipeline — smoothing, cutoff, the sensitivity ramp, the brake, the
+/// angle snap, the trackball — runs on every space, Orient included (see
+/// `aim.rs`). What is listed are the settings whose code path the space does not
+/// take: the axis picks and the pitch offset, which only LOCAL consults once the
+/// axes come from gravity; the roll share, which gravity spaces and YAW_PLUS_ROLL
+/// handle their own way; and the nose aim's re-centre, which only Orient
+/// integrates a heading to retake.
+pub fn inert_reason(cfg: &Compiled, name: &str) -> Option<&'static str> {
+    use super::motion::Space as S;
+    let name = key_setting(name).to_ascii_uppercase();
+    let n = name.as_str();
+    let space = cfg.motion.space;
+    if matches!(
+        n,
+        "GYRO_AUTO_RECENTRE" | "GYRO_AUTO_RECENTRE_SPEED" | "GYRO_AUTO_RECENTRE_SECS"
+    ) {
+        return (space != S::Orient).then_some(RECENTRE_ORIENT_ONLY);
+    }
+    match space {
+        // LOCAL: the axis masks, the pitch offset and the roll share are all live.
+        S::Local => None,
+        S::YawPlusRoll => match n {
+            "MOUSE_X_FROM_GYRO_AXIS" | "MOUSE_Y_FROM_GYRO_AXIS" => Some(YPR_AXES),
+            "LOCAL_AXIS_OFFSET" => Some(GRAVITY_LOCAL_AXIS),
+            _ => None,
+        },
+        _ => match n {
+            "MOUSE_X_FROM_GYRO_AXIS" | "MOUSE_Y_FROM_GYRO_AXIS" => Some(GRAVITY_AXES),
+            "LOCAL_AXIS_OFFSET" => Some(GRAVITY_LOCAL_AXIS),
+            "ROLL_CONTRIBUTION" => {
+                Some(if space == S::Orient { ORIENT_ROLL } else { GRAVITY_ROLL })
+            }
+            _ => None,
+        },
+    }
+}
+
+/// The setting a line of config sets, in capitals: `None` for a binding, a
+/// command, a comment, a blank. A modeshift's left-hand side is `CHORD,SETTING`,
+/// so the setting is its last word.
+pub fn setting_of_line(raw: &str) -> Option<String> {
+    let stripped = raw.split('#').next().unwrap_or("");
+    let (lhs, _) = stripped.split_once('=')?;
+    let name = lhs.split(',').next_back().unwrap_or("").trim().to_ascii_uppercase();
+    if name.is_empty() {
+        return None;
+    }
+    setting_support(&name).map(|_| name)
+}
+
+/// Why this line's setting is greyed out — the line's setting, looked up in the
+/// config's gyro space. `None` when the line does something.
+pub fn line_inert_reason(cfg: &Compiled, raw: &str) -> Option<&'static str> {
+    setting_of_line(raw).and_then(|name| inert_reason(cfg, &name))
 }
 
 /// One of the pad's two sticks.
@@ -739,7 +830,8 @@ fn feel_by_name(cfg: &Compiled, name: &str) -> Feel {
         | "GYRO_STICK_ROTATION_MODE" | "GYRO_STICK_ROTATION_RETURN_TIME"
         | "GYRO_STICK_ROTATION_TAKEOVER" | "GYRO_STICK_ROTATION_TAKEOVER_SPEED"
         | "GYRO_STICK_ROTATION_OUTER"
-        | "LEAN_THRESHOLD" | "MOTION_DEADZONE_INNER" | "MOTION_DEADZONE_OUTER" => Feel::Gyro,
+        | "LEAN_THRESHOLD" | "MOTION_DEADZONE_INNER" | "MOTION_DEADZONE_OUTER"
+        | "GYRO_AUTO_RECENTRE_SPEED" | "GYRO_AUTO_RECENTRE_SECS" => Feel::Gyro,
 
         // The winding settings shape whatever was routed to a virtual stick,
         // which is usually the gyro — so ask the config rather than assume.
@@ -948,6 +1040,10 @@ fn range(upper: &str) -> Option<(f32, f32, bool)> {
         "GYRO_SMOOTH_THRESHOLD" => (0.0, 100.0, false),
         "GYRO_SMOOTH_TIME" => (0.0, 0.5, false),
         "GYRO_CUTOFF_SPEED" | "GYRO_CUTOFF_RECOVERY" => (0.0, 50.0, false),
+        // FlexInput's own: retaking Orient's heading. A deg/s floor for "still",
+        // and the length of the stretch that counts.
+        "GYRO_AUTO_RECENTRE_SPEED" => (0.0, 10.0, false),
+        "GYRO_AUTO_RECENTRE_SECS" => (0.5, 15.0, false),
         "TRACKBALL_DECAY" => (0.0, 10.0, false),
         // Counts per degree, and it spans three orders of magnitude because it
         // absorbs each game's own sensitivity scale. JSM's own numbers: a 2D

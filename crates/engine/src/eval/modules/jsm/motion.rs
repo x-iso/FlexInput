@@ -97,24 +97,63 @@ pub struct Settings {
     /// [`neutral_pitch`]). Pitch itself is untouched. Positive is the far (trigger)
     /// edge raised. Zero is exactly stock `LOCAL`.
     pub local_axis_offset: f32,
+    /// `GYRO_AUTO_RECENTRE`, FlexInput's own: retake the aim's heading when the pad
+    /// has been turning slower than `GYRO_AUTO_RECENTRE_SPEED` for
+    /// `GYRO_AUTO_RECENTRE_SECS` — the JSM side of the 3DOF module's
+    /// `orient_auto_recenter`.
+    ///
+    /// Why it is needed: gravity holds the pose's tilt and roll honest, and can
+    /// never measure the heading (a pad flat on the table reads the same turned to
+    /// the wall as to the window). `ORIENT`'s aim integrates exactly that axis, so
+    /// it is the one that wanders, tick by tick, with nothing to pull it back. The
+    /// re-centre takes the pose as it stands for the neutral: the nose is declared
+    /// to be where the pointer already is, and the pad's turns from there read from
+    /// there. Off by default, because a re-centre is a discontinuity in the
+    /// pose's meaning and the mode is built not to need one.
+    pub auto_recenter: bool,
+    /// How slow is "still", in degrees per second of gyro.
+    pub auto_recenter_speed: f32,
+    /// How long it has to stay that slow, in seconds.
+    pub auto_recenter_secs: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { space: Space::default(), lean_threshold: 15.0, local_axis_offset: 0.0 }
+        Settings {
+            space: Space::default(),
+            lean_threshold: 15.0,
+            local_axis_offset: 0.0,
+            auto_recenter: false,
+            auto_recenter_speed: 1.0,
+            auto_recenter_secs: 3.0,
+        }
     }
 }
 
 /// The motion side's running state.
 #[derive(Default)]
 pub struct Motion {
-    /// Which way is down, as JSM's motion library keeps it.
+    /// Which way is down, as JSM's motion library keeps it — and the pad's
+    /// orientation as the library keeps it with it (`GravityFusion::orientation`),
+    /// which is what the preview draws the pad with and what the `ORIENT` aim is
+    /// stepped on: one pose, model and pointer both, exactly as the 3DOF module
+    /// shapes its Orient. The library's pose is the gyro's turns added up with its
+    /// tilt held to gravity every sample, so the nose it draws is the pad's nose and
+    /// the aim measured on it cannot take on a tilt of its own; a pose integrated
+    /// from the gyro alone has no reference at all, and its tilt error rides the
+    /// pointer's elevation at `rate × sin(error)` — the drift that put the pointer
+    /// under the pad.
     gravity: GravityFusion,
     /// `ORIENT`: the pointer's aim — the pad's nose, carried over the top.
     nose: NoseAim,
     /// The orientation `SET_MOTION_STICK_NEUTRAL` captured, as a rotation that
     /// takes the captured "down" back to straight down in JSM's frame.
     neutral: Option<glam::Quat>,
+    /// How long the pad has been under the re-centre's floor.
+    still: f32,
+    /// The re-centre as the running config has it: (on, deg/s, secs), written by
+    /// [`Motion::arm`] each tick before [`Motion::tick`].
+    recenter: (bool, f32, f32),
 }
 
 /// Gravity for one tick, in JSM's frame, already normalised.
@@ -128,6 +167,14 @@ pub struct Gravity {
     /// pointer's position: where the mode's mouse has been put.
     pub aim: glam::Vec2,
     pub v: Vec3,
+    /// The pad as the node's pose output and the preview draw it: JSM's fused
+    /// orientation (`GravityFusion::orientation`), body to world in the gyro's
+    /// (forward, right, down) basis with the world's down along +Z - tilt and roll
+    /// the accelerometer's, heading the gyro's. `eval.rs` publishes it canonical
+    /// (forward, left, up), the way every orientation pin reads. The aim was stepped
+    /// on this same pose, so the model, its nose, the dot and the pointer's mouse are
+    /// one pose - which is the 3DOF module's shape, and the reason it has no drift.
+    pub pose: glam::Quat,
     /// False until the filter has seen any accelerometer reading at all, so a pad
     /// with no accelerometer reads as "no idea which way is down" rather than as
     /// "perfectly flat" — the difference between a motion stick that does nothing
@@ -142,26 +189,98 @@ impl Motion {
     pub fn tick(&mut self, accel: Option<Vec3>, gyro_dps: Vec3, dt: f32) -> Gravity {
         // Down in the gyro's (F, R, -U) basis; then into JSM's (R, U, F).
         let down = self.gravity.update(gyro_dps, accel, dt);
+        // The pad as the library has it: the gyro's turns added up, tilt held to
+        // gravity every sample. The pose the preview draws, the pose the aim is
+        // stepped on, and the pose the node's `gyro_view_out` publishes — one and the
+        // same, as in the 3DOF module, which is why its Orient pointer stays on the
+        // nose and this one now does too.
+        let pose = self.gravity.orientation();
         // The pointer IS the aim (`NoseAim`): the pad's turn about gravity -
-        // World's own heading, right + - and its own pitch, carried past 90
-        // over the top, added up. The mode sends where
-        // that aim moved this tick, and the preview draws its dot and trail
-        // from the same numbers, so the two cannot part: a yaw at the pole
-        // circles, a pitch over the top carries the pointer up and down the
-        // far side, and no bend round the pole leaves an offset.
-        let (d_h, d_e, _) = self.nose.step(self.gravity.orientation(), gyro_dps, dt, None);
-        let orient = if dt > 0.0 { glam::Vec2::new(d_h, d_e) / dt } else { glam::Vec2::ZERO };
+        // World's own heading, right + - and the nose's own height, carried past
+        // 90 over the top, added up. The mode sends where that aim moved this
+        // tick, and the preview draws its dot and the pad itself from this same
+        // pose, so they cannot part: a yaw at the pole circles, a pitch over the
+        // top carries the pointer up and down the far side, and a figure-eight of
+        // the wrist - roll and all - leaves the pointer on the nose, because the
+        // pose it is measured on carries no tilt the accelerometer has not seen.
+        // All that is left to settle is the gyro's own bias, which is what
+        // `GYRO_AUTO_RECENTRE` is for.
+        let (d_h, d_e, _) = self.nose.step(pose, gyro_dps, dt, None);
+        // `GYRO_AUTO_RECENTRE`: the heading is the axis gravity cannot check, so
+        // it is the one that drifts. A pad turned slower than the floor for long
+        // enough has its heading retaken at the pose as it stands, and this tick
+        // sends nothing — the pointer is a mouse, and a re-centre that steers it is
+        // the desync the mode is here to end.
+        let mut recentered = false;
+        if self.recenter.0 && dt > 0.0 {
+            if gyro_dps.length() <= self.recenter.1 {
+                self.still += dt;
+                if self.still >= self.recenter.2.max(0.0) {
+                    self.recenter();
+                    recentered = true;
+                }
+            } else {
+                self.still = 0.0;
+            }
+        } else {
+            self.still = 0.0;
+        }
+        let orient = if dt > 0.0 && !recentered {
+            glam::Vec2::new(d_h, d_e) / dt
+        } else {
+            glam::Vec2::ZERO
+        };
         // The pointer's position, beside its rate.
         let (h, p) = self.nose.aim();
         let aim = glam::Vec2::new(h, p);
         let Some(d) = down else {
-            return Gravity { orient, aim, ..Gravity::default() };
+            return Gravity { orient, aim, pose, ..Gravity::default() };
         };
         let mut v = Vec3::new(d.y, -d.z, d.x);
         if let Some(q) = self.neutral {
             v = q * v;
         }
-        Gravity { orient, aim, v, known: true }
+        Gravity { orient, aim, v, pose, known: true }
+    }
+
+    /// Say what the running config wants from the re-centre — (on, deg/s floor,
+    /// seconds) — once per tick before [`Motion::tick`]. Kept out of `tick`'s
+    /// signature because the estimator and the aim live here while the settings are
+    /// resolved out there, and a test that only wants the gravity estimate can
+    /// leave the pair at its default: off.
+    pub fn arm(&mut self, s: &Settings) {
+        self.recenter = (s.auto_recenter, s.auto_recenter_speed, s.auto_recenter_secs);
+    }
+
+    /// Retake the aim's heading at the pose as it stands: the world frame turns
+    /// about gravity until the nose faces forward, and the aim starts on the nose
+    /// there — heading 0, elevation the nose's own height. Tilt and roll ride the
+    /// accelerometer's word on gravity and stay as they are; the pointer is moved
+    /// nowhere, because it is a mouse and what a re-centre buys is that the pad's
+    /// turns from here read from there. The same thing the 3DOF module's Reset,
+    /// auto-recentre and `SET_MOTION_STICK_NEUTRAL` do, and the same thing
+    /// `SET_MOTION_STICK_NEUTRAL` does here (see `eval.rs`).
+    pub fn recenter(&mut self) {
+        // One pose, so one re-centre: the world frame turns about gravity until the
+        // nose faces forward - the heading, the axis gravity can never measure and
+        // the one this retakes - with the tilt and roll the accelerometer vouched for
+        // untouched. The pose the preview draws and the aim rides are the same, so
+        // that single turn is what puts the pointer back on the nose.
+        self.gravity.reanchor_heading();
+        // The aim starts on the nose there: heading 0, elevation the nose's own
+        // height. The pointer is moved nowhere; what a re-centre buys is that the
+        // pad's turns from here read from there.
+        let n = self.gravity.orientation() * Vec3::X;
+        self.nose.aim_at((-n.z).clamp(-1.0, 1.0).asin().to_degrees());
+        self.still = 0.0;
+    }
+
+    /// A config reload, a Reset: the pad starts where it is held, facing forward,
+    /// like the 3DOF module's pose does, and the aim starts on its nose. Gravity's
+    /// answer - which way is down - is not what a Reset retakes, so it stays.
+    pub fn reset_pose(&mut self) {
+        self.gravity.reset_orientation();
+        self.nose = NoseAim::default();
     }
 
     /// `SET_MOTION_STICK_NEUTRAL`: take however the pad is being held right now as

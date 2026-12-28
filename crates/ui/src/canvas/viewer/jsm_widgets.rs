@@ -141,15 +141,21 @@ pub(crate) struct FaderOut {
 /// into two faders or join them back — the mouse's way to do what Select does on
 /// the pad. Only the first fader of a pair carries it, so the pair reads as one
 /// setting with one switch.
+///
+/// `inert` is why the config's `GYRO_SPACE` leaves this setting out of the
+/// pipeline (see `jsm_inert_reason`). A fader with one is drawn grey, takes no
+/// drag — a slider that moves and changes nothing is a lie about the config — and
+/// says the reason on hover.
 pub(crate) fn fader(
     ui: &mut egui::Ui,
     width: f32,
     knob: &JsmKnob,
     paint: JsmPaint<'_>,
+    inert: Option<&str>,
 ) -> FaderOut {
     let mut out = FaderOut::default();
     let chip = match knob.part {
-        _ if !flexinput_engine::eval::jsm_pairable(&knob.name) => None,
+        _ if inert.is_some() || !flexinput_engine::eval::jsm_pairable(&knob.name) => None,
         None => Some(("split", "Give this its own vertical value — two faders (Select on the pad)")),
         Some(0) => Some(("join", "Use one value for both again — one fader (Select on the pad)")),
         Some(_) => None,
@@ -158,12 +164,12 @@ pub(crate) fn fader(
     // gives way, with an ellipsis. A trimmed number is useless — it can read as a
     // different number — whereas a trimmed name is still recognisable, and the
     // tooltip carries it in full either way.
-    out.toggle_pair = caption_row(ui, width, &knob.label(), &shown_value(knob), chip, text_col(paint));
+    let dim = ui.visuals().weak_text_color();
+    let text = if inert.is_some() { Some(dim.gamma_multiply(0.75)) } else { text_col(paint) };
+    out.toggle_pair = caption_row(ui, width, &knob.label(), &shown_value(knob), chip, text);
 
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(width, FADER_H),
-        egui::Sense::click_and_drag(),
-    );
+    let sense = if inert.is_some() { egui::Sense::hover() } else { egui::Sense::click_and_drag() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, FADER_H), sense);
     let t = knob.t();
     if resp.dragged() {
         // Drag anywhere on the track: the handle follows the pointer, which is what
@@ -179,16 +185,28 @@ pub(crate) fn fader(
     // Pinned on its own there is nothing to fight, so `pinned_fader` keeps it.
     let active = resp.hovered() || resp.dragged();
     // The same fader the Knob module draws, laid on its side. Bipolar when the
-    // setting can go negative, so the centre line means something.
+    // setting can go negative, so the centre line means something. Grey when the
+    // space the config aims with leaves the setting out of the pipeline.
+    let kp = match inert {
+        None => knob_paint(paint),
+        Some(_) => super::simple_bodies::KnobPaint {
+            track: Some(dim),
+            accent: Some(dim.gamma_multiply(0.7)),
+            handle: Some(dim.gamma_multiply(0.7)),
+        },
+    };
     super::simple_bodies::draw_knob_h_fader_styled(
         &ui.painter_at(rect),
         rect,
         t,
         knob.lo < 0.0,
         active,
-        knob_paint(paint),
+        kp,
     );
-    if active {
+    if let Some(why) = inert {
+        let label = knob.label();
+        resp.on_hover_text(format!("{label} does nothing in this gyro space.\n{why}"));
+    } else if active {
         resp.on_hover_text(format!(
             "{} — {} to {}{}",
             knob.label(),
@@ -212,14 +230,21 @@ pub(crate) fn fader(
 /// stretched bar. Drags are relative, as the Knob's are.
 ///
 /// Returns the new value while it is being dragged or scrolled.
+///
+/// `inert` is why the config's `GYRO_SPACE` leaves this setting out of the
+/// pipeline: pinned grey, draggable by neither wheel nor thumb, with the reason on
+/// hover. The config overlay is where a tuning session lives, and a knob that
+/// turns while the game answers nothing is the worst thing to discover there.
 pub(crate) fn pinned_fader(
     ui: &mut egui::Ui,
     size: egui::Vec2,
     knob: &JsmKnob,
     paint: JsmPaint<'_>,
+    inert: Option<&str>,
 ) -> Option<f32> {
     let avail = egui::vec2(size.x.max(24.0), size.y.max(18.0));
-    let (rect, resp) = ui.allocate_exact_size(avail, egui::Sense::click_and_drag());
+    let sense = if inert.is_some() { egui::Sense::hover() } else { egui::Sense::click_and_drag() };
+    let (rect, resp) = ui.allocate_exact_size(avail, sense);
 
     // Which shape this is decides where the text goes. A wide fader has a label
     // row across its top, as it does in the strip. A vertical fader or a rotary
@@ -245,7 +270,7 @@ pub(crate) fn pinned_fader(
         if step != 0.0 {
             out = Some(knob.at(t + step));
         }
-    } else if resp.hovered() {
+    } else if inert.is_none() && resp.hovered() {
         let scroll = crate::canvas::wheel::value_wheel(ui);
         if scroll != 0.0 {
             out = Some(knob.at(t + scroll * 0.002));
@@ -260,7 +285,15 @@ pub(crate) fn pinned_fader(
     if paint.is_some_and(|p| p.background.is_some() || p.outline_px.unwrap_or(0.0) > 0.0) {
         backdrop(&painter, rect, paint, Color32::TRANSPARENT);
     }
-    let kp = knob_paint(paint);
+    let dim = ui.visuals().weak_text_color();
+    let kp = match inert {
+        None => knob_paint(paint),
+        Some(_) => super::simple_bodies::KnobPaint {
+            track: Some(dim),
+            accent: Some(dim.gamma_multiply(0.7)),
+            handle: Some(dim.gamma_multiply(0.7)),
+        },
+    };
     if aspect >= 2.0 {
         super::simple_bodies::draw_knob_h_fader_styled(&painter, track, t, bipolar, active, kp);
     } else if aspect <= 0.5 {
@@ -284,7 +317,10 @@ pub(crate) fn pinned_fader(
     let mut text = ui.painter().clone();
     text.set_clip_rect(rect.expand2(egui::vec2(rect.width(), rect.height() * 0.6 + 14.0)));
     let vis = ui.visuals();
-    let (weak_c, strong_c) = (text_col(paint).unwrap_or(vis.weak_text_color()), text_col(paint).unwrap_or(vis.strong_text_color()));
+    let (weak_c, strong_c) = match inert {
+        Some(_) => (dim, dim),
+        None => (text_col(paint).unwrap_or(vis.weak_text_color()), text_col(paint).unwrap_or(vis.strong_text_color())),
+    };
     if label_h > 0.0 {
         let font = crate::settings::ui_font((label_h * 0.62).clamp(8.0, 20.0));
         text.text(
@@ -318,7 +354,10 @@ pub(crate) fn pinned_fader(
             strong_c,
         );
     }
-    if active {
+    if let Some(why) = inert {
+        let label = knob.label();
+        resp.on_hover_text(format!("{label} does nothing in this gyro space.\n{why}"));
+    } else if active {
         resp.on_hover_text(format!(
             "{} = {} — {} to {}",
             knob.label(),

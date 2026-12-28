@@ -3094,6 +3094,12 @@ pub(crate) enum MotionId {
     LeanThreshold,
     /// `LOCAL_AXIS_OFFSET` — FlexInput's own, see `motion::neutral_pitch`.
     LocalAxisOffset,
+    /// `GYRO_AUTO_RECENTRE` / `_SPEED` / `_SECS` — FlexInput's own, the JSM side
+    /// of the 3DOF module's `orient_auto_recenter`: retake the nose aim's heading
+    /// after the pad has been still. `ORIENT` only.
+    AutoRecenter,
+    AutoRecenterSpeed,
+    AutoRecenterSecs,
     /// The motion stick, in the same settings a thumbstick has.
     MotionStick,
     MotionRing,
@@ -3180,6 +3186,48 @@ fn motion_setting(
             }
             _ => wants("the neutral hold's pitch in degrees, -90 to 90"),
         },
+        // FlexInput's own: the nose aim's heading, retaken on a still pad. The
+        // notes are written against the space and the switch as parsed so far, as
+        // every setting that only does something in combination does.
+        MotionId::AutoRecenter => {
+            match value.as_str() {
+                "ON" => m.auto_recenter = true,
+                "OFF" => m.auto_recenter = false,
+                _ => return wants("ON or OFF"),
+            }
+            let mut info = LineInfo::of(LineStatus::Ok);
+            info.notes.push(FLEXINPUT_NOTE.to_string());
+            if m.space != Space::Orient {
+                info.notes.push("only does anything with `GYRO_SPACE = ORIENT`".to_string());
+            }
+            info
+        }
+        MotionId::AutoRecenterSpeed | MotionId::AutoRecenterSecs => {
+            let speed = which == MotionId::AutoRecenterSpeed;
+            let Some(v) = num().filter(|v| *v >= 0.0) else {
+                return wants(if speed {
+                    "a speed in degrees per second, zero or more"
+                } else {
+                    "a time in seconds, zero or more"
+                });
+            };
+            if speed {
+                m.auto_recenter_speed = v;
+            } else {
+                m.auto_recenter_secs = v;
+            }
+            let mut info = LineInfo::of(LineStatus::Ok);
+            info.notes.push(FLEXINPUT_NOTE.to_string());
+            if m.space != Space::Orient {
+                info.notes.push("only does anything with `GYRO_SPACE = ORIENT`".to_string());
+            }
+            if !m.auto_recenter {
+                info
+                    .notes
+                    .push("only does anything with `GYRO_AUTO_RECENTRE = ON`".to_string());
+            }
+            info
+        }
         MotionId::MotionStick | MotionId::TouchStick => {
             let touch = which == MotionId::TouchStick;
             match stick_mode(&value) {
@@ -4036,6 +4084,11 @@ pub(crate) fn setting_support(name: &str) -> Option<Support> {
         "MOTION_STICK_AXIS" => Motion(MotionId::MotionAxis),
         "LEAN_THRESHOLD" => Motion(MotionId::LeanThreshold),
         "LOCAL_AXIS_OFFSET" => Motion(MotionId::LocalAxisOffset),
+        // FlexInput's own, `GYRO_SPACE = ORIENT` only: retake the nose aim's
+        // heading after the pad has been still.
+        "GYRO_AUTO_RECENTRE" => Motion(MotionId::AutoRecenter),
+        "GYRO_AUTO_RECENTRE_SPEED" => Motion(MotionId::AutoRecenterSpeed),
+        "GYRO_AUTO_RECENTRE_SECS" => Motion(MotionId::AutoRecenterSecs),
 
         // The JSM_custom_curve fork's additions. See `cc.rs` and the plan's phase 9.
         "ACCEL_CURVE" => Cc(CcId::Curve),

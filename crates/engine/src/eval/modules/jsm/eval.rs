@@ -110,33 +110,30 @@ pub struct JsmState {
     /// Each pad's haptic ticks going out, as `area_haptic_pulses` keeps them: one
     /// block per pad, grown to `HAPTIC_PULSE_SLOTS` the first time that pad ticks.
     haptic_pulses: [Vec<f32>; 2],
-    /// The gyro's integrated orientation, as a unit quaternion in the 3DOF
-    /// module's MODEL frame (X=pitch, Y=yaw, Z=roll), published CANONICAL.
+    /// The pad's pose, as JSM's motion library keeps it: a unit quaternion in the
+    /// gyro's (forward, right, down) basis, published CANONICAL (forward, left, up).
     ///
-    /// The 3DOF module's Orientation output, on JSM's terms: the raw gyro rate
-    /// integrated with the module's EXACT convention — its (pitch, −yaw, −roll)
-    /// axis map, deg/s → rad/s, the intrinsic `q * from_axis_angle(axis, mag·dt)`
-    /// composition, normalized each tick — so the UI can show where the pad has
-    /// turned to (the mappings preview's gyro widget, the Tune panel's gyro space
-    /// visualiser) without a second module on the wire. Deliberately the
-    /// PAD's rate, not the aim's: JSM's shaping — space, smoothing, cutoff,
-    /// sensitivity — is what the mouse gets, and a pose that ran through it
-    /// would show the camera's turn, not the pad's. The preview draws its
-    /// pointer from this, the same way the 3DOF's does: the pad and the pointer
-    /// stay one picture, and the config's shaping is the readout's business.
-    /// No inversions, no accel drift, no re-centering:
-    /// JSM's gyro is already the node's, and a config reload resets this hard.
+    /// `GravityFusion::orientation` — the gyro's turns added up with the tilt held to
+    /// gravity every sample — and the 3DOF module keeps and draws that same pose: it is
+    /// what the preview pad is drawn from and what the `ORIENT` aim is stepped on, so
+    /// the model, its nose, the dot and the mode's mouse are ONE pose and cannot drift
+    /// apart. Deliberately the PAD's rate, not the aim's: JSM's shaping — space,
+    /// smoothing, cutoff, sensitivity — is what the mouse gets, and a pose that ran
+    /// through it would show the camera's turn, not the pad's. No inv_* toggles
+    /// (JSM's inversions live in the aim); a config reload resets it hard, like the aim.
     pose: glam::Quat,
     /// The pointer's position, degrees: for `ORIENT`, the aim chart
     /// (`NoseAim::aim`) - heading (right +) and pitch (up +), the pad's turn
     /// about gravity and its own pitch, carried past ±90 over the top; for
     /// every other space, the camera rate this node sends, added up. The
     /// mouse's position, in other words: the sum of the deltas the mode
-    /// sends. The gyro space visualiser draws its dot here, so the picture's
-    /// pointer is the output's pointer; beside that the pad turns on `pose`.
-    /// The state is the aim's, not the config's, so (like the gravity
-    /// estimate) it survives a layer switch and resets only with the camera -
-    /// on a reload, where `st.motion` is default-built.
+    /// sends. The gyro space visualiser draws its dot here for every space
+    /// that has no nose to sit on; under `ORIENT` its dot rides the drawn pad's
+    /// nose (the `pose` channel above), the way the 3DOF preview's Orient dot
+    /// does, and this is what the mode's mouse adds up. Beside that the pad
+    /// turns on `pose`. The state is the aim's, not the config's, so (like the
+    /// gravity estimate) it survives a layer switch and resets only with the
+    /// camera - on a reload, where `st.motion` is default-built.
     aim_cam: glam::Vec2,
 }
 
@@ -288,6 +285,7 @@ pub(crate) fn jsm_publish(
         st.analog = Analog::default();
         st.aim = Aim::default();
         st.pose = glam::Quat::IDENTITY;
+        st.motion.reset_pose();
         st.aim_cam = glam::Vec2::ZERO;
         st.pad = PadOut::default();
         st.rotation = Default::default();
@@ -323,6 +321,9 @@ pub(crate) fn jsm_publish(
     // because each produces one: the motion stick from gravity, a touch stick per
     // finger from how far it has been dragged.
     let gyro_dps = ["gyro_x", "gyro_y", "gyro_z"].map(|p| upstream.get(p).map_or(0.0, |s| s.as_float()) * GYRO_REF_DPS);
+    // The re-centre's settings come from the resolved config, and its state lives
+    // with the estimator, so the two meet here: arm, then tick.
+    st.motion.arm(&res.motion);
     let gravity = st.motion.tick(read_accel(&upstream), glam::Vec3::from(gyro_dps), dt);
     let fingers = touch_fingers(&upstream);
     // A Steam Controller has two trackpads, which the bus names `touch1` and `touch2`;
@@ -399,7 +400,14 @@ pub(crate) fn jsm_publish(
     }
     let reset = outputs.reset;
     if recentre {
+        // The command takes the pad's pose for the motion stick's centre, and — as
+        // the 3DOF module's Reset does — retakes the nose aim's heading with it:
+        // the axis gravity can never measure, and the one `GYRO_SPACE = ORIENT`
+        // integrates. A config binds it (`HOME = "SET_MOTION_STICK_NEUTRAL"`), and
+        // the pointer is moved by neither: the aim starts on the nose where the
+        // pointer already is.
         st.motion.set_neutral(gravity);
+        st.motion.recenter();
     }
 
     // Then aiming: the gyro and whichever sticks are pointed at the mouse. What
@@ -422,13 +430,16 @@ pub(crate) fn jsm_publish(
     };
     let mouse = aimed.mouse;
 
-    // The pointer's position, for the visualiser's dot: the same numbers the
-    // aim is made of, added up. Orient's is the chart itself (`NoseAim`);
-    // every other space rides the camera rate this node sends, in degrees -
-    // the mouse's position the game's cursor has been put at, on the
-    // visualiser's own scale. The state is the aim's, not the config's, so
-    // (like the gravity estimate) it survives a layer switch and resets only
-    // with the camera - on a reload, where `st.motion` is default-built.
+    // The pointer's position, for the visualiser: the same numbers the aim is made
+    // of, added up. Orient's is the chart itself (`NoseAim`), which is what the mode's
+    // mouse is driven by; every other space rides the camera rate this node sends, in
+    // degrees - the mouse's position the game's cursor has been put at, on the
+    // visualiser's own scale. Under Orient the preview draws its DOT on the pad's nose
+    // (the pose below), as the 3DOF preview's Orient dot does, so what the eye follows
+    // is where the pad points; this channel is the mouse's own sum. The state is the
+    // aim's, not the config's, so (like the gravity estimate) it survives a layer
+    // switch and resets only with the camera - on a reload, where `st.motion` is
+    // default-built.
     if res.motion.space == super::motion::Space::Orient {
         st.aim_cam = gravity.aim;
     } else {
@@ -440,29 +451,18 @@ pub(crate) fn jsm_publish(
         );
     }
 
-    // The pad's pose, integrating the gyro EXACTLY as the 3DOF module does
-    // (`gyro3dof.rs`): the device's (roll, pitch, yaw), the same rate the aim
-    // gets, into the model frame (X=pitch, Y=yaw, Z=roll) with the module's
-    // axis map and signs — `(pitch, −yaw, −roll)` — and the unit conversion
-    // deg/s → rad/s. (The 3DOF converts a ±1 = GYRO_REF_DPS bus rate with
-    // `norm_to_rad_s = GYRO_REF_DPS·π/180`; `gyro` here already carries
-    // GYRO_REF_DPS, so `·π/180` is the identical rad/s. Its `orient_scale`, the
-    // display scale, is 1: JSM has no such parameter.) Then the composition is
-    // INTRINSIC, `q * from_axis_angle(axis, mag·dt)`, renormalized each tick —
-    // the 3DOF's, and the `mag > 1e-6` guard against a dead gyro is its guard
-    // for a zero-length rate. The RAW pad rate, deliberately not the shaped
-    // aim: JSM's space, smoothing, cutoff and sensitivity are what the mouse
-    // gets, and a pose run through them would show the camera's turn, not the
-    // pad's. (Not `aimed.gyro_dps` either: that is the stick output's 2D camera
-    // rate, zero in the default mouse mode, with no roll in it at all.) No
-    // inv_* toggles (JSM's inversions live in the aim), no accel drift, no
-    // re-centering: a config reload resets the pose hard, like the aim.
-    let gyro_vec = glam::Vec3::new(gyro.pitch, -gyro.yaw, -gyro.roll) * (std::f32::consts::PI / 180.0);
-    let mag = gyro_vec.length();
-    if mag > 1e-6 && dt > 0.0 {
-        let rot_q = glam::Quat::from_axis_angle(gyro_vec / mag, mag * dt);
-        st.pose = (st.pose * rot_q).normalize();
-    }
+    // The pad's pose, for the preview to draw and for the model's nose to be where the
+    // pointer points: `Motion` hands over JSM's fused pose (`GravityFusion::orientation`
+    // - the gyro's turns added up, tilt held to gravity), steps the `ORIENT` aim on that
+    // same pose, and publishes it - the 3DOF module's shape exactly, and the reason its
+    // Orient pointer has no drift to speak of. The pose the gyro integrates on its own,
+    // with no accelerometer in it, is a pose with no reference: its tilt error rides the
+    // pointer's elevation at `rate × sin(error)`, and the pointer walks off the pad. The
+    // RAW pad rate, deliberately not the shaped aim: JSM's space, smoothing, cutoff and
+    // sensitivity are what the mouse gets, and a pose run through them would show the
+    // camera's turn, not the pad's. No inv_* toggles (JSM's inversions live in the aim);
+    // a config reload resets the pose hard, like the aim.
+    st.pose = gravity.pose;
 
     // Then the virtual pad: sticks pointed at one, and the rates just computed.
     let pad_out = st.pad.tick(
@@ -952,6 +952,7 @@ pub(crate) fn jsm_publish(
             st.analog = Analog::default();
             st.aim = Aim::default();
             st.pose = glam::Quat::IDENTITY;
+            st.motion.reset_pose();
             st.pad = PadOut::default();
             st.rotation = Default::default();
             st.touch = super::touch::Touch::default();
@@ -994,14 +995,22 @@ pub(crate) fn jsm_publish(
     out.push(Some(Signal::Float(r.offset_deg)));
     out.push(Some(Signal::Bool(r.engaged)));
     out.push(Some(Signal::Bool(r.taken)));
-    // And the pad's integrated pose, at `gyro_view_out`: the same channel the
-    // 3DOF module publishes its Orientation on, for a visualiser to rotate a
-    // model with the gyro. It is integrated in the 3DOF's MODEL frame and goes
-    // out CANONICAL (forward, left, up) — the 3DOF converts at the same point,
-    // and every orientation pin is canonical by contract (`frames.rs`), so the
-    // preview's `to_view_basis` draws it right instead of permuting yaw into
-    // pitch.
-    let q_canonical = flexinput_core::frames::viewer_to_canonical_quat(st.pose);
+    // And the pad's pose, as JSM's motion library keeps it, at `gyro_view_out`: the
+    // same channel the 3DOF module publishes its Orientation on, for a visualiser to
+    // rotate a model with the gyro. It is the FUSED pose — the gyro's turns added up
+    // with the tilt held to gravity every sample, `GravityFusion::orientation` — which
+    // is the pose the 3DOF module steps into its Orient `NoseAim` and draws its preview
+    // pad from, and the pose this module's Orient does both with. It is integrated in
+    // the gyro's (forward, right, down) basis, so it goes out CANONICAL (forward, left,
+    // up) by the half-turn-about-forward sandwich the 3DOF uses for the same change —
+    // every orientation pin is canonical by contract (`frames.rs`), and the preview's
+    // `to_view_basis` then draws it right instead of permuting yaw into pitch.
+    // The half turn about forward, written exact. `Quat::from_rotation_x(PI)` puts
+    // f32's rounding of π/2 in its w (−8.7e-8), and conjugating a pose the gyro has
+    // never turned by it publishes a rotation of its own - a 1e-5° roll on a pad that
+    // has not moved.
+    let flip = glam::Quat::from_xyzw(1.0, 0.0, 0.0, 0.0);
+    let q_canonical = (flip * st.pose * flip).normalize();
     out.push(Some(Signal::Vec4(glam::Vec4::new(
         q_canonical.x, q_canonical.y, q_canonical.z, q_canonical.w,
     ))));
@@ -1009,22 +1018,48 @@ pub(crate) fn jsm_publish(
     // heading (right +) and pitch (up +) in degrees, the world's, carried past
     // ±90 over the top. The mouse's position, in other words: the sum of the
     // deltas the mode sends - Orient's chart in one words, every other
-    // space's camera rate added up. The visualiser draws its dot here, so the
-    // picture's pointer is the output's pointer; the pad turns beside it on
-    // the pose channel above.
+    // space's camera rate added up. The visualiser draws its dot here for the
+    // spaces with no nose to sit on; under Orient its dot rides the drawn pad's
+    // nose (the pose channel above), and this is the sum the mouse moves by.
     out.push(Some(Signal::Vec4(glam::Vec4::new(
         st.aim_cam.x, st.aim_cam.y, st.aim_cam.x, 0.0,
+    ))));
+    // And the shaping's punch, at `gyro_pointer_out`: `Vec4(heading°, elevation°,
+    // the lend, the owe)`. The first two are the pointer's own position, the aim
+    // above repeated for a reader that wants the pair beside the numbers the curves
+    // add to it; the last two are what the shaping is doing right now, in degrees of
+    // aim per second at the flat sensitivity — what the curves lend above the
+    // `MIN_GYRO_SENS` follow, and what the cutoff and the brake owe below it. At the
+    // flat sensitivity both are 0. The preview draws none of this (its streak was a
+    // second pointer and is parked); nothing accumulates, so there is nothing to fade
+    // back to anywhere. A picture, and nothing to the mouse, which is the shaped rate,
+    // plain.
+    let (lend, owe) = aimed.punch;
+    out.push(Some(Signal::Vec4(glam::Vec4::new(
+        st.aim_cam.x, st.aim_cam.y, lend, owe,
     ))));
     out
 }
 
-/// Index of the trailing output carrying the integrated gyro pose as a unit
-/// quaternion, for the mappings preview's gyro widget and the Tune panel's gyro
-/// space visualiser: the last of the trailing outputs, past the five rotation
-/// ones (see `rotation_out`). The 3DOF module's convention exactly — the device
-/// pose integrated in its model frame and published canonical (forward, left,
-/// up), so it goes through `to_view_basis` like the 3DOF's own Orientation
-/// output.
+/// Index of the trailing output carrying the JSM module's pointer beside the
+/// shaping that rides on top of `ORIENT`'s aim: `Vec4(heading°, elevation°, the
+/// lend, the owe)` — the pointer's position on the same chart as `gyro_aim_out`,
+/// and the shaping's current punch in degrees of aim per second, ahead and behind
+/// apart. The engine measures it and publishes it; the preview does not draw it
+/// (the streak it used to draw read as a second pointer, so it is parked here —
+/// the numbers are honest, the picture was not). It is a picture either way: the
+/// mouse is the shaped rate, untouched by any of it.
+pub fn gyro_pointer_out(n_outputs: usize) -> usize {
+    n_outputs.max(1) + 10
+}
+
+/// Index of the trailing output carrying the pad's pose as a unit quaternion, for
+/// the mappings preview's gyro widget and the Tune panel's gyro space visualiser:
+/// the last of the trailing outputs, past the five rotation ones (see
+/// `rotation_out`). JSM's fused pose — the gyro's turns added up with the tilt held
+/// to gravity — published canonical (forward, left, up), which is the pose the 3DOF
+/// module draws its preview pad from and steps its Orient aim on, and the same here:
+/// the pad, its nose, the dot under `ORIENT` and the pointer's mouse all ride it.
 pub fn gyro_view_out(n_outputs: usize) -> usize {
     n_outputs.max(1) + 8
 }
@@ -1034,7 +1069,8 @@ pub fn gyro_view_out(n_outputs: usize) -> usize {
 /// world's angles, carried past ±90 over the top - the position the mode's
 /// deltas add up to, i.e. where the mouse has been put (Orient's chart, and
 /// every other space's camera rate, added up). Read by the gyro space
-/// visualiser, in every space.
+/// visualiser, in every space; under `ORIENT` its visible dot rides the drawn
+/// pad's nose (see `gyro_view_out`), and this is the sum the mouse moves by.
 pub fn gyro_aim_out(n_outputs: usize) -> usize {
     n_outputs.max(1) + 9
 }

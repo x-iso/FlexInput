@@ -312,6 +312,10 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
     // pointer's path, which the shaped output streams across the screen, and
     // the two part at the hemisphere crossings and over the top.
     let orient_aim = orient_view.and_then(|_| v.aim);
+    // The drawn pointer, wherever it comes from: Edge turn's deflection, the
+    // 3DOF module's chart, the 3DOF module's own nose, Orient's nose as the model
+    // wears it. `out` below is this: the pointer is ONE dot, and it rides what the
+    // module says the pad points at - not a second account of the same turns.
     // A computed pose turns by the 3D rot x, so Edge turn divides it back out of the pose and
     // its own turn is drawn turned by it; a device's own pose is physical, and so is the view.
     let scale = if v.proj.physical || orient_view.is_some() { 1.0 } else { v.orient_scale.abs().max(1e-3) };
@@ -620,6 +624,15 @@ fn on_heading(deg: f32) -> glam::Vec3 {
     glam::Vec3::new(r.cos(), -r.sin(), 0.0)
 }
 
+/// The sphere's own point for a chart pair: `x`° round the heading ring (the world's
+/// horizontal, right +) and `y`° up the meridian from there (elevation, up +) - the
+/// 2D output's two axes, read as a direction. Every mark the preview draws goes
+/// through this.
+fn sphere_dir(x: f32, y: f32) -> glam::Vec3 {
+    let (ey, ez) = (y.to_radians().cos(), y.to_radians().sin());
+    on_heading(x) * ey + glam::Vec3::Z * ez
+}
+
 /// The reference sphere: a pointer from the pad's centre along its nose to the point it
 /// hits on a sphere of directions, marked off in degrees, with the two arcs that are the 2D
 /// output - along the heading ring from forward (the yaw, X) and up the meridian to the hit
@@ -691,7 +704,7 @@ fn draw_gimbal(ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, v
             .collect()
     };
     // A direction `x` degrees right of forward and `y` up.
-    let dir = |x: f32, y: f32| on_heading(x) * y.to_radians().cos() + glam::Vec3::Z * y.to_radians().sin();
+    let dir = sphere_dir;
     // An arc along a latitude, from heading `from` to `to`.
     let along = |lat: f32, from: f32, to: f32| -> Vec<glam::Vec3> {
         let n = (((to - from).abs() / 3.0).ceil() as usize).clamp(2, 120);
@@ -1284,4 +1297,10 @@ mod tests {
             assert!((across.max(length) - PAD_HALF_W).abs() < 1e-3, "{name}: {across} across, {length} long");
         }
     }
+
+    // Orient's dot is the drawn pad's nose, and the trail is where that nose has been:
+    // one direction, at the pole, over the top and through a figure-eight of the wrist.
+    // The pointer's own chart (heading about gravity, the pad's pitch carried past 90)
+    // is the sum the mouse is driven by, and the preview draws it nowhere - a second
+    // account of the same turns is what reads as the pointer leaving the pad.
 }

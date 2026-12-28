@@ -118,8 +118,16 @@ impl GravityFusion {
         } else {
             self.grav = target;
         }
-        // And the orientation's tilt is gravity's: turned, in the world, so the
-        // gravity it carries points straight down.
+        // And the orientation's tilt is gravity's: turned in the world so the gravity
+        // it carries points straight down. This is JSM's library's law, kept as the
+        // library has it - the motion stick and the gravity spaces want the
+        // accelerometer's answer at once. It is also the pose `GYRO_SPACE = ORIENT`
+        // measures its aim against and its preview draws, exactly as the 3DOF module
+        // steps this same pose into its `NoseAim`: the pose the pad is drawn with and
+        // the pose the pointer rides are one, and the tilt being held to gravity is
+        // what keeps the pointer on the nose - a pose integrated from the gyro alone
+        // carries its tilt error into the aim's elevation, at the turn rate times the
+        // sine of that error, and wanders.
         if let Some(d) = self.down() {
             let world = self.quat * d;
             self.quat = (Quat::from_rotation_arc(world, Vec3::Z) * self.quat).normalize();
@@ -154,6 +162,16 @@ impl GravityFusion {
         }
         let az = n.y.atan2(n.x);
         self.quat = (Quat::from_rotation_z(-az) * self.quat).normalize();
+    }
+
+    /// Take the pose back to identity - the pad starts facing forward, as a
+    /// module's Reset leaves its drawn pose - while gravity stays exactly as it
+    /// is: the tilt snap brings the pose's tilt to what the accelerometer says
+    /// within a few ticks, as it does at a start. The heading goes with it, which
+    /// is the point: the pose is a memory of the turns since the last start, and
+    /// a start is what a config reload is.
+    pub fn reset_orientation(&mut self) {
+        self.quat = Quat::IDENTITY;
     }
 
     /// Kept in a node's `aux_f32` (the 3DOF module's state is a flat array).
@@ -274,13 +292,30 @@ impl NoseAim {
     /// One tick: the pad's orientation (held to gravity) is `q`, the gyro
     /// `gyro_dps` in the orientation's (forward, right, down) basis, measured
     /// from the neutral `hold`. Returns how far the aim moved - the pad's turn
-    /// about gravity (right +) and its own pitch (up +), degrees - and whether
-    /// the aim has just started (and moved nowhere).
+    /// about gravity (right +) and its own pitch (up +), degrees - and whether the
+    /// aim has just started (and moved nowhere).
+    ///
+    /// Both modules that use it hand over the pose their preview draws: the 3DOF
+    /// steps its fused `pad_q` straight in, and the JSM module's `Motion` the fused
+    /// pose of the very same `GravityFusion` it measures its gravity spaces with.
+    /// That is the whole of the anti-drift discipline - model, dot, chart and mouse
+    /// off one pose, held to gravity, so the pointer cannot take on a tilt of its
+    /// own. A pose integrated from the gyro alone is a pose with no reference: its
+    /// tilt error rides the aim's elevation at `rate × sin(tilt)` and its heading
+    /// rides the gyro's bias, and the pointer walks off the nose it is meant to be.
     pub fn step(&mut self, q: Quat, gyro_dps: Vec3, dt: f32, hold: Option<Quat>) -> (f32, f32, bool) {
+        let v = hold.map_or(q, |h| (q * h.inverse()).normalize());
+        self.step_on(v * Vec3::X, v.inverse() * Vec3::Z, gyro_dps, dt)
+    }
+
+    /// The same tick, measured on a nose and a down handed over as the gyro basis'
+    /// own vectors, which is what to do when the pose is held somewhere other than
+    /// gravity - the caller says which nose and which down, and this integrates
+    /// against them.
+    pub fn step_on(&mut self, nose: Vec3, down: Vec3, gyro_dps: Vec3, dt: f32) -> (f32, f32, bool) {
         if !self.valid {
             // The first sample: start on the nose, not below it.
-            let n = q * Vec3::X;
-            self.aim_at((-n.z).clamp(-1.0, 1.0).asin().to_degrees());
+            self.aim_at((-nose.z).clamp(-1.0, 1.0).asin().to_degrees());
             return (0.0, 0.0, true);
         }
         // Rates, each in its own one basis: the gyro reads in the pad's
@@ -290,8 +325,7 @@ impl NoseAim {
         // elevation's rate is the gyro's component along the PAD's own right:
         // its own pitch, nose-up +, carried past 90 by the integral. Straight
         // up, straight down and the flip in between are unremarkable ticks.
-        let v = hold.map_or(q, |h| (q * h.inverse()).normalize());
-        let d_h = gyro_dps.dot(v.inverse() * Vec3::Z) * dt;
+        let d_h = gyro_dps.dot(down) * dt;
         let d_e = gyro_dps.y * dt;
         self.h = wrap180(self.h + d_h);
         self.e = wrap360(self.e + d_e);
@@ -324,6 +358,7 @@ mod tests {
             f.update(g, Some(a), DT);
         }
     }
+
 
     // Down is known from the first reading: it starts at nothing and grows, but
     // points the accelerometer's way at once.

@@ -55,6 +55,43 @@ fn status_color(ui: &egui::Ui, status: &flexinput_engine::eval::JsmLineStatus) -
 /// the module makes the macro.
 const WAITING_NAME: Color32 = Color32::from_rgb(236, 204, 72);
 
+/// What one line of the config has to say for itself, shown when the pointer
+/// rests on it: the parser's verdict, the notes the compile added to it ("this
+/// pad hasn't got that button"), and the gyro space leaving its setting out of
+/// the pipeline. `None` for a line that is simply live — the lines worth
+/// explaining are the minority, which is what makes a hover the right place for
+/// them: the colours in the text already say THAT a line is off, this says which
+/// and why, without a panel to open.
+fn line_tooltip(
+    cfg: &flexinput_engine::eval::JsmConfig,
+    raw: &str,
+    idx: usize,
+) -> Option<String> {
+    use flexinput_engine::eval::JsmLineStatus as S;
+    let line = raw.split_inclusive('\n').nth(idx)?;
+    let info = cfg.lines.get(idx);
+    let mut parts: Vec<String> = Vec::new();
+    match info.map(|l| &l.status) {
+        Some(S::Error(e)) => parts.push(format!("Line {}: {e}", idx + 1)),
+        Some(S::Pending(p)) => {
+            parts.push(format!("Line {} is understood, and not live yet: {p}", idx + 1))
+        }
+        Some(S::Ignored(w)) => {
+            parts.push(format!("Line {} is left to FlexInput itself: {w}", idx + 1))
+        }
+        Some(S::Waiting(w)) => {
+            parts.push(format!("Line {} waits for a macro to be made: {w}", idx + 1))
+        }
+        _ => {}
+    }
+    if let Some(why) = flexinput_engine::eval::jsm_line_inert_reason(cfg, line) {
+        let name = flexinput_engine::eval::jsm_setting_of_line(line).unwrap_or_default();
+        parts.push(format!("`{name}` does nothing in this gyro space.\n{why}"));
+    }
+    parts.extend(info.iter().flat_map(|l| l.notes.clone()));
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
 /// Is this `@Name` one the tab's macros answer to?
 fn macro_known(name: &str) -> bool {
     crate::macro_icons::registry().iter().any(|e| e.name.trim().eq_ignore_ascii_case(name.trim()))
@@ -229,6 +266,29 @@ fn jsm_model_alpha(n: &NodeData) -> f32 {
     n.params.get("view_model_alpha").and_then(|v| v.as_f64()).map_or(JSM_GYRO_MODEL_ALPHA, |v| v as f32).clamp(0.05, 1.0)
 }
 
+/// Is this node aimed with `GYRO_SPACE = ORIENT`? The preview has to know: under
+/// Orient the dot rides the drawn pad's nose (as the 3DOF preview's Orient dot
+/// does), and under every other space it rides the camera rate added up. The tab
+/// the editor has open is the one running, so that is the one asked. A line scan
+/// and not a compile — this is drawn on every frame of a preview, and the value is
+/// one word: the last `GYRO_SPACE` line wins, as it does in the parser.
+fn jsm_space_is_orient(n: &NodeData) -> bool {
+    let tabs = n.params.get("jsm_tabs").and_then(|v| v.as_array());
+    let active = n.params.get("jsm_active_tab").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let text = tabs
+        .and_then(|t| t.get(active).or_else(|| t.first()))
+        .and_then(|t| t.get("text"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    text.lines()
+        // A '#' starts a comment to the end of the line, as the parser cuts it.
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .filter(|l| l.split([' ', '\t', '=']).next().is_some_and(|k| k.eq_ignore_ascii_case("GYRO_SPACE")))
+        .last()
+        .and_then(|l| l.split('=').nth(1))
+        .is_some_and(|v| v.trim().split([' ', '\t']).next().is_some_and(|w| w.eq_ignore_ascii_case("ORIENT")))
+}
+
 /// The gyro space on its own: the pad's integrated pose, drawn as the 3DOF
 /// module's preview draws it, read off this node's trailing outputs.
 ///
@@ -236,19 +296,22 @@ fn jsm_model_alpha(n: &NodeData) -> f32 {
 /// the Tune panel's graph mark uses (a trailing output, `jsm_gyro_view_out`) as
 /// a canonical (forward, left, up) unit quaternion - the 3DOF's Orientation
 /// output's convention - so the sphere turns with the pad, through whatever
-/// reshapes the gyro on its way in. The pointer rides the node's own position
-/// channel (`jsm_gyro_aim_out`): the camera rate this node sends, added up -
-/// where the mode's mouse has been put, and the trace under the dot is the
-/// path it took. The picture's pointer is the output's pointer: at the pole,
-/// where the pad's heading has no direction to point, the dot circles with
-/// the mouse while the pad points at the sky. The widget beside the sphere
-/// names the space and the settings, which is what the pointer's own numbers
-/// are made of. The node has none of the 3DOF module's behaviour params (no
-/// family, no Edge turn, no Lean), only the picture's - the pad's `view_look`
-/// and `view_model_alpha` - so what it does not draw is the 3DOF's world.
-/// `container` is all the room the caller gives; `parent` is the sub-patch the
-/// node sits in, so the icon and model are traced out through the AutoMap bus
-/// (input 0) to the device.
+/// reshapes the gyro on its way in. It is the pose the engine's fused estimate
+/// keeps - tilt and roll the accelerometer's, heading the gyro's - and under
+/// `GYRO_SPACE = ORIENT` it is also what the pad is drawn from and what the dot
+/// rides: the nose, exactly as the 3DOF preview puts its Orient dot on the nose of
+/// the pad it draws, so pad, dot and trail are one direction through a
+/// figure-eight, over the top and at the pole. Every other space has no nose for
+/// its pointer to sit on, and its dot rides the node's position channel
+/// (`jsm_gyro_aim_out`): the camera rate this node sends, added up - where the
+/// mode's mouse has been put, and the trace under the dot is the path it took. The
+/// widget beside the sphere names the space and the settings, which is what the
+/// pointer's own numbers are made of. The node has none of the 3DOF module's
+/// behaviour params (no family, no Edge turn, no Lean), only the picture's - the
+/// pad's `view_look` and `view_model_alpha` - so what it does not draw is the
+/// 3DOF's world. `container` is all the room the caller gives; `parent` is the
+/// sub-patch the node sits in, so the icon and model are traced out through the
+/// AutoMap bus (input 0) to the device.
 pub(crate) fn jsm_gyro_preview_pinned(
     node_id: NodeId,
     ui: &mut egui::Ui,
@@ -290,21 +353,31 @@ pub(crate) fn jsm_gyro_preview_pinned(
     // preview picks it, falling back to the stock one.
     let model = (look == "model")
         .then(|| crate::model::model_for_devices(&traced_devs).unwrap_or_else(crate::model::default_model));
+    // `GYRO_SPACE = ORIENT` is a different picture, and the 3DOF preview's Orient
+    // sets the pattern: the pad is drawn from the pose the engine publishes and the
+    // dot rides that pose's nose, so pad, dot and trail are one direction at every
+    // crossing and over the top - the mode's promise is that the pointer is where the
+    // nose points, and a dot that rides a sum of angles instead walks off the pad
+    // under a figure-eight. Every other space has no nose for its pointer to be on,
+    // so its dot rides the camera rate added up, as before.
+    let orient = jsm_space_is_orient(n);
     let view = super::gyro_view::GyroView {
         axes: super::gyro_view::GyroAxes::of(ui.visuals()),
         pose,
         // The pointer is the node's aim (above): the output's own position,
-        // added up - the dot, the trail and the mouse are one sum, in every
-        // space. The pad beside it turns on the pose, as it is.
+        // added up - the trail and the mouse are one sum, in every space. Under
+        // `ORIENT` the visible dot rides the drawn pad's nose instead (below), and
+        // this is what Edge turn would measure against - there is no Edge turn here.
         aim,
-        // No view pose, no hold, no Edge turn, no Lean: none of the 3DOF's
-        // behaviour belongs to a JSM. The pad is drawn from the pose, and the
-        // pointer from the same pose.
-        view: None,
+        // Under `ORIENT` the pad is drawn from this pose and the dot rides its nose,
+        // the 3DOF preview's Orient shape; the pose is the engine's fused one - tilt
+        // and roll the accelerometer's, heading the gyro's - the same pose the aim is
+        // stepped on, so the two cannot part.
+        view: orient.then_some(pose).flatten(),
         hold: glam::Quat::IDENTITY,
         zone: None,
         proj: super::gyro_view::GyroProjection {
-            axis: "pitch_yaw",
+            axis: if orient { "orient" } else { "pitch_yaw" },
             roll_share: 0.0,
             inv: [false, false, false],
             // The pose is the device's own — physical, in the widget's word:
@@ -513,7 +586,13 @@ pub(crate) fn show_jsm_knob_sized(
         );
         return;
     };
-    if let Some(v) = super::jsm_widgets::pinned_fader(ui, size, knob, paint) {
+    // The setting's own inertness, read off the tab it lives in: a slider for a
+    // stage the gyro space skips is grey, and says so.
+    let inert = flexinput_engine::eval::jsm_inert_reason(
+        &flexinput_engine::eval::jsm_compile(&tab.text, &[]),
+        name,
+    );
+    if let Some(v) = super::jsm_widgets::pinned_fader(ui, size, knob, paint, inert) {
         let text = flexinput_engine::eval::jsm_set_knob_part(
             &tab.text, knob.line, knob.part, v, knob.integral);
         tabs[active].text = text;
@@ -1164,8 +1243,22 @@ fn jsm_rows(
         0.0
     };
     // The line of counts under the editor takes its room only when there's something to count.
+    // A setting the gyro space leaves out of the pipeline is understood and runs
+    // through nothing, so it belongs in the same count as the ignored lines: the
+    // summary is where the module says how much of the config it is running. Read
+    // here, while `text` is still this frame's — the editor moves it into the tab
+    // below, and the notes list is drawn from the tab after that.
+    let mut inert = 0usize;
+    let mut inert_names: Vec<String> = Vec::new();
+    for i in 0..compiled.lines.len() {
+        let raw = text.split_inclusive('\n').nth(i).unwrap_or("");
+        if flexinput_engine::eval::jsm_line_inert_reason(&compiled, raw).is_some() {
+            inert += 1;
+            inert_names.push(flexinput_engine::eval::jsm_setting_of_line(raw).unwrap_or_default());
+        }
+    }
     let (errors, pending, ignored) = compiled.summary();
-    let summary_h = if errors + pending + ignored > 0 { SUMMARY_H } else { 0.0 };
+    let summary_h = if errors + pending + ignored + inert > 0 { SUMMARY_H } else { 0.0 };
     let body_left = (size.y - used - summary_h - list_want).max(0.0);
     let (mut rows, mut strip_h) = split_body(body_left, line_h, strip_want);
     // The bar between the editor and the strip, once it has been dragged: the editor's
@@ -1228,7 +1321,14 @@ fn jsm_rows(
         // disturbing the per-line tinting around them.
         let mut at = 0usize;
         for (i, line) in raw.split_inclusive('\n').enumerate() {
-            let color = statuses.get(i).and_then(|s| status_color(ui, s)).unwrap_or(plain);
+            // A setting the config's gyro space leaves out of the pipeline is drawn
+            // faint, like the ignored lines: the text is right, the effect is nil.
+            // The hover on the line says which, and why (`line_tooltip`).
+            let inert = flexinput_engine::eval::jsm_line_inert_reason(&compiled, line);
+            let color = inert
+                .map(|_| ui.visuals().weak_text_color())
+                .or_else(|| statuses.get(i).and_then(|s| status_color(ui, s)))
+                .unwrap_or(plain);
             let end = at + line.len();
             // Read from the text being laid out — mid-typing it is a frame
             // ahead of anything compiled.
@@ -1356,6 +1456,30 @@ fn jsm_rows(
                     ui.ctx().data_mut(|d| d.insert_temp(key, head));
                     ui.scroll_to_rect(row, None);
                 }
+            }
+            // A hover on a line of the config says what the parser made of it. The
+            // colour in the text already says THAT the line is an error, a phase
+            // that has not run, a setting FlexInput owns, or a setting the gyro
+            // space leaves out of the pipeline — this is where it says which, and
+            // why. A line that is simply live gets nothing.
+            let mut line_ix = 0usize;
+            for (ri, row) in out.galley.rows.iter().enumerate() {
+                let ix = line_ix;
+                if row.ends_with_newline {
+                    line_ix += 1;
+                }
+                let Some(tip) = line_tooltip(&compiled, &text, ix) else { continue };
+                // The row's own rect, in the scroll area's coordinates: a wrapped
+                // line is several rows, and each of them carries the same words.
+                let rect = row.rect().translate(out.galley_pos.to_vec2());
+                // Only a row that is ON SCREEN: a scrolled-out row's rect sits under
+                // the pointer over some other row's text, and a tooltip for a line
+                // nobody can see reads as a bug in the one they are on.
+                if !ui.clip_rect().intersects(rect) {
+                    continue;
+                }
+                let resp = ui.interact(rect, edit_id.with(("jsm_line_tip", ri)), egui::Sense::hover());
+                resp.on_hover_text(tip);
             }
             out
         },
@@ -1528,7 +1652,7 @@ fn jsm_rows(
     }
 
     // ── what the parser made of it ───────────────────────────────────────────
-    if errors + pending + ignored > 0 {
+    if errors + pending + ignored + inert > 0 {
         ui.horizontal_wrapped(|ui| {
             if errors > 0 {
                 ui.label(egui::RichText::new(format!("{errors} error{}", plural(errors)))
@@ -1541,14 +1665,26 @@ fn jsm_rows(
             if ignored > 0 {
                 ui.label(egui::RichText::new(format!("{ignored} ignored here")).small().weak());
             }
+            if inert > 0 {
+                // The names, so the count is not a riddle on a pin with no notes
+                // panel under it. The editor's hover carries the full reason.
+                let shown = if inert_names.len() > 6 {
+                    format!("{} …", inert_names[..6].join(", "))
+                } else {
+                    inert_names.join(", ")
+                };
+                ui.label(egui::RichText::new(format!("{inert} not in this gyro space")).small().weak())
+                    .on_hover_text(format!("The gyro space leaves these out of the pipeline:\n{shown}"));
+            }
         });
         // Pinned, the container owns the height: the counts carry the summary and
         // the node body keeps the line-by-line reasons. They scroll rather than
         // growing the body without limit — a config with many notes would otherwise
         // push the sliders off the bottom.
         if resizable {
+            let text = tabs[active].text.clone();
             super::jsm_widgets::scrolling_notes(ui, node_id, size.x, size.y * 0.4, |ui| {
-                show_line_notes(ui, &compiled);
+                show_line_notes(ui, &compiled, &text);
             });
         }
     }
@@ -2159,7 +2295,11 @@ fn knob_rows(
         let mut edited = None;
         for (i, knob) in knobs.iter().enumerate() {
             let start = ui.cursor().min;
-            let f = super::jsm_widgets::fader(ui, fader_w, knob, paint);
+            // A setting the config's gyro space leaves out of the pipeline is drawn
+            // grey and takes no drag: the slider is a way to type a number, and
+            // typing a number that runs through nothing is not worth a slider.
+            let inert = flexinput_engine::eval::jsm_inert_reason(&compiled, &knob.name);
+            let f = super::jsm_widgets::fader(ui, fader_w, knob, paint, inert);
             if let Some(v) = f.value {
                 edited = Some(flexinput_engine::eval::jsm_set_knob_part(
                     text,
@@ -2241,18 +2381,35 @@ fn fader_width(ui: &egui::Ui, width: f32, budget: Option<f32>) -> f32 {
 
 
 /// The lines worth explaining, with their reason — a few at a time so the body
-/// doesn't grow without limit.
-fn show_line_notes(ui: &mut egui::Ui, compiled: &flexinput_engine::eval::JsmConfig) {
+/// doesn't grow without limit. A row's hover is the line's own tooltip, the same
+/// one the editor gives a line under the pointer.
+fn show_line_notes(
+    ui: &mut egui::Ui,
+    compiled: &flexinput_engine::eval::JsmConfig,
+    text: &str,
+) {
     use flexinput_engine::eval::JsmLineStatus as S;
     const MAX: usize = 6;
     let mut shown = 0;
     let mut more = 0;
     for (i, line) in compiled.lines.iter().enumerate() {
-        let (color, text) = match &line.status {
+        let raw = text.split_inclusive('\n').nth(i).unwrap_or("");
+        let inert = flexinput_engine::eval::jsm_line_inert_reason(compiled, raw);
+        let (color, what) = match &line.status {
             S::Error(e) => (Color32::from_rgb(226, 104, 92), e.clone()),
             S::Pending(p) => (Color32::from_rgb(214, 168, 74), p.to_string()),
             S::Waiting(w) => (WAITING_NAME, w.clone()),
             S::Ignored(w) => (ui.visuals().weak_text_color(), w.to_string()),
+            // A live line whose SETTING the gyro space leaves out: understood, and
+            // doing nothing. The line is greyed in the editor and its slider is
+            // greyed; this is where the count of them gets its words.
+            S::Ok if inert.is_some() => (
+                ui.visuals().weak_text_color(),
+                format!(
+                    "`{}` is not in this gyro space",
+                    flexinput_engine::eval::jsm_setting_of_line(raw).unwrap_or_default()
+                ),
+            ),
             S::Ok if !line.notes.is_empty() => (ui.visuals().weak_text_color(), line.notes.join("; ")),
             _ => continue,
         };
@@ -2261,11 +2418,10 @@ fn show_line_notes(ui: &mut egui::Ui, compiled: &flexinput_engine::eval::JsmConf
             continue;
         }
         shown += 1;
-        let notes = line.notes.join("; ");
-        let label = format!("line {}: {text}", i + 1);
+        let label = format!("line {}: {what}", i + 1);
         let resp = ui.label(egui::RichText::new(label).small().color(color));
-        if !notes.is_empty() && !matches!(line.status, S::Ok) {
-            resp.on_hover_text(notes);
+        if let Some(tip) = line_tooltip(compiled, text, i) {
+            resp.on_hover_text(tip);
         }
     }
     if more > 0 {
@@ -2635,6 +2791,47 @@ mod tests {
         assert!(super::tab_cycle(text, on_number, 1).is_none());
         assert!(super::tab_cycle(text, 2, 1).is_none(), "the name");
         assert!(super::tab_cycle("", 0, 1).is_none());
+    }
+
+    // The Gyro space preview asks the node's own config which space it is aimed
+    // with, because Orient draws a different picture: the dot rides the pad's nose,
+    // as the 3DOF preview's Orient dot does. The tab the editor has open is the one
+    // running, so that is the one asked, and the last line wins over an earlier one,
+    // as it does in the parser.
+    #[test]
+    fn the_orient_picture_is_chosen_from_the_active_tab() {
+        use crate::canvas::node::{NodeData, NodeExtra};
+        let node = |tabs: Vec<(&str, &str)>, active: u64| {
+            let mut n = NodeData {
+                module_id: "module.jsm".into(),
+                display_name: String::new(),
+                category: String::new(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                params: Default::default(),
+                subpatch: None,
+                extra: NodeExtra::default(),
+            };
+            n.params.insert(
+                "jsm_tabs".into(),
+                serde_json::json!(tabs.iter().map(|(name, text)| serde_json::json!({ "name": name, "text": text })).collect::<Vec<_>>()),
+            );
+            n.params.insert("jsm_active_tab".into(), serde_json::json!(active));
+            n
+        };
+        let orient = |tabs: Vec<(&str, &str)>, active: u64| super::jsm_space_is_orient(&node(tabs, active));
+        assert!(orient(vec![("main", "GYRO_SPACE = ORIENT\nGYRO_SENS = 2")], 0));
+        assert!(orient(vec![("main", "gyro_space=orient\n")], 0), "the parser is case-blind, and so is the picture");
+        assert!(!orient(vec![("main", "GYRO_SPACE = WORLD_TURN")], 0));
+        assert!(!orient(vec![("main", "GYRO_SENS = 2")], 0), "no line: JSM's own default, LOCAL");
+        // The open tab, not the first one: a layer switched to is the config running.
+        assert!(orient(vec![("main", "GYRO_SPACE = LOCAL"), ("aim", "GYRO_SPACE = ORIENT")], 1));
+        assert!(!orient(vec![("main", "GYRO_SPACE = LOCAL"), ("aim", "GYRO_SPACE = ORIENT")], 0));
+        // The last word wins, as in a config that sets it twice; and a line commented
+        // out is not a setting, nor is one commented out mid-line.
+        assert!(!orient(vec![("main", "GYRO_SPACE = ORIENT\nGYRO_SPACE = LOCAL\n")], 0));
+        assert!(!orient(vec![("main", "# GYRO_SPACE = ORIENT\nGYRO_SENS = 1\n")], 0));
+        assert!(orient(vec![("main", "GYRO_SENS = 1\nGYRO_SPACE = ORIENT # the mode\n")], 0));
     }
 
     // Select on a fader splits a pair setting into two faders and joins them back,
