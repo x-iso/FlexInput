@@ -284,6 +284,9 @@ pub(crate) fn show_gyro_3dof_body(
             outline: look == "outline",
             lean: lean_v,
             lean_threshold,
+            // The 3DOF module puts no response curves of its own on the aim, so there
+            // is no lead to turn a world sphere by.
+            pointer: None,
             edge: edge_params.clone(),
             orient_scale,
             frame: None,
@@ -857,6 +860,8 @@ pub(crate) fn render_gyro_preview_pinned(
         outline: look == "outline",
         lean: out(3),
         lean_threshold: f("lean_threshold", 0.3),
+        // The pin of a 3DOF's output: no curves of its own on the aim, no lead.
+        pointer: None,
         edge: (family == "pointer").then(|| gyro_edge_params(n)).flatten(),
         orient_scale: f("orient_scale", 1.0),
         frame,

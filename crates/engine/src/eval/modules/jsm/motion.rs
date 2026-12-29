@@ -180,6 +180,10 @@ pub struct Gravity {
     /// "perfectly flat" — the difference between a motion stick that does nothing
     /// and one that pushes itself to an edge.
     pub known: bool,
+    /// This tick is the one the re-centre took the heading on: the aim's neutral
+    /// moved, so whatever the shaping had spent off the old nose (`Aim::lead`) is
+    /// spent on a line that no longer exists.
+    pub recentered: bool,
 }
 
 impl Motion {
@@ -234,13 +238,13 @@ impl Motion {
         let (h, p) = self.nose.aim();
         let aim = glam::Vec2::new(h, p);
         let Some(d) = down else {
-            return Gravity { orient, aim, pose, ..Gravity::default() };
+            return Gravity { orient, aim, pose, recentered, ..Gravity::default() };
         };
         let mut v = Vec3::new(d.y, -d.z, d.x);
         if let Some(q) = self.neutral {
             v = q * v;
         }
-        Gravity { orient, aim, v, pose, known: true }
+        Gravity { orient, aim, v, pose, known: true, recentered }
     }
 
     /// Say what the running config wants from the re-centre — (on, deg/s floor,

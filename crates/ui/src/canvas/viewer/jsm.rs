@@ -336,6 +336,16 @@ pub(crate) fn jsm_gyro_preview_pinned(
         Some(Some(Signal::Vec4(v))) => Some(*v),
         _ => None,
     };
+    // What the response curves have spent (`jsm_gyro_pointer_out`): the lead in degrees
+    // of camera turn ahead of the pad's nose, and the punch's rates behind it. The
+    // preview turns a yellow world sphere by the lead - the world the cursor is running
+    // in, turned ahead of the pad - and lights it while the curves are turning. `ORIENT`
+    // publishes a lead at all; every other space and every other module publishes
+    // nothing to turn. It is a picture: the mouse is the shaped rate, plain.
+    let pointer = match n.extra.last_out.get(flexinput_engine::eval::jsm_gyro_pointer_out(n.outputs.len())) {
+        Some(Some(Signal::Vec4(v))) => Some(*v),
+        _ => None,
+    };
     // The pad feeding the bus, traced through a Combiner if one merges it; the
     // icon - or the model - drawn on the sphere is that pad's.
     let traced_devs = {
@@ -390,6 +400,8 @@ pub(crate) fn jsm_gyro_preview_pinned(
         outline: look == "outline",
         lean: 0.0,
         lean_threshold: 0.3,
+        // The curves' spend, on the world sphere (above).
+        pointer,
         edge: None,
         orient_scale: 1.0,
         // The pane's own dark fill, no outline: a section in a panel, not a pin

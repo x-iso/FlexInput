@@ -3996,16 +3996,20 @@ fn the_orient_runs_the_whole_pipeline() {
 /// The punch is a PICTURE, and the mouse is the curve. `ORIENT`'s mouse is the
 /// running sum of the pad's aim, so a gain riding the speed makes the pointer run
 /// faster than the pad's nose (the curves above `MIN_GYRO_SENS`) or slower (the
-/// cutoff and the brake below it). That difference, in degrees of aim per second
-/// and counted as a size, is published on its own channel (`gyro_pointer_out`), the
-/// two sides apart because a flick ahead and a stall behind are not the same news.
-/// The preview draws it nowhere: the dot is one, it rides the pad's nose, and a
-/// second marker on the sphere reads as a second pointer.
+/// cutoff and the brake below it). Two numbers come of that, published together on
+/// `gyro_pointer_out`, and they are different kinds of thing: the **punch** is the
+/// size of the difference right now, in degrees of aim per second, the two sides
+/// counted apart because a flick ahead and a stall behind are not the same news; the
+/// **lead** is what the shaping has spent — the mouse's own degrees of camera turn
+/// less the follow's, added up on the engine's ticks, which is how far the cursor
+/// runs ahead of the pad's nose. The preview turns a yellow world sphere by the lead
+/// and lights it by the punch, the way Edge turn turns one by the camera's extra turn.
 ///
-/// Nothing accumulates, and that is the point: a position that is being faded is a
-/// pointer easing back to somewhere, which is an animation of the output, not a
-/// picture of it. At the flat sensitivity both sides read 0. None of it feeds back
-/// either: the mode sends the shaped rate plain, and a gated turn sends nothing.
+/// The lead is the arithmetic the game has been sent, not a rate the screen
+/// integrates at its own frame rate: it stands while the pad is still (the cursor did
+/// not come back), it does not get repaid by anything looking at it, and a re-centre
+/// zeroes it because that is where the neutral moved. None of it feeds back into the
+/// mouse: the mode sends the shaped rate plain, and a gated turn sends nothing.
 #[test]
 fn the_orient_punch_is_a_picture_and_the_mouse_is_the_curve() {
     let _guard = alone();
@@ -4042,8 +4046,9 @@ fn the_orient_punch_is_a_picture_and_the_mouse_is_the_curve() {
     assert!(slow.1.abs() < 1.0, "and stays there: {slow:?}");
     // The picture, on its channel: the shaping's punch this tick, in degrees of aim
     // per second — the curve's 1200 °/s of pointer against the follow's 300 lends
-    // 900, and owes nothing. The pointer's own place on the chart rides beside it,
-    // which is what the preview lays the punch along.
+    // 900, and owes nothing — and the lead: the mouse's 240 degrees of camera turn
+    // less the follow's 60, so the cursor runs ~180° of aim ahead of the pad's nose.
+    // That is the turn the preview's yellow world sphere takes.
     let uid = 925;
     let snap = jsm_snap(uid, ramp, false);
     let slot = super::eval::gyro_pointer_out(snap.n_outputs);
@@ -4074,20 +4079,31 @@ fn the_orient_punch_is_a_picture_and_the_mouse_is_the_curve() {
     step(&mut dev, 0.15, 20, &mut state, &mut last, &mut nose);
     assert!((last.z - 900.0).abs() < 60.0, "the punch the curves lend: {last}");
     assert!(last.w.abs() < 1e-3, "and nothing owed: {last}");
-    assert!((last.x - nose.x).abs() < 1e-3, "the pointer's place is the aim: {last} / {nose}");
-    // At the flat sensitivity the punch is 0 on both sides: the dot is not drawn at
-    // all. Nothing was accumulated in between, so there is no position left to fade
-    // — which is why the dot never eases into the pointer — and the next flick draws
-    // the same punch as the last one.
+    let lead = last.x;
+    assert!((lead - 180.0).abs() < 25.0, "the cursor runs 180° of aim ahead of the nose: {last} / {nose}");
+    assert!(last.y.abs() < 1e-3, "a yaw spends nothing on the elevation: {last}");
+    // At the flat sensitivity the punch is 0 on both sides, and the lead STANDS: the
+    // cursor did not come back and the pad did not move, so a sphere that wound its
+    // rotation back would be animating away a debt that is still owing.
     step(&mut dev, 0.0, 900, &mut state, &mut last, &mut nose);
     assert!(last.z.abs() < 1e-3 && last.w.abs() < 1e-3, "the punch is gone with the speed: {last}");
+    assert!((last.x - lead).abs() < 1.0, "the lead stands where the cursor is: {last}");
+    // The next flick spends on top of it - once round is once round on the heading.
     step(&mut dev, 0.15, 20, &mut state, &mut last, &mut nose);
     assert!((last.z - 900.0).abs() < 60.0, "the same flick, the same punch: {last}");
-    // And a slow turn at the curve's bottom end is the follow, punch for punch, with
-    // nothing to show.
+    let grew = {
+        let d = (last.x - lead).abs().rem_euclid(360.0);
+        d.min(360.0 - d)
+    };
+    assert!((grew - 180.0).abs() < 25.0, "and another 180° spent on top: {grew} after {lead}");
+    // And a slow turn at the curve's bottom end is the follow, punch for punch:
+    // nothing to light the sphere, and nothing added to its turn.
+    let before = last.x;
     step(&mut dev, 0.025, 120, &mut state, &mut last, &mut nose);
     assert!(last.z.abs() < 1e-3, "no lend at the flat sensitivity: {last}");
     assert!(last.w.abs() < 1e-3, "and no owe: {last}");
+    let added = (last.x - before + 180.0).rem_euclid(360.0) - 180.0;
+    assert!(added.abs() < 1.0, "a follow at the curve's bottom end spends nothing: {added}");
     // A gated turn is the other side: the mouse is silenced (the deadzone's whole
     // job) and the punch is all owe — 200 °/s of aim withheld, at the flat
     // sensitivity. When the pad stops the owe goes with it, and the mouse is handed
@@ -4139,11 +4155,83 @@ fn the_orient_punch_is_a_picture_and_the_mouse_is_the_curve() {
         }
     }
     assert!(last.w.abs() < 1e-3, "the owe is gone with the turn: {last}");
-    assert!(
-        (last.x - nose.x).abs() < 1e-3,
-        "and the pointer's place on the channel is the aim, at rest as in motion: {last} / {nose}"
-    );
+    // The debt stands, and it is negative: the mouse was silenced for half a second of
+    // the pad's turning, and at this config's flat sensitivity (`GYRO_SENS = 2` on the
+    // default `MIN_GYRO_SENS = 1`) that cursor would have travelled ~120 degrees. The
+    // lead is in the degrees the cursor moves - the same chart degrees the preview
+    // draws in - and it is measured against the base-sensitivity cursor, so that is the
+    // number it shows, and the rest hands nothing back.
+    assert!(last.x < -80.0 && last.x > -150.0, "a gated turn owes the cursor its travel: {last} / {nose}");
     assert!(moved < 1.0, "and the mouse never moved, gate to rest: {moved}");
+    // A re-centre moves the aim's neutral: the pointer is declared to be on the pad's
+    // nose from there, so what the shaping spent off the old nose is not carried
+    // across the line. The mouse is untouched by the retake, as ever.
+    let uid = 928;
+    let snap = jsm_snap(uid, &format!("{ramp}\nS = \"SET_MOTION_STICK_NEUTRAL\""), false);
+    let slot = super::eval::gyro_pointer_out(snap.n_outputs);
+    let mut dev: BusMap = BusMap::default();
+    dev.insert((PAD.to_string(), "accel_z".to_string()), Signal::Float(1.0));
+    dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(0.15));
+    let mut state: HashMap<usize, NodeState> = HashMap::new();
+    let mut last = glam::Vec4::ZERO;
+    for _ in 0..20 {
+        let mut c: BusMap = BusMap::default();
+        let out = super::eval::jsm_publish(&snap, uid, &dev, &mut c, &mut state, 0.010);
+        if let Some(Some(Signal::Vec4(v))) = out.get(slot).copied() {
+            last = v;
+        }
+    }
+    assert!(last.x > 100.0, "the flick spends the world ahead of the nose: {last}");
+    // The button, the pad held still: the neutral moves and the spend starts over.
+    dev.insert((PAD.to_string(), "gyro_z".to_string()), Signal::Float(0.0));
+    dev.insert((PAD.to_string(), "btn_south".to_string()), Signal::Bool(true));
+    for _ in 0..3 {
+        let mut c: BusMap = BusMap::default();
+        let out = super::eval::jsm_publish(&snap, uid, &dev, &mut c, &mut state, 0.010);
+        if let Some(Some(Signal::Vec4(v))) = out.get(slot).copied() {
+            last = v;
+        }
+    }
+    assert!(
+        last.x.abs() < 1e-3 && last.y.abs() < 1e-3,
+        "the re-centre zeroes the lead with the neutral: {last}"
+    );
+    // A vertical spend keeps turning. The lead is a rotation, and a rotation is
+    // periodic, so the elevation folds at ±180 and carries straight on over the top -
+    // the way a long yaw goes round the equator. Clamped, the sphere pins at a quarter
+    // turn and stops there, and that is no limit the cursor ever hits.
+    let uid = 930;
+    let snap = jsm_snap(uid, ramp, false);
+    let slot = super::eval::gyro_pointer_out(snap.n_outputs);
+    let mut dev: BusMap = BusMap::default();
+    dev.insert((PAD.to_string(), "accel_z".to_string()), Signal::Float(1.0));
+    dev.insert((PAD.to_string(), "gyro_y".to_string()), Signal::Float(0.15));
+    let mut state: HashMap<usize, NodeState> = HashMap::new();
+    let mut seen: Vec<f32> = Vec::new();
+    let mut last = glam::Vec4::ZERO;
+    for _ in 0..60 {
+        let mut c: BusMap = BusMap::default();
+        let out = super::eval::jsm_publish(&snap, uid, &dev, &mut c, &mut state, 0.010);
+        if let Some(Some(Signal::Vec4(v))) = out.get(slot).copied() {
+            last = v;
+            seen.push(v.y);
+        }
+    }
+    // Sixty ticks of a 300 °/s pitch, the curve at 4 against a follow of 1: the world
+    // turns some 540 degrees of elevation. Added up over the folds that is how far it
+    // went - a clamp caps the journey at 180 and leaves the samples flat.
+    let turned: f32 = seen
+        .windows(2)
+        .map(|w| (w[1] - w[0] + 180.0).rem_euclid(360.0) - 180.0)
+        .map(|d| d.abs())
+        .sum();
+    assert!(last.x.abs() < 1e-3, "a pure pitch turns no heading: {last}");
+    assert!(last.y.abs() <= 180.0 + 1e-3, "the elevation stays a folded angle: {last}");
+    assert!(turned > 380.0, "the sphere keeps turning past the top: {turned}° of elevation, {last}");
+    assert!(
+        seen.windows(5).all(|w| w.windows(2).any(|p| (p[1] - p[0]).abs() > 0.5)),
+        "pinned samples are the clamp's signature: {seen:?}"
+    );
     // Local, the control: the same curve on a rate space keeps its plain integration
     // and has no punch to draw, being a space with no nose to be off.
     let local = run(
@@ -4175,6 +4263,7 @@ fn the_orient_punch_is_a_picture_and_the_mouse_is_the_curve() {
         }
     }
     assert!(last.z.abs() < 1e-3 && last.w.abs() < 1e-3, "a rate space has no punch: {last}");
+    assert!(last.x.abs() < 1e-3 && last.y.abs() < 1e-3, "and no lead to turn a world by: {last}");
 }
 
 /// The heading is the one axis gravity can never measure, and `ORIENT`'s aim

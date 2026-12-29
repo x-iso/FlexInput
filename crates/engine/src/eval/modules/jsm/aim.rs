@@ -102,6 +102,15 @@ pub(crate) fn cutoff_factor(s: &Settings, length: f32) -> f32 {
     }
 }
 
+/// An angle folded to -180..180. The lead is a rotation on both of its axes, and a
+/// rotation is periodic: folding lets the world keep turning - over the top and back
+/// the same way a yaw goes round the equator - where clamping pins it at a quarter
+/// turn. A fold at 180° and -180° is the same rotation, so the picture is continuous
+/// across it; only the trail's link at the fold is dropped, as across the back.
+fn wrap180(d: f32) -> f32 {
+    (d + 180.0).rem_euclid(360.0) - 180.0
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub min_sens: (f32, f32),
@@ -216,10 +225,16 @@ pub struct Aimed {
     /// of aim per second — (what the curves lend above the `MIN_GYRO_SENS` follow,
     /// what the cutoff and the brake owe below it), measured as a size along the
     /// pointer's own motion. Both are 0 at the flat sensitivity. There is no
-    /// accumulation, so nothing fades by sliding back to anywhere. Published on
-    /// `gyro_pointer_out` for a picture; the preview does not draw it, and it never
-    /// touches the mouse.
+    /// accumulation in it, so nothing fades by sliding back to anywhere. Published on
+    /// `gyro_pointer_out` for a picture; it never touches the mouse.
     pub punch: (f32, f32),
+    /// `ORIENT` only: what the shaping has spent, in the degrees the cursor moves
+    /// (heading, elevation) — the mouse's own sum less the base `MIN_GYRO_SENS`
+    /// follow's, added up on the engine's ticks. How far the cursor runs ahead of the
+    /// cursor a flat sensitivity would have produced, negative behind; the preview
+    /// turns a yellow world sphere by it, the way Edge turn turns one by the camera's
+    /// extra turn. Zeroed with the aim's neutral, and never fed back into the mouse.
+    pub lead: (f32, f32),
 }
 
 /// The pad's rotation this tick, in degrees per second, on our bus's axes.
@@ -295,6 +310,10 @@ pub struct Aim {
     last_abs_y: f32,
     sticks: [StickAim; 2],
     bound_flicks: Vec<BoundFlick>,
+    /// `ORIENT`: what the shaping has spent off the pad's nose, degrees of camera
+    /// turn (heading, elevation) — the mouse's own sum less the `MIN_GYRO_SENS`
+    /// follow's, added up on the engine's ticks. Zeroed with the aim's neutral.
+    lead: (f32, f32),
     /// The custom-curve fork's own running state.
     decay: super::cc::Decay,
     one_euro_x: super::cc::OneEuro,
@@ -316,6 +335,7 @@ impl Default for Aim {
             last_abs_y: 0.0,
             sticks: [StickAim::default(), StickAim::default()],
             bound_flicks: Vec::new(),
+            lead: (0.0, 0.0),
             decay: super::cc::Decay::default(),
             one_euro_x: super::cc::OneEuro::default(),
             one_euro_y: super::cc::OneEuro::default(),
@@ -335,6 +355,13 @@ impl Aim {
     /// Start a turn a binding fired. Several run side by side and add up.
     pub fn start_flick(&mut self, deg: f32, secs: Option<f32>) {
         self.bound_flicks.push(BoundFlick { deg, secs, since: self.t, done: 0.0, turned: 0.0 });
+    }
+
+    /// The aim's neutral moved — a re-centre, `SET_MOTION_STICK_NEUTRAL`, a reload:
+    /// the pointer is declared to be on the pad's nose from here, so what the shaping
+    /// had spent off the old one is not carried across the line.
+    pub fn reset_lead(&mut self) {
+        self.lead = (0.0, 0.0);
     }
 
     /// One tick of the turns bindings started, on the terms `flick` works in: mouse
@@ -607,21 +634,26 @@ impl Aim {
             vel_y *= brake;
         }
 
-        // ── `ORIENT`: the shaping's punch, measured and published, drawn nowhere ────
+        // ── `ORIENT`: the shaping's punch, and what it has spent ──────────────────
         // `ORIENT`'s mouse is the running sum of the pad's aim, so a gain that rides
         // the speed makes the pointer run faster (the curves above `MIN_GYRO_SENS`)
-        // or slower (the cutoff and the brake below it) than the pad's nose. The
-        // size of that difference, in degrees of aim per second, is measured here on
-        // its own channel, the two sides apart because a flick ahead and a stall
-        // behind are not the same news.
+        // or slower (the cutoff and the brake below it) than the pad's nose. Two
+        // numbers come of that, and they are different kinds of thing:
         //
-        // Nothing accumulates, because an accumulator is a position, and a position
-        // being faded is an easing pointer: the streak this used to drive slid, dived
-        // and drew eights, and the preview no longer draws one at all. What the
-        // pointer is doing on the sphere is the pad's nose (the pose channel), and
-        // what the shaping spends off that nose is this pair's business, for a
-        // graph, not for a dot. And none of it feeds back into the mouse: the mode
-        // sends the shaped rate above, plain.
+        //  * the **punch** — the size of the difference right now, in degrees of aim
+        //    per second, the two sides counted apart because a flick ahead and a
+        //    stall behind are not the same news;
+        //  * the **lead** — what the shaping has spent, added up: the mouse's own
+        //    degrees of camera turn this tick (`vel·dt`) less the follow's
+        //    (`base·dt`), per axis. The cursor is this many degrees ahead of the one a
+        //    flat sensitivity would have produced, and the number is arithmetic the
+        //    game has been sent, not a rate the screen integrates at its own frame
+        //    rate.
+        //
+        // Neither feeds back into the mouse: the mode sends the shaped rate above,
+        // plain. The lead belongs to the aim's neutral, so a re-centre zeroes it
+        // (`Aim::reset_lead`) — the pointer is declared to be on the nose there, and
+        // a debt carried across that line would be a fiction.
         let mut punch = (0.0f32, 0.0f32);
         if m.space == super::motion::Space::Orient {
             // The follow is `MIN_GYRO_SENS` on the smoothed rate — the pointer that
@@ -636,9 +668,17 @@ impl Aim {
             // way the pointer is going is the preview's to know.
             let shaped = (vel_x * vel_x + vel_y * vel_y).sqrt() / at_min;
             let follow = (base.0 * base.0 + base.1 * base.1).sqrt() / at_min;
-            let lend = (shaped - follow).max(0.0);
-            let owe = (shaped - follow).min(0.0);
-            punch = (lend, owe);
+            punch = ((shaped - follow).max(0.0), (shaped - follow).min(0.0));
+            // Added up on the engine's ticks, where `dt` is the config's own. The lead
+            // is a rotation, and a rotation is periodic: both axes fold at ±180 and
+            // carry straight on, so a long vertical spend keeps the world turning over
+            // the top the way a long yaw keeps it going round the equator. Clamping the
+            // elevation, as Edge turn clamps a stick-like deflection, pins the sphere
+            // at a quarter turn and is not a limit the cursor ever hits.
+            self.lead = (
+                wrap180(self.lead.0 + (vel_x - base.0) * dt),
+                wrap180(self.lead.1 + (vel_y - base.1) * dt),
+            );
         }
 
         // ── the sticks ───────────────────────────────────────────────────────
@@ -689,7 +729,7 @@ impl Aim {
         // the rate the aim moves at, to whichever destination receives it;
         // zero when the gyro is forwarded (`PS_MOTION`), not aimed.
         let camera_dps = if p.gyro_dest == Dest::PsMotion { Vec2::ZERO } else { Vec2::new(vel_x, vel_y) };
-        Aimed { mouse, gyro_dps, flick_dps, turn_dps, midi_dps, curve_dps, camera_dps, punch }
+        Aimed { mouse, gyro_dps, flick_dps, turn_dps, midi_dps, curve_dps, camera_dps, punch, lead: self.lead }
     }
 
     /// JSM's gyro smoother: what is over the threshold goes straight through,

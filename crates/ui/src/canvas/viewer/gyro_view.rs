@@ -145,6 +145,19 @@ pub(crate) struct GyroView<'a> {
     /// The Lean output, and the threshold past which Lean! fires.
     pub lean: f32,
     pub lean_threshold: f32,
+    /// What the JSM module's response curves have spent, under `GYRO_SPACE = ORIENT`
+    /// (the engine's `GYRO_POINTER_OUT`): `x`,`y` the lead in the degrees the cursor
+    /// moves (heading, elevation) — the mouse's own sum less the base `MIN_GYRO_SENS`
+    /// follow's, added up on the engine's ticks, negative behind — and `z`,`w` the
+    /// shaping's punch right now, the degrees per second it lends and the ones it owes.
+    /// The preview turns a yellow world sphere by the lead, the way Edge turn turns one
+    /// by the camera's extra turn, and lights it by the punch: the cursor runs in a
+    /// world turned ahead of the pad, and a world that is *turning* reads brighter than
+    /// one merely left turned. The number is the engine's integral, not a rate this
+    /// screen adds up, so the sphere has nothing to accumulate, no cap to respect and
+    /// nothing to slide back into. `None` from every other module, and from a JSM aimed
+    /// by a space with no nose to be off.
+    pub pointer: Option<glam::Vec4>,
     /// The module's Edge-turn settings (its `edge_*` params) while it is in Pointer with Edge
     /// turn on, for running Edge turn the way the module does ([`EdgeTrace`]).
     pub edge: Option<std::collections::HashMap<String, serde_json::Value>>,
@@ -248,6 +261,50 @@ impl EdgeTrace {
     }
 }
 
+/// The curve world's fade: how much of the sphere the JSM module's response curves
+/// have turned is showing (0..1), and how hard it is being turned right now (0..1, for
+/// its brightness). The rotation itself is the engine's - the lead, published, the
+/// mouse's own sum less the `MIN_GYRO_SENS` follow's - so this state accumulates
+/// nothing and eases nothing: it only decides how visible a world that has turned is,
+/// and lets the sphere fade out when the pointer catches up and the lead comes back to
+/// nothing (which is what a unity-gain smoother does by itself, paying its lag back).
+#[derive(Clone, Default)]
+struct CurveWorld {
+    shown: f32,
+    lit: f32,
+    t: Option<f64>,
+}
+
+impl CurveWorld {
+    /// Degrees of lead at which the sphere opens, and the hairline under which the
+    /// pointer is taken to have caught up. Between them it stays as it is, so a lead
+    /// sitting at the threshold does not flicker.
+    const SHOW: f32 = 1.0;
+    const HIDE: f32 = 0.25;
+    /// The punch (degrees of aim per second) that reads as fully lit.
+    const LIT: f32 = 300.0;
+    /// The fade's time constant, seconds - as the Edge-turn world's.
+    const FADE_S: f32 = 0.8;
+
+    /// One frame: `lead` the degrees of camera turn ahead (heading, elevation),
+    /// `punch` the shaping's work right now, ahead and behind together.
+    fn step(&mut self, now: f64, lead_x: f32, lead_y: f32, punch: f32) {
+        let dt = self.t.map_or(0.0, |t| (now - t).clamp(0.0, 0.1)) as f32;
+        self.t = Some(now);
+        let lead = (lead_x * lead_x + lead_y * lead_y).sqrt();
+        let on = if self.shown > 0.0 { lead > Self::HIDE } else { lead > Self::SHOW };
+        self.shown = if on {
+            (self.shown + dt / Self::FADE_S).min(1.0)
+        } else {
+            (self.shown - dt / Self::FADE_S).max(0.0)
+        };
+        // The lighting lags a hand's flick a little, so a fast turn reads as the world
+        // being dragged round rather than as a lamp switching on.
+        let want = (punch / Self::LIT).clamp(0.0, 1.0);
+        self.lit += (want - self.lit) * (1.0 - (-dt / 0.12).exp());
+    }
+}
+
 /// The orbit camera, per node in egui's temp memory: which way the picture looks at the pad.
 /// Deliberately not a patch param - it says how you are looking, not what the module does,
 /// and a patch that carried it would open every 3DOF module pointed the same odd way.
@@ -339,7 +396,25 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
     }
     // The pointer is where the module has added its outputs up to (`aim`); Edge turn's own
     // turn is the world turning past it (`Output::world`).
-    let world = (egui::vec2(trace.offset.x, trace.offset.y) * scale, trace.shown);
+    let mut world = (egui::vec2(trace.offset.x, trace.offset.y) * scale, trace.shown);
+    let mut lit = 1.0f32;
+    // The JSM module's Orient: its response curves have run the cursor that many
+    // degrees ahead of the one a flat sensitivity would have produced, and the world it
+    // lives in is turned by it. The lead is the engine's own sum (the mouse's degrees
+    // less the base `MIN_GYRO_SENS` follow's), so this only decides how visible that
+    // turned world is: it opens while the lead is meaningful, fades when the pointer
+    // catches up (a unity-gain smoother pays its lag back of its own accord), and its
+    // brightness follows the punch - the world is lit while it is TURNING. Nothing here
+    // accumulates, so nothing has to be eased back: the rotation is the state, not an
+    // animation of it.
+    if let Some(p) = v.pointer {
+        let wkey = egui::Id::new(("gyro_view_curve_world", node.0));
+        let mut w: CurveWorld = ui.ctx().data(|d| d.get_temp(wkey)).unwrap_or_default();
+        w.step(now, p.x, p.y, p.z.max(0.0) + p.w.abs());
+        world = (egui::vec2(p.x, p.y), w.shown);
+        lit = w.lit;
+        ui.ctx().data_mut(|d| d.insert_temp(wkey, w));
+    }
     let (out, base_x) = match (v.proj.axis, v.view.filter(|_| v.pose.is_some()), v.aim.filter(|_| v.pose.is_some())) {
         // Orient: the dot rides the drawn pad's nose - azimuth about gravity
         // and elevation, the pointing as the model wears it - so the dot, its
@@ -361,7 +436,7 @@ pub(crate) fn draw_gyro_view(ui: &mut egui::Ui, node: NodeId, rect: egui::Rect, 
     // The far half of the sphere, then the pad, then the near half: the pad sits inside the
     // sphere, so what is behind it is drawn under it. (Drawn in one go, every ring behind the
     // model was painted across it.)
-    let o = Output { at: out, base_x, world, trail: &trail };
+    let o = Output { at: out, base_x, world, trail: &trail, lit };
     draw_gimbal(ui.ctx(), &painter, rect, v, c, &visuals, o, Pass::Back);
     if let Some(model) = v.model {
         // The neutral hold first, faint and dark grey, then the pad as it is.
@@ -427,6 +502,11 @@ struct Output<'a> {
     base_x: f32,
     world: (egui::Vec2, f32),
     trail: &'a [(f32, f32, f32)],
+    /// How hard the world is being turned right now (0..1): the JSM module's curves
+    /// light their sphere by it, so a world that is turning reads brighter than one
+    /// merely left turned. 1.0 = no such shaping in play (Edge turn's sphere, lit by
+    /// its own fade).
+    lit: f32,
 }
 
 /// Which half of the sphere a [`draw_gimbal`] call draws: the half beyond the pad's centre
@@ -778,15 +858,19 @@ fn draw_gimbal(ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, v
     let (out_x, out_y) = (o.at.x, o.at.y);
     let base_x = o.base_x;
 
-    // ── Edge turn: while it turns the camera, the world turns past the pointer - a yellow
-    //    sphere, turned against the pointer by the turn Edge turn has taken, fading once the
-    //    pad is back inside the zone.
+    // ── The turned world: while a shaping runs the camera beyond the pad - Edge turn
+    //    past its zone, or `ORIENT`'s response curves ahead of the `MIN_GYRO_SENS`
+    //    follow - the world turns past the pointer: a yellow sphere, turned against the
+    //    pointer by the turn that has been taken, fading once it stops.
     let (world, world_shown) = o.world;
-    let edge_shown = v.zone.is_some() && world_shown > 0.01;
-    // The world's turn: none without Edge turn.
+    let world_turn = world_shown > 0.01;
+    // The world's turn: none without a shaping taking it.
     let turn = glam::Quat::from_rotation_y(world.y.to_radians()) * glam::Quat::from_rotation_z(world.x.to_radians());
-    if edge_shown {
-        let col = roll_col.gamma_multiply(0.38 * world_shown);
+    if world_turn {
+        // Edge turn's sphere is faded by its own `shown`; the curve world adds the
+        // punch on top, so the turn is visible while it runs and settles to a faint
+        // record of what it left behind.
+        let col = roll_col.gamma_multiply(0.38 * world_shown * (0.35 + 0.65 * o.lit));
         let turned: Vec<Vec<glam::Vec3>> = [-60.0_f32, -30.0, 0.0, 30.0, 60.0]
             .into_iter()
             .map(|lat| along(lat, 0.0, 360.0))
@@ -803,8 +887,10 @@ fn draw_gimbal(ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, v
     //    pointer with it: the motion the 2D output is given beyond the pad's own.
     for pair in o.trail.windows(2) {
         let ((_, x0, y0), (age, x1, y1)) = (pair[0], pair[1]);
-        if (x1 - x0).abs() > 90.0 {
-            continue; // across the back of the sphere: not a path it took
+        if (x1 - x0).abs() > 90.0 || (y1 - y0).abs() > 90.0 {
+            continue; // across the back of the sphere, or over the world's fold: a jump
+                      // of a whole turn is not a path it took - the turned world wraps
+                      // both of its angles, and the link at the fold is what drops
         }
         let a = (1.0 - age).clamp(0.0, 1.0);
         let n = (((x1 - x0).abs().max((y1 - y0).abs()) / 4.0).ceil() as usize).clamp(1, 16);
@@ -910,8 +996,11 @@ fn draw_gimbal(ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, v
         if v.zone.is_some() {
             row(&line(roll_col.gamma_multiply(0.45)), "edge zone, blend");
         }
-        if edge_shown {
-            row(&line(roll_col.gamma_multiply(0.7)), "edge turn: the world");
+        if world_turn {
+            row(
+                &line(roll_col.gamma_multiply(0.7)),
+                if v.pointer.is_some() { "curves: the cursor's world" } else { "edge turn: the world" },
+            );
         }
         row(&line(lean_col), "lean");
     }
@@ -1231,6 +1320,59 @@ mod tests {
         assert!(above.z > 0.9, "looking down from above, the camera is up: {above:?}");
         let turned_right = on_heading(30.0);
         assert!(turned_right.dot(right) > 0.0);
+    }
+
+    // The curve world only decides how VISIBLE a turned world is: the turn itself is
+    // the engine's lead. So it opens at a degree of lead, holds between the hide
+    // hairline and the show threshold (no flicker), fades out when the pointer catches
+    // up, and lights by the punch with a hand's lag - while the lead it is drawn from
+    // is never touched, so a debt still owing is never animated away.
+    #[test]
+    fn the_curve_world_fades_and_lights_without_winding_its_turn_back() {
+        let dt = 1.0 / 60.0;
+        let mut w = CurveWorld::default();
+        let mut now = 0.0f64;
+        // Standing still: nothing shows, nothing is lit.
+        for _ in 0..30 {
+            w.step(now, 0.0, 0.0, 0.0);
+            now += dt;
+        }
+        assert_eq!(w.shown, 0.0, "no lead, no sphere");
+        assert!(w.lit.abs() < 1e-3, "and nothing lit");
+        // A hairline of lead stays hidden; a degree opens it, over the fade's ramp.
+        w.step(now, 0.5, 0.0, 0.0);
+        assert_eq!(w.shown, 0.0, "under a degree the pointer is on the nose");
+        now += dt;
+        w.step(now, 3.0, 0.0, 300.0);
+        assert!(w.shown > 0.0 && w.shown < 0.2, "the sphere fades IN: {}", w.shown);
+        for _ in 0..90 {
+            w.step(now, 3.0, 0.0, 300.0);
+            now += dt;
+        }
+        assert!((w.shown - 1.0).abs() < 1e-3, "fully shown after the fade's second: {}", w.shown);
+        assert!(w.lit > 0.9, "and lit while the curves turn: {}", w.lit);
+        // The punch stops: the world is no longer turning, but it stays where it was
+        // turned - shown holds, the brightness settles faint.
+        for _ in 0..90 {
+            w.step(now, 3.0, 0.0, 0.0);
+            now += dt;
+        }
+        assert!((w.shown - 1.0).abs() < 1e-3, "a lead still owing keeps the sphere: {}", w.shown);
+        assert!(w.lit < 0.05, "and a world that has stopped turns faint: {}", w.lit);
+        // The pointer catches up (a smoother paying its lag back): the sphere fades
+        // out, taking no rotation with it - the lead is the engine's number, not this.
+        for _ in 0..90 {
+            w.step(now, 0.0, 0.0, 0.0);
+            now += dt;
+        }
+        assert_eq!(w.shown, 0.0, "caught up, the world is the pad's again");
+        // And between the hairline and the threshold it holds its ground: no flicker
+        // for a lead sitting at the edge.
+        w.step(now, 2.0, 0.0, 0.0);
+        now += dt;
+        let opened = w.shown;
+        w.step(now, 0.4, 0.0, 0.0);
+        assert!(w.shown >= opened, "a lead at the hairline does not close the sphere: {opened} -> {}", w.shown);
     }
 
     // The pointer's reading: right, up and right-grip-down positive, and roll reaching X as

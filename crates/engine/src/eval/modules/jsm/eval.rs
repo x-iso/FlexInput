@@ -408,6 +408,7 @@ pub(crate) fn jsm_publish(
         // pointer already is.
         st.motion.set_neutral(gravity);
         st.motion.recenter();
+        st.aim.reset_lead();
     }
 
     // Then aiming: the gyro and whichever sticks are pointed at the mouse. What
@@ -421,6 +422,13 @@ pub(crate) fn jsm_publish(
     };
     for &(deg, secs) in &outputs.flicks {
         st.aim.start_flick(deg, secs);
+    }
+    // The auto re-centre fires inside `Motion::tick`, so the aim is told here, on the
+    // tick the neutral moved: the pointer is declared to be on the pad's nose from
+    // there, and the shaping's spend off the old one is not carried across the line.
+    // (`SET_MOTION_STICK_NEUTRAL` zeroes it where it retakes the heading, above.)
+    if gravity.recentered {
+        st.aim.reset_lead();
     }
     let aimed: super::aim::Aimed = {
         let analog = &st.analog;
@@ -1024,31 +1032,31 @@ pub(crate) fn jsm_publish(
     out.push(Some(Signal::Vec4(glam::Vec4::new(
         st.aim_cam.x, st.aim_cam.y, st.aim_cam.x, 0.0,
     ))));
-    // And the shaping's punch, at `gyro_pointer_out`: `Vec4(heading°, elevation°,
-    // the lend, the owe)`. The first two are the pointer's own position, the aim
-    // above repeated for a reader that wants the pair beside the numbers the curves
-    // add to it; the last two are what the shaping is doing right now, in degrees of
-    // aim per second at the flat sensitivity — what the curves lend above the
-    // `MIN_GYRO_SENS` follow, and what the cutoff and the brake owe below it. At the
-    // flat sensitivity both are 0. The preview draws none of this (its streak was a
-    // second pointer and is parked); nothing accumulates, so there is nothing to fade
-    // back to anywhere. A picture, and nothing to the mouse, which is the shaped rate,
-    // plain.
+    // And the shaping's spend, at `gyro_pointer_out`: `Vec4(lead heading°, lead
+    // elevation°, the lend, the owe)`. The pair is how far the cursor runs ahead of
+    // the cursor a flat sensitivity would have produced, in the degrees the cursor
+    // moves — the mouse's own sum less the base `MIN_GYRO_SENS` follow's, added up on
+    // the engine's ticks, negative behind — and the pair after it is what the shaping
+    // is doing right now, in degrees of aim per second at the flat sensitivity: what
+    // the curves lend above the follow, what the cutoff and the brake owe below it. At
+    // the flat sensitivity both rates are 0 and the lead stops growing; nothing here
+    // feeds back into the mouse, which is the shaped rate, plain. The preview turns a
+    // yellow world sphere by the lead and lights it by the punch, the way Edge turn
+    // turns one by the camera's extra turn.
     let (lend, owe) = aimed.punch;
-    out.push(Some(Signal::Vec4(glam::Vec4::new(
-        st.aim_cam.x, st.aim_cam.y, lend, owe,
-    ))));
+    let (lead_x, lead_y) = aimed.lead;
+    out.push(Some(Signal::Vec4(glam::Vec4::new(lead_x, lead_y, lend, owe))));
     out
 }
 
-/// Index of the trailing output carrying the JSM module's pointer beside the
-/// shaping that rides on top of `ORIENT`'s aim: `Vec4(heading°, elevation°, the
-/// lend, the owe)` — the pointer's position on the same chart as `gyro_aim_out`,
-/// and the shaping's current punch in degrees of aim per second, ahead and behind
-/// apart. The engine measures it and publishes it; the preview does not draw it
-/// (the streak it used to draw read as a second pointer, so it is parked here —
-/// the numbers are honest, the picture was not). It is a picture either way: the
-/// mouse is the shaped rate, untouched by any of it.
+/// Index of the trailing output carrying what `ORIENT`'s shaping has spent:
+/// `Vec4(lead heading°, lead elevation°, the lend, the owe)` — how far the cursor
+/// runs ahead of the pad's nose, in degrees of camera turn (the mouse's own sum less
+/// the `MIN_GYRO_SENS` follow's, added up on the engine's ticks, negative behind),
+/// beside the shaping's current punch in degrees of aim per second, ahead and behind
+/// apart. The preview turns a yellow world sphere by the lead and lights it by the
+/// punch — the Edge turn picture, the world the cursor is running in. It is a picture
+/// either way: the mouse is the shaped rate, untouched by any of it.
 pub fn gyro_pointer_out(n_outputs: usize) -> usize {
     n_outputs.max(1) + 10
 }
