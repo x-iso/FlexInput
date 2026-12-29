@@ -66,9 +66,9 @@ pub enum Space {
     /// `YAW_PLUS_ROLL`, from the custom-curve fork: pitch on the vertical and yaw
     /// with a share of roll mixed in. Needs no gravity — see `cc.rs`.
     YawPlusRoll,
-    /// `ORIENT`, FlexInput's own: the camera follows where the pad's nose points
-    /// - how fast its heading and its elevation change, so added up they land
-    /// where it points whatever path it took. The same as 3DOF to 2D's Orient.
+    /// `ORIENT`, FlexInput's own: the camera follows where the pad's nose points — how
+    /// fast its heading and its elevation change, so added up they land where it points
+    /// whatever path it took. The same as 3DOF to 2D's Orient.
     Orient,
 }
 
@@ -330,17 +330,19 @@ pub fn motion_stick(g: Gravity, cfg: StickCfg) -> (f32, f32) {
     (x, y)
 }
 
-/// The lean buttons: `LEAN_LEFT` and `LEAN_RIGHT` fire once the pad is tilted past
-/// `LEAN_THRESHOLD` degrees to one side. Which body axis counts as "to the side"
-/// depends on how the pad is being held, so `CONTROLLER_ORIENTATION` picks it — the
-/// same setting the thumbsticks use.
-pub fn lean(g: Gravity, s: &Settings, orientation: Orientation) -> (bool, bool) {
+/// The lean as a signed fraction of a half turn: + when the right grip drops, which
+/// is the way the preview's arc leans right, and the very number `LEAN_LEFT` /
+/// `LEAN_RIGHT` compare against — the picture and the buttons read one number, so they
+/// cannot disagree. Which body axis counts as "to the side" depends on how the pad is
+/// being held, so `CONTROLLER_ORIENTATION` picks it, the same setting the thumbsticks
+/// use. `None` while which way is down is unknown.
+pub fn lean_dir(g: Gravity, orientation: Orientation) -> Option<f32> {
     if !g.known {
-        return (false, false);
+        return None;
     }
     let len = g.v.length();
     if len <= 0.0 {
-        return (false, false);
+        return None;
     }
     let side = match orientation {
         Orientation::Forward => g.v.x,
@@ -348,8 +350,22 @@ pub fn lean(g: Gravity, s: &Settings, orientation: Orientation) -> (bool, bool) 
         Orientation::Right => -g.v.z,
         Orientation::Backward => -g.v.x,
     };
-    let dir = side / len;
-    let threshold = (s.lean_threshold * std::f32::consts::PI / 180.0).sin();
+    Some(side / len)
+}
+
+/// `LEAN_THRESHOLD`, in degrees of side tilt, as the fraction the buttons fire past —
+/// and the fraction the preview puts its ticks at.
+pub fn lean_threshold(s: &Settings) -> f32 {
+    (s.lean_threshold * std::f32::consts::PI / 180.0).sin()
+}
+
+/// The lean buttons: `LEAN_LEFT` and `LEAN_RIGHT` fire once the pad is tilted past
+/// `LEAN_THRESHOLD` degrees to one side.
+pub fn lean(g: Gravity, s: &Settings, orientation: Orientation) -> (bool, bool) {
+    let Some(dir) = lean_dir(g, orientation) else {
+        return (false, false);
+    };
+    let threshold = lean_threshold(s);
     (dir < -threshold, dir > threshold)
 }
 

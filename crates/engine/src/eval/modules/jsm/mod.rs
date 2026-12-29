@@ -43,6 +43,7 @@ pub use motion::Space as JsmSpace;
 // the Tune panel's graph: where the speed its curve was read at lands.
 pub use eval::{cal_deg_out as jsm_cal_deg_out, cal_peak_out as jsm_cal_peak_out,
     curve_dps_out as jsm_curve_dps_out, gyro_aim_out as jsm_gyro_aim_out,
+    gyro_lean_out as jsm_gyro_lean_out,
     gyro_pointer_out as jsm_gyro_pointer_out,
     gyro_view_out as jsm_gyro_view_out,
     rotation_out as jsm_rotation_out, JSM_MACROS_PARAM, JSM_MACRO_OUTS_PARAM};

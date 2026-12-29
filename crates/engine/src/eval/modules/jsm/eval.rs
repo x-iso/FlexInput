@@ -343,6 +343,15 @@ pub(crate) fn jsm_publish(
     }
 
     let (lean_l, lean_r) = super::motion::lean(gravity, &res.motion, res.settings.orientation);
+    // The lean the picture wants, beside the buttons: the same signed fraction the two
+    // are compared against, and `LEAN_THRESHOLD` as a fraction as well. The preview
+    // draws its arc to the value and the ticks to the threshold, as the 3DOF module's
+    // preview does - one number for the button and the mark, so a pad that leans lights
+    // the arc and presses the button at the same angle. See `gyro_lean_out`.
+    let lean_out = (
+        super::motion::lean_dir(gravity, res.settings.orientation).unwrap_or(0.0),
+        super::motion::lean_threshold(&res.motion),
+    );
     let ext = Extra {
         lean: (lean_l, lean_r),
         cells: touch_out.cells,
@@ -1046,7 +1055,21 @@ pub(crate) fn jsm_publish(
     let (lend, owe) = aimed.punch;
     let (lead_x, lead_y) = aimed.lead;
     out.push(Some(Signal::Vec4(glam::Vec4::new(lead_x, lead_y, lend, owe))));
+    // And the lean, at `gyro_lean_out`: `Vec2(the signed fraction of a half turn, +
+    // when the right grip drops, and `LEAN_THRESHOLD` as the fraction the buttons fire
+    // past)`. It is the very number `LEAN_LEFT` / `LEAN_RIGHT` are decided on, so the
+    // preview's arc under the sphere, its ticks and the buttons all agree on one angle.
+    out.push(Some(Signal::Vec2(glam::Vec2::new(lean_out.0, lean_out.1))));
     out
+}
+
+/// Index of the trailing output carrying the lean beside the shaping's spend:
+/// `Vec2(the signed fraction, + right grip down, `LEAN_THRESHOLD` as the fraction the
+/// buttons fire past)`. Read by the gyro space visualiser for its lean arc and ticks,
+/// the mark the 3DOF module's preview draws; the JSM module's lean was invisible there
+/// because the module never put it on the wire.
+pub fn gyro_lean_out(n_outputs: usize) -> usize {
+    n_outputs.max(1) + 11
 }
 
 /// Index of the trailing output carrying what `ORIENT`'s shaping has spent:

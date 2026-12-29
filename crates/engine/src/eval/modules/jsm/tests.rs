@@ -5655,6 +5655,55 @@ fn leaning_the_pad_presses_the_lean_buttons() {
     assert!(!l && !r);
 }
 
+/// The lean rides out on the node's trailing channel (`gyro_lean_out`) so the gyro
+/// space preview can draw the arc under the sphere and its ticks, the marks the 3DOF
+/// preview draws: the signed fraction (+ the right grip down, the way the arc leans
+/// right) and `LEAN_THRESHOLD` as the fraction the buttons fire past. It is the very
+/// number `LEAN_LEFT` / `LEAN_RIGHT` are decided on, so the mark and the press agree on
+/// one angle - and without the channel, rolling the pad moved nothing in the picture.
+#[test]
+fn the_lean_rides_its_channel_for_the_preview() {
+    let _guard = alone();
+    let uid = 931;
+    let snap = jsm_snap(uid, "GYRO_SENS = 1\nLEAN_THRESHOLD = 30", false);
+    let slot = super::eval::gyro_lean_out(snap.n_outputs);
+    let run = |deg: f32| -> glam::Vec2 {
+        let rad = deg.to_radians();
+        let mut dev: BusMap = BusMap::default();
+        dev.insert((PAD.to_string(), "accel_y".to_string()), Signal::Float(rad.sin()));
+        dev.insert((PAD.to_string(), "accel_z".to_string()), Signal::Float(rad.cos()));
+        let mut collector: BusMap = BusMap::default();
+        let mut state: HashMap<usize, NodeState> = HashMap::new();
+        let mut v = glam::Vec2::ZERO;
+        for _ in 0..40 {
+            let out = super::eval::jsm_publish(&snap, uid, &dev, &mut collector, &mut state, DT);
+            if let Some(Some(Signal::Vec2(p))) = out.get(slot).copied() {
+                v = p;
+            }
+        }
+        v
+    };
+    let flat = run(0.0);
+    assert!(flat.x.abs() < 0.02, "held flat, no lean: {flat}");
+    assert!(
+        (flat.y - (30.0f32).to_radians().sin()).abs() < 1e-3,
+        "the threshold is the config's, as a fraction: {flat}"
+    );
+    let right = run(45.0);
+    assert!(
+        (right.x - (45.0f32).to_radians().sin()).abs() < 0.02,
+        "right grip down leans right, at the fraction the buttons read: {right}"
+    );
+    let left = run(-45.0);
+    assert!(
+        (left.x + (45.0f32).to_radians().sin()).abs() < 0.02,
+        "and left grip down leans left: {left}"
+    );
+    // And it is the number the buttons fire on: past the threshold, the lean is lit.
+    assert!(right.x.abs() > flat.y, "45° of tilt is past 30° of threshold: {right} / {flat}");
+    assert!(run(20.0).x.abs() < flat.y, "20° is inside it");
+}
+
 /// `PLAYER_TURN`: turning the pad about *gravity* turns the camera, whichever way
 /// the pad happens to be tilted. That is the whole point of the space — and the
 /// one thing a `LOCAL` config cannot do.
@@ -11639,8 +11688,8 @@ fn a_shown_macro_is_an_output_pin_of_the_node() {
     let out = run(&mut state, true);
     assert_eq!(
         out.len(),
-        13,
-        "bus, one pin, the three readouts, the stick rotation's five, then the gyro pose, the camera aim and the pointer's trail"
+        14,
+        "bus, one pin, the three readouts, the stick rotation's five, then the gyro pose, the camera aim, the pointer's lead and the lean"
     );
     assert_eq!(
         out[1].map(|s| s.as_bool()),

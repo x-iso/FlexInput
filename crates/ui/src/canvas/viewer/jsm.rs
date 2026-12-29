@@ -336,15 +336,27 @@ pub(crate) fn jsm_gyro_preview_pinned(
         Some(Some(Signal::Vec4(v))) => Some(*v),
         _ => None,
     };
-    // What the response curves have spent (`jsm_gyro_pointer_out`): the lead in degrees
-    // of camera turn ahead of the pad's nose, and the punch's rates behind it. The
-    // preview turns a yellow world sphere by the lead - the world the cursor is running
-    // in, turned ahead of the pad - and lights it while the curves are turning. `ORIENT`
-    // publishes a lead at all; every other space and every other module publishes
-    // nothing to turn. It is a picture: the mouse is the shaped rate, plain.
+    // What the response curves have spent (`jsm_gyro_pointer_out`): the lead - how far
+    // the cursor runs ahead of the one a flat sensitivity would have produced, in the
+    // degrees the cursor moves - and the punch's rates beside it. The preview turns a
+    // yellow world sphere by the lead (the world the cursor runs in, turned away from
+    // the pad) and lights it while the curves are turning. Only `ORIENT` publishes a
+    // lead; every other space publishes nothing to turn. It is a picture: the mouse is
+    // the shaped rate, plain.
     let pointer = match n.extra.last_out.get(flexinput_engine::eval::jsm_gyro_pointer_out(n.outputs.len())) {
         Some(Some(Signal::Vec4(v))) => Some(*v),
         _ => None,
+    };
+    // The lean, on its own channel (`jsm_gyro_lean_out`): the signed fraction of a half
+    // turn the `LEAN_LEFT` / `LEAN_RIGHT` buttons are decided on, + when the right grip
+    // drops, and `LEAN_THRESHOLD` as a fraction. The preview's arc under the sphere and
+    // its ticks ride these - the marks the 3DOF preview draws; the JSM module's lean was
+    // invisible here because the module never put it on the wire, so rolling the pad
+    // left and right moved nothing.
+    let (lean, lean_threshold) = match n.extra.last_out.get(flexinput_engine::eval::jsm_gyro_lean_out(n.outputs.len())) {
+        // No engine yet: JSM's own default threshold, 15 degrees, as a fraction.
+        Some(Some(Signal::Vec2(v))) => (v.x, v.y),
+        _ => (0.0, (15.0f32).to_radians().sin()),
     };
     // The pad feeding the bus, traced through a Combiner if one merges it; the
     // icon - or the model - drawn on the sphere is that pad's.
@@ -398,8 +410,8 @@ pub(crate) fn jsm_gyro_preview_pinned(
         model: model.as_deref(),
         pad_svg: jsm_pad_svg(&traced_devs),
         outline: look == "outline",
-        lean: 0.0,
-        lean_threshold: 0.3,
+        lean,
+        lean_threshold,
         // The curves' spend, on the world sphere (above).
         pointer,
         edge: None,
